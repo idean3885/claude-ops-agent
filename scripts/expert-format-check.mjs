@@ -2,10 +2,12 @@
 /**
  * expert-format-check.mjs — 전문가 반환의 표 형식을 결정적으로 판정한다.
  *
- * 검사 하나:
+ * 검사 둘:
  *   - 낱말 판정 기록표(experts/tech-comm.md 「낱말 판정 기록표」): 「후보」 행이 있는 항목 · 내용 표는
  *     「원천의 말」 행이 있고 비어 있지 않아야 한다 (#1313). 영어 원천 탐색부터 시작하면 원천의 말을 보는
  *     단계가 건너뛰어진다.
+ *   - 요구사항 × 안별 충족 표(skills/expert/SKILL.md 「요구사항 × 안별 충족 표」): 첫 머리 칸이 「요구사항」인 표에서
+ *     「미충족」 칸이 하나라도 있는 안은 「추천」 행에 올리지 않는다 (#1317).
  *
  * 표가 없으면 통과다. 형식이 걸린 표만 판정한다.
  *
@@ -81,6 +83,20 @@ function checkWordVerdict(table, failures) {
   }
 }
 
+function checkRequirementFit(table, failures) {
+  if (!(table.header[0] || '').replace(/\*\*/g, '').trim().startsWith('요구사항')) return;
+  const recommend = table.rows.find(r => rowKey(r) === '추천');
+  if (!recommend) return;
+  const requirements = table.rows.filter(r => rowKey(r) !== '추천');
+  for (let col = 1; col < table.header.length; col++) {
+    if (isEmpty(recommend[col])) continue;
+    const unmet = requirements.filter(r => (r[col] || '').replace(/\*\*/g, '').trim().startsWith('미충족'));
+    if (unmet.length) {
+      failures.push({ check: 'recommend-unmet', message: `${table.start}행 요구사항 × 안별 충족 표: 「${table.header[col]}」 이 ${unmet.map(rowKey).join(' · ')} 를 충족하지 못하는데 추천 칸에 올랐다` });
+    }
+  }
+}
+
 /**
  * @param {string} text 전문가 반환 본문
  * @returns {{ok: boolean, failures: Array<{check: string, message: string}>}}
@@ -89,6 +105,7 @@ export function checkExpertFormat(text) {
   const failures = [];
   for (const table of parseTables(text)) {
     checkWordVerdict(table, failures);
+    checkRequirementFit(table, failures);
   }
   return { ok: failures.length === 0, failures };
 }

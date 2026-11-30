@@ -300,7 +300,7 @@ main ────────────────●─────
   python3 scripts/selftest-usage-log.py
   python3 scripts/selftest-lessons-judge.py
   ```
-- [ ] **`scripts/expert-format-check.mjs` 를 고쳤으면 자체 점검을 실행한다.** 전문가 반환의 표 형식 검사는 걸릴 때만 드러나, 판정이 무너지면 원천의 말을 건너뛴 낱말 판정이 신호 없이 통과한다.
+- [ ] **`scripts/expert-format-check.mjs` 를 고쳤으면 자체 점검을 실행한다.** 전문가 반환의 표 형식 검사는 걸릴 때만 드러나, 판정이 무너지면 원천의 말을 건너뛴 낱말 판정과 요구사항을 채우지 못한 추천이 신호 없이 통과한다.
   ```bash
   node scripts/selftest-expert-format.mjs
   ```
