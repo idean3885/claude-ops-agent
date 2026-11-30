@@ -197,7 +197,7 @@ def intervals(marks: list[dict], task: str) -> tuple[list[tuple[str, float, floa
 
 
 def judge_runs(rows: list[dict]) -> list[dict]:
-    """레슨런 판정 실행마다 (시각, 비용, 토큰). 같은 세션을 다시 판정하면 옛 실행은 judge_runs 로 이어진다."""
+    """레슨런 판정 실행마다 (시각, 비용, 토큰). 같은 세션을 다시 판정하면 이전 실행은 judge_runs 로 이어진다."""
     last: dict[str, dict] = {}
     for r in rows:
         last[str(r.get("transcript", ""))] = r

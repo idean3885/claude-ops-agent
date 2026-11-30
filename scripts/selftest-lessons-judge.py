@@ -760,9 +760,9 @@ def test_close_and_wrap() -> None:
         fake = fake_with(home, "f1", [{"answer": "A1", "cause": "content", "admit": "fact"},
                                       {"answer": "A3", "cause": "level", "admit": "none"}])
         run(home, "worker", path, env={"OPS_AGENT_LESSONS_CLAUDE": fake})
-        check("판정: 새 교정이 모두 없음이면 검토한 옛 후보가 있어도 기각", read_rows(home)[-1]["status"] == "rejected", str(read_rows(home)))
+        check("판정: 새 교정이 모두 없음이면 검토한 이전 후보가 있어도 기각", read_rows(home)[-1]["status"] == "rejected", str(read_rows(home)))
         run(home, "worker", path, env={"OPS_AGENT_LESSONS_CLAUDE": fake})
-        check("판정: 기각된 세션을 다시 판정해도 옛 교정을 후보로 되살리지 않는다", read_rows(home)[-1]["status"] == "rejected", str(read_rows(home)))
+        check("판정: 기각된 세션을 다시 판정해도 이전 교정을 후보로 되살리지 않는다", read_rows(home)[-1]["status"] == "rejected", str(read_rows(home)))
         r = run(home, "report")
         check("보고: 자동 기각 건수를 센다", "| 자동 기각 | 1건 |" in r.stdout, r.stdout)
     # 세션 시작도 대기를 닫는다
@@ -825,7 +825,7 @@ def test_candidate_batch() -> None:
 
 
 def test_usage_cost_fields() -> None:
-    """판정 행에 토큰을 남기고, 다시 판정해도 옛 실행 비용을 잃지 않는다. 판정 대상이 없어도 사용량 역산이 돈다 (#1242)."""
+    """판정 행에 토큰을 남기고, 다시 판정해도 이전 실행 비용을 잃지 않는다. 판정 대상이 없어도 사용량 역산이 돈다 (#1242)."""
     with tempfile.TemporaryDirectory() as home:
         seed_state(home, 86400)
         path = write_transcript(home, "proj", "old", 3 * 3600)

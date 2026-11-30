@@ -362,7 +362,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out, calls = run(tmp, half, [], sub)
     check("https 전환 기능이 하나만 꺼진 등록은 빠진 이름을 더한다",
           rc == 0 and out["status"] == "ok" and OFF in out["args"] and out["args"].count(OFF) == 1, (rc, out["args"]))
-    # #1147: --check 가 한쪽만 꺼진 옛 등록을 잡고 다시 등록하는 명령을 낸다
+    # #1147: --check 가 한쪽만 꺼진 이전 등록을 잡고 다시 등록하는 명령을 낸다
     rc, out, calls = run(tmp, half, ["--check"], sub)
     item = (out.get("missing") or [{}])[0]
     check("--check 는 https 전환 기능이 하나만 꺼진 등록을 https-upgrade 로 낸다",

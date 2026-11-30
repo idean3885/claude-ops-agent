@@ -50,7 +50,7 @@ echo "📦 동기 대상 버전: $NEW_VERSION"
 PLUGIN_PART="${PLUGIN_NAME%%@*}"
 MARKETPLACE_PART="${PLUGIN_NAME##*@}"
 CACHE_BASE="$HOME/.claude/plugins/cache/$MARKETPLACE_PART/$PLUGIN_PART"
-# `claude plugins update` 는 옛 버전 캐시 디렉토리를 제거한다. update 후에 "남은 디렉토리"를 순회하면
+# `claude plugins update` 는 이전 버전 캐시 디렉토리를 제거한다. update 후에 "남은 디렉토리"를 순회하면
 # 복원 대상이 이미 사라진 뒤다. 활성 세션 hook 경로를 복원하려면 update 직전의 버전 목록을 먼저 기록한다.
 BEFORE_VERSIONS=""
 [ -d "$CACHE_BASE" ] && BEFORE_VERSIONS=$(ls -1 "$CACHE_BASE" 2>/dev/null || true)
@@ -80,12 +80,12 @@ if [ -d "$NEW_CACHE" ] && [ ! -d "$NEW_CACHE/.git" ]; then
 fi
 
 # --- Step 2b: 신버전보다 낮은 버전 경로를 신버전 심볼릭으로 맞춘다 ---
-# 활성 세션의 PreToolUse / SessionStart hook 은 시작 시점에 결정된 plugin root 경로(옛 버전)를
-# 계속 호출한다. 그 경로가 사라지면 hook 이 ENOENT 로 실패하고, 옛 실디렉토리로 남아 있으면
-# 세션이 끝날 때까지 옛 코드가 실행된다.
+# 활성 세션의 PreToolUse / SessionStart hook 은 시작 시점에 결정된 plugin root 경로(이전 버전)를
+# 계속 호출한다. 그 경로가 사라지면 hook 이 ENOENT 로 실패하고, 이전 실디렉토리로 남아 있으면
+# 세션이 끝날 때까지 이전 코드가 실행된다.
 #
-# 이 스크립트는 안전장치(대외비 가드·한시 권한) 코드를 배치한다. 옛 경로 잔존은 곧 옛 가드
-# 잔존이다. 실제로 가드를 두 번 고친 뒤에도 옛 경로에는 첫 결함이 남아 있었다. 버전 표시는
+# 이 스크립트는 안전장치(대외비 가드·한시 권한) 코드를 배치한다. 이전 경로 잔존은 곧 이전 가드
+# 잔존이다. 실제로 가드를 두 번 고친 뒤에도 이전 경로에는 첫 결함이 남아 있었다. 버전 표시는
 # 최신인데 검사는 고쳐지기 전 코드가 수행하고 있었다.
 #
 # 그래서 판정 기준은 존재 형태(심볼릭인가)가 아니라 버전 비교다. session-start.mjs 의
@@ -127,10 +127,10 @@ for OLD_NAME in $CANDIDATES; do
   else
     ln -sfn "$NEW_VERSION" "$TARGET"
   fi
-  echo "✔ 옛 버전 경로 정렬: $OLD_NAME → $NEW_VERSION (활성 세션 hook 유지)"
+  echo "✔ 이전 버전 경로 정렬: $OLD_NAME → $NEW_VERSION (활성 세션 hook 유지)"
   RESTORED=$((RESTORED + 1))
 done
-[ "$RESTORED" -eq 0 ] && echo "ℹ 정렬할 옛 버전 경로 없음"
+[ "$RESTORED" -eq 0 ] && echo "ℹ 정렬할 이전 버전 경로 없음"
 
 # --- Step 3: 검증 ---
 # 판정 기준은 캐시의 VERSION 과 origin/main 의 VERSION 이 같은가다. 이 비교는 버전이

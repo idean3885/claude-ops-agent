@@ -263,7 +263,7 @@ def ensure_https_upgrades_off(args):
 
 def https_upgrade_problem(args):
     """http 패턴이 있는데 https 자동 전환 기능을 다 끄지 않은 등록이면 "https-upgrade", 아니면 None.
-    한 기능만 끈 옛 등록은 최신 Chrome 이 다른 기능으로 http 를 https 로 바꿔 막힌다 (#1123 후속, #1147)"""
+    한 기능만 끈 이전 등록은 최신 Chrome 이 다른 기능으로 http 를 https 로 바꿔 막힌다 (#1123 후속, #1147)"""
     _, changed = ensure_https_upgrades_off(args)
     return "https-upgrade" if changed else None
 

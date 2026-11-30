@@ -8,7 +8,7 @@
 # 사용: action-gate-allow.sh on|off|status [scopes] [ttl_minutes] [session_id]
 #   on      마커 생성 (기본 TTL 30분).
 #           scopes 를 주면 그 갈래만 열린다. 생략하면 all 이고 모든 갈래가 열린다.
-#           두 번째 인자가 숫자면 옛 형식(ttl)으로 읽어 all 로 연다.
+#           두 번째 인자가 숫자면 이전 형식(ttl)으로 읽어 all 로 연다.
 #           **기존 마커를 대체한다.** 합집합으로 열지 않는다: 합치면 TTL 도 함께 연장되어
 #           먼저 연 갈래의 개방 시간이 사람이 의도한 길이를 넘긴다. 두 갈래가 필요하면
 #           `on a,b` 로 한 번에 연다. 차단 메시지가 이미 열린 갈래를 담은 명령을 제시한다.
@@ -92,7 +92,7 @@ case "$cmd" in
   on)
     arg2="${2:-}"
     if [[ "$arg2" =~ ^[0-9]+$ ]]; then
-      # 옛 형식: on [ttl] [session_id]
+      # 이전 형식: on [ttl] [session_id]
       scopes="all"
       ttl="$arg2"
       sid="${3:-}"

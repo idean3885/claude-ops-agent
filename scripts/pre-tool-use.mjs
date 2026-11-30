@@ -716,7 +716,7 @@ if (!DISABLE) {
             return `${head}\n      이유: ${o.why}\n      대신: ${o.alt}`;
           }).join('\n');
           // 안내 경로에 버전을 넣지 않는다. CLAUDE_PLUGIN_ROOT 는 캐시의 버전 디렉토리라
-          // 갱신 뒤 이 문구를 복사해 둔 사용자가 옛 스크립트를 켜게 된다 (#202).
+          // 갱신 뒤 이 문구를 복사해 둔 사용자가 이전 스크립트를 켜게 된다 (#202).
           // 고정 경로는 SessionStart 의 linkCurrentRoot 가 활성 버전으로 유지한다.
           // 큰따옴표 안의 ~ 는 확장되지 않으므로 경로를 따옴표로 감싸지 않는다. 이 경로에는 공백이 없다.
           const gateRoot = '~/.claude/ops-agent/current';
