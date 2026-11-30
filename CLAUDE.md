@@ -107,7 +107,7 @@ PlantUML 사용 시: `example.puml` → `example.svg` 필수 생성
 
 [Semantic Versioning](https://semver.org/) 기준.
 
-**변경은 `Unreleased` 에 쌓고, PR 이 머지되면 워크플로가 바로 릴리즈를 끊는다.** PR 안에서는 버전을 올리지 않는다. 병행 세션끼리 같은 번호가 부딪히기 때문이다. 릴리즈를 미루면 머지됐지만 릴리즈 전인 규칙이 설치본에 없어, 다른 세션이 옛 규칙으로 작업한다 (#870). 버전은 `bump-version.sh next` 가 Unreleased 로 정한다. MAJOR 는 브레이킹 체인지, MINOR 는 기능 추가, PATCH 는 버그 픽스 · 기능 개선이다(SemVer). 판별은 체인지로그 분류로 한다: `**BREAKING**` 표시 → MAJOR, Added · Deprecated → MINOR, 그 밖 → PATCH ([ADR-0040](docs/adr/0040-human-designs-and-decides-ai-ships-fast.md)).
+**변경은 `Unreleased` 에 쌓고, PR 이 머지되면 워크플로가 바로 릴리즈를 끊는다.** PR 안에서는 버전을 올리지 않는다. 병행 세션끼리 같은 번호가 부딪히기 때문이다. 릴리즈를 미루면 머지됐지만 릴리즈 전인 규칙이 설치본에 없어, 다른 세션이 이전 규칙으로 작업한다 (#870). 버전은 `bump-version.sh next` 가 Unreleased 로 정한다. MAJOR 는 브레이킹 체인지, MINOR 는 기능 추가, PATCH 는 버그 픽스 · 기능 개선이다(SemVer). 판별은 체인지로그 분류로 한다: `**BREAKING**` 표시 → MAJOR, Added · Deprecated → MINOR, 그 밖 → PATCH ([ADR-0040](docs/adr/0040-human-designs-and-decides-ai-ships-fast.md)).
 
 체인지로그는 [Keep a Changelog 1.1.0](https://keepachangelog.com/ko/1.1.0/) 을 따른다. 그 규격이 `Unreleased` 를 권하는 근거는 릴리즈 시점의 작성 부담 제거, 다음 버전 예고, 몰아 쓰지 않기, 워크플로 편입 넷이다.
 

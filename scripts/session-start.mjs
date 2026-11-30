@@ -239,7 +239,7 @@ function ensurePluginGitIdentity() {
 // 이전 구현은 이름이 다르면 전부 지웠다. 그래서 릴리스 직후 구버전 세션의 SessionStart 가
 // 방금 설치된 신버전을 지워, 동기 스크립트가 성공을 보고한 뒤에도 캐시가 구버전으로 남았다.
 //
-// 삭제한 자리에는 현재 버전을 가리키는 심볼릭을 남긴다. 옛 경로를 잡고 있는 활성 세션의
+// 삭제한 자리에는 현재 버전을 가리키는 심볼릭을 남긴다. 이전 경로를 잡고 있는 활성 세션의
 // hook 호출이 ENOENT 로 실패하지 않고 신버전 코드를 해소한다.
 function parseSemver(name) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(name);
@@ -268,7 +268,7 @@ function cleanupStaleVersions() {
       if (compareSemver(other, current) >= 0) continue;
 
       const target = join(cacheParent, dir);
-      // 이미 심볼릭이면 옛 경로 연결 장치다. 그대로 둔다.
+      // 이미 심볼릭이면 이전 경로 연결 장치다. 그대로 둔다.
       if (lstatSync(target).isSymbolicLink()) continue;
 
       execSync(`rm -rf "${target}"`, { timeout: 5000, stdio: 'ignore' });
@@ -297,7 +297,7 @@ function migrateOmcStateToOpsAgent() {
 // --- Maintain ~/.claude/ops-agent/current -> active plugin root ---
 // 소비자와 안내 문구가 참조할 버전 무관 진입점 하나. 캐시 디렉토리 이름은 버전이라
 // 갱신 때마다 바뀌고, 소비자가 글롭으로 찾으면 정렬 규칙에 따라 낡은 버전을 집는다.
-// 안내 문구에 버전이 들어가면 그 문구를 복사해 둔 사용자가 나중에 옛 스크립트를 실행한다.
+// 안내 문구에 버전이 들어가면 그 문구를 복사해 둔 사용자가 나중에 이전 스크립트를 실행한다.
 //
 // cleanupStaleVersions 는 이미 설치됐던 버전 디렉토리만 잇는다. 한 번도 설치된 적 없는
 // 버전이 문구에 들어가면 그 경로는 없다. 고정 경로는 그 조건에 걸리지 않는다.

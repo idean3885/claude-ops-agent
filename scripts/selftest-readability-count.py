@@ -99,7 +99,7 @@ PN9_DOCS = {
     'inline': ('값은 ~~10~~ 12 다\n', 1),
     'multi_line_para': ('앞 ~~틀린\n문장~~ 뒤\n', 2),
     'para_middle_line': ('앞 ~~틀린\n가운데 줄\n문장~~ 뒤\n', 2),
-    'table_cell': ('| a | b |\n|---|---|\n| ~~옛 값~~ | 새 값 |\n', 1),
+    'table_cell': ('| a | b |\n|---|---|\n| ~~이전 값~~ | 새 값 |\n', 1),
     'inline_code': ('`~~a~~` 는 취소선 문법이다\n', 0),
     'fence': ('```markdown\n~~a~~\n```\n', 0),
     'escaped': ('\\~\\~a\\~\\~ 는 글자다\n', 0),

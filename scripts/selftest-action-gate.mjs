@@ -95,7 +95,7 @@ const TTL_CASES = [
   ['갈래를 공백으로 나열', ['on', 'git-force', 'cluster-write'], 1, 'on git-force,cluster-write'],
   ['ttl 이 숫자', ['on', 'git-force', '30'], 0, ''],
   ['ttl 생략', ['on', 'git-force'], 0, ''],
-  ['옛 형식 (ttl 만)', ['on', '30'], 0, ''],
+  ['이전 형식 (ttl 만)', ['on', '30'], 0, ''],
   // 갈래 이름은 스크립트 머리 주석의 목록과 대조한다 (#439). 오타가 마커에 들어가면 열린 것처럼 보인다.
   ['없는 갈래 이름', ['on', 'clustr-write'], 1, '유효한 갈래: '],
   ['목록 중 하나가 없는 이름', ['on', 'repo-merge,git-frce'], 1, '없는 갈래입니다: git-frce'],
@@ -496,7 +496,7 @@ reviewCase('2회 채우고도 차단 남음', '## 주장 검증\n- 1회: 차단 
 reviewCase('차단이 줄지 않음은 사람 판단', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 1건\n', false, '사람 판단');
 reviewCase('차단이 늘어도 사람 판단', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 2건\n', false, '사람 판단');
 reviewCase('0건 뒤 차단은 멈춤이 아니다', '## 주장 검증\n- 1회: 차단 0건\n- 2회: 차단 1건\n', false, '마지막 회차(2회)');
-reviewCase('차단 건수 없는 옛 형식', '## 주장 검증\n- 1회: 지적 0건\n', false, '차단 건수가 없다');
+reviewCase('차단 건수 없는 이전 형식', '## 주장 검증\n- 1회: 지적 0건\n', false, '차단 건수가 없다');
 reviewCase('회차 건너뜀', '## 주장 검증\n- 1회: 차단 2건\n- 3회: 차단 0건\n', false, '이어지지 않는다');
 reviewCase('첫 어긋난 줄을 가리킨다', '## 주장 검증\n- 2회: 차단 1건\n- 3회: 차단 0건\n', false, '1번째 줄이 2회');
 // 주장 검증 입력 (#928). 「빠진 행」은 이슈 원문을 받아야 검출력이 있다. 노트에 원문 파일 경로가 있고 그 파일이 비어 있지 않아야 한다.
@@ -812,7 +812,7 @@ const LINT_CASES = [
   ['PR 코멘트 heredoc (--body-file -)', 'deny', "gh pr comment 3 --body-file - <<'EOF'\n- 영향: 없음\nEOF", { reasonHas: LINT_DENY }],
   ['차단 안내에 판단 재료 점검', 'deny', `gh pr edit 3 --body-file ${labelBody}`, { reasonHas: 'tech-comm TC5 · TC6' }],
   ['PN8 물결표 취소선', 'deny', 'gh pr comment 3 --body "범위 1~2 와 3~4"', { reasonHas: '[PN8]' }],
-  ['PN9 정정 취소선', 'deny', 'gh issue comment 3 --body "~~사용률이 0 이다~~ (정정: 옛 컬럼)"', { reasonHas: '[PN9]' }],
+  ['PN9 정정 취소선', 'deny', 'gh issue comment 3 --body "~~사용률이 0 이다~~ (정정: 기존 컬럼)"', { reasonHas: '[PN9]' }],
   ['고친 본문은 통과', 'pass', `gh issue edit 3 --body-file ${fixedBody}`],
   ['형식이 정한 키(기존 기록)는 통과', 'pass', `gh issue edit 3 --body-file ${recordBody}`],
   ['제목은 보지 않는다', 'pass', 'gh pr edit 3 --title "원인: 캐시"'],

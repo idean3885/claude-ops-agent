@@ -477,13 +477,13 @@ def judge_one(path: str, state: dict) -> None:
     if path_baseline:
         record_path_baseline(path, mtime, answers, corrections, state)
         return
-    # why: 쉬었다 이어 쓴 세션은 다시 판정된다. 옛 줄을 남기면 답 수 · 교정 · 승인 대기가 두 번 센다
+    # why: 쉬었다 이어 쓴 세션은 다시 판정된다. 이전 줄을 남기면 답 수 · 교정 · 승인 대기가 두 번 센다
     out = lesson_path("judgments.jsonl")
     old = read_jsonl(out)
     prev = next((r for r in reversed(old) if r.get("transcript") == path), None)
     rows = [r for r in old if r.get("transcript") != path]
     # why: 이어 쓴 세션을 다시 판정해도 이미 승인한 교정을 다시 올리지 않고, 기간은 처음 판정한 시점의 세션 시각으로 고정한다
-    # why: 기각 · 만료로 닫힌 세션도 검토가 끝난 것이다. reviewed 만 보면 그 세션을 다시 판정할 때 옛 교정이 후보로 되살아난다
+    # why: 기각 · 만료로 닫힌 세션도 검토가 끝난 것이다. reviewed 만 보면 그 세션을 다시 판정할 때 이전 교정이 후보로 되살아난다
     closed = bool(prev) and prev.get("status") != "pending"
     seen = {c.get("answer") for c in prev.get("corrections", [])} if closed else set()
     # why: 승인 묶음은 후보 단위로 닫는다. 대기 중에 다시 판정해도 이미 본 후보를 다시 올리지 않는다 (#1209)
@@ -498,7 +498,7 @@ def judge_one(path: str, state: dict) -> None:
         status = "rejected"
     if baseline:
         status = "reviewed"
-    # why: 다시 판정하면 옛 행이 지워져 그 판정의 비용도 사라진다. 실행마다의 비용을 이어 붙여 사용량 역산이 빠짐없이 센다 (#1242)
+    # why: 다시 판정하면 이전 행이 지워져 그 판정의 비용도 사라진다. 실행마다의 비용을 이어 붙여 사용량 역산이 빠짐없이 센다 (#1242)
     runs = (prev.get("judge_runs") or [{"ts": prev.get("ts"), "cost_usd": prev.get("cost_usd"), "usage": prev.get("usage")}]) if prev else []
     runs = runs + [{"ts": now_iso(), "cost_usd": cost, "usage": usage}]
     rows.append({
