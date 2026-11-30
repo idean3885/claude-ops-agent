@@ -30,6 +30,16 @@ requires:
 
 쓰기가 필요해지면 **거기서 멈춘다.** 무엇을 왜 하려는지와 함께 넘기고, 실행은 사람이 한다. 점검을 하다가 고치기 시작하면 점검 결과와 조치 결과가 같은 보고에 섞여 무엇이 원래 상태였는지 남지 않는다.
 
+### 설치를 넘기기 전 전역 영향 필드
+
+네임스페이스 하나에 설치하는 리허설이어도 `apply` 를 넘기기 전에 렌더링된 매니페스트를 아래 검출기로 보고, 결과를 넘기는 글에 붙인다. kind 목록만 보고 「네임스페이스 밖 자원 없음」이라 답하면 Service 의 고정 nodePort 처럼 네임스페이스 자원 안에 든 전역 필드를 놓친다.
+
+```bash
+helm template ... | python3 ~/.claude/ops-agent/current/scripts/cluster-scope-check.py
+```
+
+검출 대상은 고정 nodePort · hostPort · `hostNetwork: true` · 클러스터 범위 kind(ClusterRole · ClusterRoleBinding · CRD 등)다. 종료 코드 1 이면 줄마다 한 건을 그대로 넘긴다. 검출기는 렌더 결과의 글자만 보므로, 검출된 nodePort 가 운영 서비스와 겹치는지는 `get` 으로 조회해 함께 적는다. 클러스터에만 있는 사용자 정의 클러스터 범위 kind 는 `--extra-kinds` 로 넘긴다.
+
 ## 회전
 
 세 단계다. 각 단계는 산출물 하나를 남기고 다음으로 넘긴다.

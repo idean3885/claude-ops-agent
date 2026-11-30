@@ -8,13 +8,14 @@
 # 사용법:
 #   gh-issue.sh create --title "<제목>" --body-file <본문.md> --type <feat|fix|docs|refactor|chore>
 #                      (--start | --no-start "<사유>")
-#                      [-R <owner/repo | host/owner/repo>] [--structure <iss1|iss5|iss6|iss7|iss10>]
+#                      [-R <owner/repo | host/owner/repo>] [--structure <iss1|iss5|iss6|iss7|iss10>] [--request]
 #                      (-R 이 owner/repo 뿐이면 현재 레포 원격 중 같은 레포의 호스트를 붙인다)
 #                      [--worktree | --checkout] [--base <브랜치>] [--branch <이름>]
 #   gh-issue.sh start <번호> [--type <타입>] [-R <레포>] [--worktree | --checkout] [--base <브랜치>] [--branch <이름>]
 #
 #   --type       라벨 · 브랜치 접두. 생성 시 라벨이 없으면 만든다 (providers/github.md 라벨 매핑)
 #   --structure  본문 구조. 기본값은 fix → iss1, 그 외 → iss5 (extensions/issue.md 「필수 구조」 절)
+#   --request    실행 요청 이슈(다른 사람 · 팀에 실행을 요청). 본문 맨 위(첫 ## 앞)에 「블로킹:」 줄을 요구한다 (ISS5 합격선, #1314)
 #   --start      생성 직후 start 로 담당자 · 시작 코멘트 · (코드 작업이면) 브랜치
 #   --no-start   지금 착수하지 않는 이슈(백로그 · 후속). 사유를 출력에 남긴다
 #   --worktree   레포 안 `.claude/worktrees/{타입}-{번호}` 워크트리를 이슈에 연결된 브랜치로 연다 (가이드 기본값. 플래그를 생략하면 브랜치를 만들지 않는다)
@@ -221,7 +222,7 @@ cmd_start() {
 
 # ─── create ───
 cmd_create() {
-  local TITLE="" BODY="" TYPE="" REPO="" STRUCTURE="" START="" NO_START_REASON="" START_ARGS=()
+  local TITLE="" BODY="" TYPE="" REPO="" STRUCTURE="" REQUEST=() START="" NO_START_REASON="" START_ARGS=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --title) TITLE="${2:-}"; shift 2;;
@@ -229,6 +230,7 @@ cmd_create() {
       --type) TYPE="${2:-}"; shift 2;;
       -R|--repo) REPO="${2:-}"; shift 2;;
       --structure) STRUCTURE="${2:-}"; shift 2;;
+      --request) REQUEST=(--request); shift;;
       --start) START=1; shift;;
       --no-start) NO_START_REASON="${2:-}"; shift 2 || shift;;
       --worktree|--checkout) START_ARGS+=("$1"); shift;;
@@ -268,7 +270,7 @@ print(json.dumps({"status": "error", "step": "body-lint", "hits": hits,
 
   # 본문 구조 검사. 실패하면 생성하지 않는다.
   local CHECK
-  if ! CHECK=$(node "$SCRIPT_DIR/issue-body-rules.mjs" --structure "$STRUCTURE" < "$BODY"); then
+  if ! CHECK=$(node "$SCRIPT_DIR/issue-body-rules.mjs" --structure "$STRUCTURE" ${REQUEST[@]+"${REQUEST[@]}"} < "$BODY"); then
     python3 -c '
 import json, sys
 d = json.loads(sys.argv[1]); d["status"] = "error"; d["step"] = "body-check"

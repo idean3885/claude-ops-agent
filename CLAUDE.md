@@ -300,6 +300,14 @@ main ────────────────●─────
   python3 scripts/selftest-usage-log.py
   python3 scripts/selftest-lessons-judge.py
   ```
+- [ ] **`scripts/expert-format-check.mjs` 를 고쳤으면 자체 점검을 실행한다.** 전문가 반환의 표 형식 검사는 걸릴 때만 드러나, 판정이 무너지면 원천의 말을 건너뛴 낱말 판정과 요구사항을 채우지 못한 추천이 신호 없이 통과한다.
+  ```bash
+  node scripts/selftest-expert-format.mjs
+  ```
+- [ ] **`scripts/cluster-scope-check.py` 를 고쳤으면 자체 점검을 실행한다.** 검출이 무너지면 「네임스페이스 밖 자원 없음」이 신호 없이 나가고, 운영 클러스터 설치에서야 충돌이 드러난다.
+  ```bash
+  python3 scripts/selftest-cluster-scope-check.py
+  ```
 - [ ] CLAUDE.md 템플릿 부분과 프로젝트 부분 구분 유지
 - [ ] 적용 사례 레포에서 스킬이 정상 동작하는지 확인
 
