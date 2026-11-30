@@ -192,6 +192,18 @@ adapterCase('본문 검사 실패는 생성하지 않는다', ['create', '--titl
 adapterCase('fix 는 ISS1 기본 (ISS5 본문은 거부)', ['create', '--title', 't', '--body-file', okBody, '--type', 'fix', '--start'], 1, { logNot: ['gh issue create'] });
 adapterCase('fix + ISS1 본문 통과', ['create', '--title', 't', '--body-file', fixBody, '--type', 'fix', '--no-start', 'x'], 0, { logHas: ['gh issue create'] });
 adapterCase('--structure 가 기본값을 덮는다', ['create', '--title', 't', '--body-file', okBody, '--type', 'fix', '--structure', 'iss5', '--no-start', 'x'], 0, { logHas: ['gh issue create'] });
+// #1314: 실행 요청 이슈는 본문 맨 위(첫 ## 앞)에 블로킹 줄을 둔다
+{
+  const reqTop = join(sandbox, 'req-top.md');
+  writeFileSync(reqTop, '블로킹: 없음\n\n' + ISS5_OK);
+  const reqTodoOnly = join(sandbox, 'req-todo.md');
+  // 블로킹 줄 자체는 있고 위치만 틀린 본문이다. 위치 조건을 없애면 이 케이스가 통과해 버린다
+  writeFileSync(reqTodoOnly, ISS5_OK + '\n## 할 일\n블로킹: 요청하면 운영 연결이 끊긴다\n');
+  adapterCase('실행 요청 + 맨 위 블로킹 줄은 생성한다', ['create', '--title', 't', '--body-file', reqTop, '--type', 'feat', '--request', '--no-start', 'x'], 0, { logHas: ['gh issue create'] });
+  adapterCase('실행 요청 + 블로킹이 할 일 절에만 있으면 생성하지 않는다', ['create', '--title', 't', '--body-file', reqTodoOnly, '--type', 'feat', '--request', '--no-start', 'x'], 1, { logNot: ['gh issue create'], json: { step: 'body-check' } });
+  adapterCase('실행 요청 + 블로킹 줄이 없으면 생성하지 않는다', ['create', '--title', 't', '--body-file', okBody, '--type', 'feat', '--request', '--no-start', 'x'], 1, { logNot: ['gh issue create'], json: { step: 'body-check' } });
+  adapterCase('일반 기능 이슈는 블로킹 줄 없이 생성한다', ['create', '--title', 't', '--body-file', okBody, '--type', 'feat', '--no-start', 'x'], 0, { logHas: ['gh issue create'] });
+}
 adapterCase('--no-start 는 생성만 하고 사유를 낸다', [...CREATE, '--no-start', '후속'], 0, { logHas: ['gh issue create', '--label feat'], logNot: ['issue edit', 'issue comment'], json: { status: 'ok', number: '42', start: 'skipped', reason: '후속' } });
 adapterCase('라벨이 없으면 만든다', [...CREATE, '--no-start', 'x'], 0, { env: { FAKE_LABELS_REPO: 'fix' }, logHas: ['gh label create feat'] });
 adapterCase('라벨이 있으면 만들지 않는다', [...CREATE, '--no-start', 'x'], 0, { logNot: ['gh label create'] });

@@ -7,7 +7,7 @@
  * 같은 모듈을 불러 쓴다 (`what-guard-rules.mjs` 와 같은 꼴). 룰이 호출부마다 복제되면 같은 본문이
  * 경로에 따라 통과·차단으로 달라진다.
  *
- * 분담: 이 모듈은 구조(절 제목 · 불릿 수 · 기존 기록 줄 · 줄글 · 중첩 불릿 · 점검 기록 · What · Why 의
+ * 분담: 이 모듈은 구조(절 제목 · 불릿 수 · 기존 기록 줄 · 실행 요청의 블로킹 줄 · 줄글 · 중첩 불릿 · 점검 기록 · What · Why 의
  * 버전 표기)만 본다. 어휘(대외비 · 구현 세부)는 훅의 대외비 가드 · What 가드가, 나머지(ISS2 제목 등)는
  * lint 가 본다. 버전 표기를 What 가드가 아니라 여기서 보는 것은, What 가드가 PR · 커밋 본문에도 걸려
  * 버전을 적어야 하는 자리까지 막기 때문이다. 이슈의 What · Why 에서만 금지다 (#1067).
@@ -16,6 +16,7 @@
  *   import { checkIssueBody } from './issue-body-rules.mjs';
  *   const { ok, failures } = checkIssueBody(body, 'iss5');
  *   node scripts/issue-body-rules.mjs --structure iss5 < body.md   # JSON 한 줄, 실패면 종료 1
+ *   node scripts/issue-body-rules.mjs --structure iss5 --request < body.md   # 실행 요청 이슈 (#1314)
  */
 import { readFileSync, realpathSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -30,6 +31,8 @@ const HEADING = /^#{1,6}\s+/;
 const TABLE = /^\s*\|/;
 const RECORD_LINE = /^(?:[-*]|\d+\.)\s+(?:\*\*)?기존 기록(?:\*\*)?\s*[:：]/;
 const NESTED_BULLET = /^\s+(?:[-*]|\d+\.)\s+/;
+// 실행 요청 이슈의 블로킹 줄: 본문 맨 위(첫 ## 앞)에 「블로킹: …」 (#1314)
+const BLOCKING_LINE = /^(?:(?:[-*]|\d+\.)\s+)?(?:\*\*)?블로킹(?:\*\*)?\s*[:：]\s*\S/;
 // 점검 기록: 날짜와 점검 낱말이 한 줄에 있다. 「알파 실측 (2026-11-17, …)」 · 「점검 일시: 2026-11-17」 꼴이 대상이다 (#1067).
 // 점검 낱말 뒤에 주격 · 목적격 조사가 붙으면 명사로 쓴 사실(「자체 점검이 … 비었다」)이라 넘긴다
 const DATE = /\d{4}[-.]\d{1,2}[-.]\d{1,2}/;
@@ -86,9 +89,10 @@ function hasSection(sections, prefix) {
 /**
  * @param {string} body
  * @param {'iss1'|'iss5'|'iss6'|'iss7'|'iss10'} structure
+ * @param {{request?: boolean}} [opts] request: 실행 요청 이슈. 본문 맨 위(첫 ## 앞)에 블로킹 줄을 요구한다
  * @returns {{ok: boolean, structure: string, failures: Array<{check: string, message: string}>}}
  */
-export function checkIssueBody(body, structure) {
+export function checkIssueBody(body, structure, opts = {}) {
   const spec = STRUCTURES[structure];
   if (!spec) {
     return { ok: false, structure, failures: [{ check: 'structure', message: `모르는 구조: ${structure}. iss1 · iss5 · iss6 · iss7 · iss10 중 하나` }] };
@@ -105,6 +109,21 @@ export function checkIssueBody(body, structure) {
   for (const name of spec.forbidden || []) {
     if (sections.some(s => s.title.includes(name))) {
       failures.push({ check: 'forbidden-section', message: `절 「${name}」 은 이슈에 두지 않는다 (ISS5 합격선). PR 본문으로` });
+    }
+  }
+
+  // 실행 요청 이슈: 받는 사람이 첫 화면에서 착수 가능 여부를 판정하도록 블로킹을 맨 위에 둔다 (ISS5 합격선, #1314)
+  if (opts.request) {
+    const firstH2 = lines.findIndex(l => /^##\s/.test(l));
+    const top = firstH2 < 0 ? lines : lines.slice(0, firstH2);
+    if (!top.some(l => BLOCKING_LINE.test(l))) {
+      const elsewhere = lines.findIndex(l => BLOCKING_LINE.test(l.trim()));
+      failures.push({
+        check: 'blocking-top',
+        message: elsewhere >= 0
+          ? `${elsewhere + 1}행: 블로킹 줄이 본문 맨 위가 아니다. 실행 요청 이슈는 첫 ## 절 앞에 「블로킹: …」 줄을 둔다 (ISS5 합격선)`
+          : '실행 요청 이슈 본문 맨 위(첫 ## 절 앞)에 「블로킹: {실행을 막는 항목 | 없음}」 줄이 없다 (ISS5 합격선)',
+      });
     }
   }
 
@@ -189,7 +208,7 @@ if (isEntry) {
   const idx = process.argv.indexOf('--structure');
   const structure = idx >= 0 ? process.argv[idx + 1] : 'iss5';
   const body = readFileSync(0, 'utf8');
-  const result = checkIssueBody(body, structure);
+  const result = checkIssueBody(body, structure, { request: process.argv.includes('--request') });
   process.stdout.write(JSON.stringify(result) + '\n');
   process.exit(result.ok ? 0 : 1);
 }
