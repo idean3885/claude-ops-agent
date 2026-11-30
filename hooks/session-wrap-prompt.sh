@@ -89,6 +89,57 @@ else
   echo "세션 인덱스 없음: 어댑터로 만들거나 시작한 이슈가 없다. 대상 이슈는 대화에서 모은다."
 fi
 
+# 미커밋 잔여 (#1309): 사용자가 설정한 워킹 카피(~/.claude/ops-agent/wrap-repos.local.json)의 미커밋 파일 중
+# 이 세션 기록의 도구 입력에 경로가 나온 것만 워킹 카피마다 한 줄로 낸다. 없으면 0줄이다.
+# Why: 릴리스 실패의 종료 코드가 가려져 세션이 「남은 작업 없음」으로 종결하고 파일이 미커밋으로 남았다.
+#   여러 세션이 함께 쓰는 워킹 카피라 미커밋 전부를 내면 다른 세션이 작업 중인 파일까지 떠 조사 비용이 든다.
+#   그래서 이 세션 기록의 도구 입력(글이 아니라 실행한 명령 · 편집)에 나온 경로만 본다.
+#   상대 경로는 같은 도구 입력에 워킹 카피 디렉토리 이름도 있을 때만 이 세션 파일로 친다 (README.md 같은 흔한 이름 오탐).
+TRANSCRIPT=$(printf '%s' "$INPUT" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin).get("transcript_path") or "")
+except Exception:
+    pass' 2>/dev/null || true)
+WRAP_REPOS="$HOME/.claude/ops-agent/wrap-repos.local.json"
+if [[ -s "$WRAP_REPOS" && -n "$TRANSCRIPT" && -s "$TRANSCRIPT" ]]; then
+  python3 - "$WRAP_REPOS" "$TRANSCRIPT" <<'PY' 2>/dev/null || true
+import json, os, subprocess, sys
+cfg, tr = sys.argv[1], sys.argv[2]
+repos = [os.path.expanduser(r) for r in json.load(open(cfg, encoding="utf-8")).get("repos", [])]
+dirty = {}
+for repo in repos:
+    if not os.path.isdir(os.path.join(repo, ".git")) and not os.path.isfile(os.path.join(repo, ".git")):
+        continue
+    out = subprocess.run(["git", "-C", repo, "status", "--porcelain", "--untracked-files=all"],
+                         capture_output=True, text=True, timeout=1).stdout
+    paths = [l[3:].split(" -> ")[-1].strip('"') for l in out.splitlines() if len(l) > 3]
+    if paths:
+        dirty[repo] = paths
+if not dirty:
+    sys.exit(0)
+inputs = []
+with open(tr, encoding="utf-8", errors="replace") as f:
+    for line in f:
+        if '"tool_use"' not in line:
+            continue
+        try:
+            content = (json.loads(line).get("message") or {}).get("content")
+        except Exception:
+            continue
+        if isinstance(content, list):
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    inputs.append(json.dumps(b.get("input"), ensure_ascii=False))
+for repo, paths in dirty.items():
+    name = os.path.basename(repo.rstrip("/"))
+    hit = [p for p in paths
+           if any(os.path.join(repo, p) in s or (p in s and name in s) for s in inputs)]
+    if hit:
+        shown = ", ".join(hit[:5]) + (f" 외 {len(hit) - 5}개" if len(hit) > 5 else "")
+        print(f"미커밋 잔여 {repo}: {shown} (이 세션이 손댄 파일. 커밋 · 릴리스가 끝났는지 확인한다)")
+PY
+fi
+
 # 레슨 승인 묶음: 올릴 대기가 있을 때만 한 줄. 판정 · 집계는 lessons-judge.py 가 하고 여기는 전달만 한다 (ADR-0047).
 # 실패해도 마무리 안내는 그대로 나간다.
 python3 "$PLUGIN_ROOT/scripts/lessons-judge.py" wrap 2>/dev/null || true

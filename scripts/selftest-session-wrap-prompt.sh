@@ -10,8 +10,8 @@ HOOK="$ROOT/hooks/session-wrap-prompt.sh"
 export HOME="$(mktemp -d)"   # 지표 파일을 실제 홈에 남기지 않는다
 
 # 훅 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 여러 줄을 내는 훅이 SIGPIPE 로 끝나 pipefail 에 걸린다
-run_hook() {  # run_hook <문장> [session_id]
-  python3 -c 'import json,sys;print(json.dumps({"prompt":sys.argv[1],"session_id":sys.argv[2]}))' "$1" "${2:-}" | bash "$HOOK"
+run_hook() {  # run_hook <문장> [session_id] [transcript_path]
+  python3 -c 'import json,sys;print(json.dumps({"prompt":sys.argv[1],"session_id":sys.argv[2],"transcript_path":sys.argv[3]}))' "$1" "${2:-}" "${3:-}" | bash "$HOOK"
 }
 fires() {
   local out; out=$(run_hook "$1")
@@ -126,6 +126,35 @@ OUT=$(CLAUDE_PLUGIN_ROOT="$BROKEN" run_hook "세션 마무리" "sid-f"); RC=$?
 check "레슨 판정이 실패해도 마무리 안내는 나간다" grep -q '세션 마무리 감지' <<<"$OUT"
 check "레슨 판정이 실패해도 훅은 성공으로 끝난다" test "$RC" = 0
 rm -rf "$BROKEN"
+
+# 미커밋 잔여 (#1309): 설정한 워킹 카피의 미커밋 파일 중 이 세션 기록의 도구 입력에 경로가 나온 것만 한 줄로 낸다
+gitq() { git -c user.name=t -c user.email=t@example.invalid "$@"; }
+WC="$(mktemp -d)/shared-wc"; mkdir -p "$WC/docs"
+(cd "$WC" && gitq init -q && gitq commit -q --allow-empty -m init)
+echo a > "$WC/docs/mine.md"; echo b > "$WC/docs/other.md"; echo c > "$WC/README.md"
+TR="$(mktemp)"
+python3 - "$TR" "$WC" <<'PY'
+import json, sys
+tr, wc = sys.argv[1], sys.argv[2]
+rows = [
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": f"{wc}/docs/mine.md"}}]}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": f"{wc}/docs/other.md 는 다른 세션 파일"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "cat README.md"}}]}},
+]
+open(tr, "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+PY
+OUT=$(run_hook "세션 마무리" "sid-w" "$TR")
+check "설정이 없으면 잔여 줄을 내지 않는다" test -z "$(grep '미커밋 잔여' <<<"$OUT")"
+printf '{"repos": ["%s", "%s/missing"]}\n' "$WC" "$WC" > "$HOME/.claude/ops-agent/wrap-repos.local.json"
+OUT=$(run_hook "세션 마무리" "sid-w" "$TR")
+check "도구 입력에 경로가 나온 미커밋 파일을 낸다" grep -q "미커밋 잔여.*docs/mine.md" <<<"$OUT"
+check "도구 입력이 아닌 글에만 나온 파일은 내지 않는다" test -z "$(grep 'docs/other.md' <<<"$OUT")"
+check "워킹 카피 이름 없이 상대 경로만 나온 파일은 내지 않는다" test -z "$(grep 'README.md' <<<"$OUT")"
+check "없는 워킹 카피가 있어도 마무리 안내는 나간다" grep -q '세션 마무리 감지' <<<"$OUT"
+(cd "$WC" && gitq add -A && gitq commit -q -m done)
+OUT=$(run_hook "세션 마무리" "sid-w" "$TR")
+check "모두 커밋됐으면 잔여 줄을 내지 않는다" test -z "$(grep '미커밋 잔여' <<<"$OUT")"
+rm -rf "$(dirname "$WC")" "$TR" "$HOME/.claude/ops-agent/wrap-repos.local.json"
 
 echo "$PASS/$((PASS+FAIL)) 통과"
 [ "$FAIL" -eq 0 ]

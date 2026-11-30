@@ -49,7 +49,7 @@ claude plugin update ops-agent@ops-agent
 | PostToolUse | 문서 편집 후 표현·구조 위반 위치와 수치 | 알림 (마커 파일 있을 때만) |
 | PostToolUse | 스킬·지침·provider 문서 편집 시 `authoring`(AU1~AU8) 자가 점검 지시 | 알림 (경로로 읽는 쪽 판정) |
 | UserPromptSubmit | 자율 위임 문구(자율 진행 · 위임 · 게이트 오픈)를 받은 턴에 계획 · 권한 선취 절차(GATE 3 0단계) 주입 | 알림 (발동은 `metrics/autonomy-prompt.jsonl`, 세션 식별자 포함) |
-| UserPromptSubmit | 세션 마무리 신호(세션 마무리 · 마무리합니다)를 받은 턴에 종결 절차(대상 수집 · 잔여 처리 · 판결) 주입 | 알림 (발동은 `metrics/session-wrap-prompt.jsonl`, 세션 식별자 포함) |
+| UserPromptSubmit | 세션 마무리 신호(세션 마무리 · 마무리합니다)를 받은 턴에 종결 절차(대상 수집 · 잔여 처리 · 판결) 주입. `~/.claude/ops-agent/wrap-repos.local.json` 에 둔 워킹 카피의 미커밋 파일 중 이 세션 도구 입력에 경로가 나온 것을 워킹 카피마다 한 줄로 더한다(없으면 0줄, 예시 `config/wrap-repos.example.json`) | 알림 (발동은 `metrics/session-wrap-prompt.jsonl`, 세션 식별자 포함) |
 | UserPromptSubmit | 메시지 전체가 게이트 개방 명령 한 줄이면 `!` 를 실행하지 않는 대화창에서도 그 명령을 실행한다 ([대화창 개방](action-gate.md#대화창-개방)). | 개방 마커 (`.cache/action-gate-allow.json`) |
 | Stop → 다음 턴 | 직전 응답의 표현 규칙 위반 | 교정 요청 |
 
