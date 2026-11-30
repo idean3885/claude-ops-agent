@@ -304,6 +304,10 @@ main ────────────────●─────
   ```bash
   node scripts/selftest-expert-format.mjs
   ```
+- [ ] **`scripts/cluster-scope-check.py` 를 고쳤으면 자체 점검을 실행한다.** 검출이 무너지면 「네임스페이스 밖 자원 없음」이 신호 없이 나가고, 운영 클러스터 설치에서야 충돌이 드러난다.
+  ```bash
+  python3 scripts/selftest-cluster-scope-check.py
+  ```
 - [ ] CLAUDE.md 템플릿 부분과 프로젝트 부분 구분 유지
 - [ ] 적용 사례 레포에서 스킬이 정상 동작하는지 확인
 
