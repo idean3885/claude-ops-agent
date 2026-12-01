@@ -2,7 +2,7 @@
 """usage-log.py · usage-statusline.sh 자체 점검 (#1242).
 
 상태줄 래퍼는 매 갱신마다 돌아 출력이 깨지면 작업 화면이 깨지고, 기록 · 역산이 무너져도 신호가 없다.
-임시 HOME 으로 래퍼 출력 · 기록 실패 · 변경 없을 때 · 설치 멱등 · 역산의 증가분 · 재시작 · 계수를 확인한다.
+임시 HOME 으로 래퍼 출력 · 기록 실패 · 변경 없을 때 · 설치 멱등 · 트랜스크립트 집계 · 단가 대조 · 계수를 확인한다.
 
     python3 scripts/selftest-usage-log.py [대상 스크립트 디렉토리]
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,7 +103,9 @@ def test_wrapper_passes_output() -> None:
         if rows:
             row = rows[0]
             check("기록 필드", row["session"] == "s1" and row["model"] == "claude-x" and row["cost_usd"] == 1.5
-                  and row["input_tokens"] == 100 and row["output_tokens"] == 20 and "ts" in row, str(row))
+                  and "ts" in row, str(row))
+            check("상태줄의 토큰 값은 세션 누적이 아니라 남기지 않는다 (#1326)",
+                  "input_tokens" not in row and "output_tokens" not in row, str(row))
             check("사용 한도는 받은 모양 그대로 (다른 윈도우 포함)",
                   row["rate_limits"]["spend_limit"] == {"used_percentage": 3}
                   and row["rate_limits"]["five_hour"] == {"used_percentage": 1, "resets_at": 1795461600}, str(row))
@@ -199,9 +202,31 @@ def write_jsonl(path: str, rows: list[dict]) -> None:
 
 
 def row(t: float, session: str, cost: float, used: int, reset: int) -> dict:
-    return {"ts": iso(t), "session": session, "model": "m", "cost_usd": cost, "input_tokens": cost * 100,
-            "output_tokens": cost * 10, "rate_limits": {"five_hour": {"used_percentage": used, "resets_at": reset},
-                                                        "seven_day": {"used_percentage": 30, "resets_at": 1900000000}}}
+    """상태줄 기록 한 줄. 역산은 사용률만 쓰고, 비용은 단가 대조에만 쓴다."""
+    return {"ts": iso(t), "session": session, "model": "m", "cost_usd": cost,
+            "rate_limits": {"five_hour": {"used_percentage": used, "resets_at": reset},
+                            "seven_day": {"used_percentage": 30, "resets_at": 1900000000}}}
+
+
+def message(t: float, session: str, out: float = 0, model: str = "claude-opus-5-5", mid: str | None = None,
+            inp: float = 0, fast: bool = False, write5: float = 0, write1h: float = 0) -> dict:
+    """트랜스크립트의 어시스턴트 메시지 한 줄. 기본 모델의 출력 50000 토큰이 1달러다."""
+    usage = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    if fast:
+        usage["speed"] = "fast"
+    if write5 or write1h:
+        usage["cache_creation_input_tokens"] = write5 + write1h
+        usage["cache_creation"] = {"ephemeral_5m_input_tokens": write5, "ephemeral_1h_input_tokens": write1h}
+    return {"type": "assistant", "timestamp": iso(t).replace("+00:00", "Z"), "sessionId": session,
+            "message": {"id": mid or f"m-{session}-{t}-{out}", "model": model, "usage": usage}}
+
+
+def projects(home: str, *parts: str) -> str:
+    return os.path.join(home, ".claude", "projects", *parts)
+
+
+def judge_project(home: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(ops(home, "lessons", "work")))
 
 
 def test_estimate() -> None:
@@ -209,14 +234,38 @@ def test_estimate() -> None:
     a, b = int(t0 + 5 * 3600), int(t0 + 10 * 3600)
     with tempfile.TemporaryDirectory() as home:
         write_jsonl(ops(home, "metrics", "usage-statusline.jsonl"), [
-            row(t0, "s1", 1.0, 10, a),
-            row(t0 + 600, "s1", 3.0, 12, a),          # 증가분 2.0
-            row(t0 + 1200, "s1", 0.5, 13, a),         # 줄었다: 재시작, 0 으로 세고 새 기준
-            row(t0 + 1800, "s1", 1.5, 14, a),         # 증가분 1.0 (레슨런 처리 구간)
-            row(t0 + 2000, "s3", 5.0, 14, a),
-            row(t0 + 6 * 3600, "s3", 6.0, 22, b),     # 윈도우를 넘는 증가분은 어느 쪽에도 세지 않는다
-            row(t0 + 6 * 3600 + 60, "s2", 1.0, 20, b),
-            row(t0 + 7 * 3600, "s2", 3.0, 24, b),     # 증가분 2.0
+            row(t0, "s1", 0.5, 10, a),
+            row(t0 + 1800, "s1", 3.0, 14, a),
+            row(t0 + 1800, "s6", 0.02, 14, a),         # 수집 시작 60초 안에 시작한 세션: 단가 대조에서 뺀다
+            row(t0 + 2000, "s3", 1.0, 14, a),
+            row(t0 + 2000, "s5", 0.5, 14, a),          # 단가 대조 비율 2
+            row(t0 + 6 * 3600, "s2", 1.0, 22, b),
+            row(t0 + 6 * 3600 + 60, "s2", 0.5, 20, b),   # 줄었다: 재시작, 새 구간으로 더한다 (단가 대조)
+            row(t0 + 7 * 3600, "s2", 4.0, 24, b),
+        ])
+        write_jsonl(projects(home, "-p", "s1.jsonl"), [
+            message(t0 + 600, "s1", out=10, mid="dup"),
+            message(t0 + 600, "s1", out=100000, mid="dup"),        # 같은 메시지의 뒤 줄이 최종값: 2달러
+            message(t0 + 1700, "s1", out=50000),                  # 1달러, 레슨런 처리 구간 안
+            message(t0 + 1950, "s1", inp=1000, model="claude-x"),  # 단가 미등록: 달러는 세지 않고 토큰은 센다 (구간 밖)
+            message(t0 + 1760, "s1", model="<synthetic>"),        # 호출이 아닌 메시지
+        ])
+        write_jsonl(projects(home, "-p", "s4.jsonl"), [
+            message(t0 + 1000, "s4", out=100000, mid="dup"),       # 이어 연 세션에 복사된 같은 메시지: 다시 세지 않는다
+        ])
+        write_jsonl(projects(home, "-p", "s6.jsonl"), [message(t0 + 30, "s6", out=5000)])
+        write_jsonl(projects(home, "-p", "s5.jsonl"), [message(t0 + 3 * 3600, "s5", out=50000)])   # 관측 구간 사이: 주간만
+        write_jsonl(projects(home, "-q", "s3.jsonl"), [
+            message(t0 + 6 * 3600 - 30, "s3", out=50000),          # 두 윈도우의 관측 구간 밖: 어느 쪽에도 세지 않는다
+        ])
+        write_jsonl(projects(home, "-p", "s2.jsonl"), [message(t0 + 6.5 * 3600, "s2", out=100000)])
+        write_jsonl(projects(home, "-p", "s2", "subagents", "agent-1.jsonl"), [
+            message(t0 + 6.6 * 3600, "s2", out=50000),             # 서브에이전트도 그 세션 몫이다
+            message(t0 + 6.7 * 3600, "s2", out=25000, fast=True),  # 빠른 모드는 2배: 1달러
+            message(t0 + 6.8 * 3600, "s2", write5=100000, write1h=62500),   # 캐시 쓰기 1.25배 · 2배: 0.5 + 0.5달러
+        ])
+        write_jsonl(projects(home, judge_project(home), "j.jsonl"), [
+            message(t0 + 700, "j", out=250000),                    # 레슨런 판정 세션: 판정 기록으로 세므로 뺀다
         ])
         write_jsonl(ops(home, "lessons", "judgments.jsonl"), [
             {"ts": iso(t0 + 900), "transcript": "t1", "cost_usd": 9.0,
@@ -231,13 +280,26 @@ def test_estimate() -> None:
             {"ts": iso(t0 + 7000), "session": "s2", "task": "learn", "edge": "start"},
         ])
         out = log(home, "estimate").stdout
-        check("5시간 윈도우: 증가분 · 재시작 · 판정 비용 · 몫 · 추정 한도",
-              "| 4% | 4.00 (3.00 + 1.00) | 1.000 | 2.00 | 50.0% | 2.00% (추정) | 108 · 13 · 5 | 308 · 33 |" in out, out)
-        check("5시간 윈도우: 윈도우를 넘는 증가분은 세지 않는다",
-              "| 4% | 2.00 (2.00 + 0.00) | 2.000 | 0.00 | 0.0% | 0.00% (추정) |" in out, out)
-        check("계수 중앙값 · 변동계수", "5시간 계수 (%/달러) | 중앙값 1.500 · 변동계수 0.47 · 표본 2" in out, out)
+        check("5시간 윈도우: 메시지 달러 · 중복 줄 · 판정 비용 · 몫 · 추정 한도 · 토큰",
+              "| 4% | 4.10 (3.10 + 1.00) | 0.976 | 2.00 | 48.8% | 1.95% (추정) | 8 · 50003 · 5 | 1008 · 155003 · 5 |" in out, out)
+        check("5시간 윈도우: 서브에이전트 · 빠른 모드 · 캐시 쓰기를 세고 관측 구간 밖 메시지는 세지 않는다",
+              "| 4% | 5.00 (5.00 + 0.00) | 0.800 | 0.00 | 0.0% | 0.00% (추정) | 0 · 0 · 0 | 0 · 175000 · 162500 |" in out, out)
+        check("계수 중앙값 · 변동계수", "5시간 계수 (%/달러) | 중앙값 0.888 · 변동계수 0.14 · 표본 2" in out, out)
         check("닫히지 않은 구간은 세지 않고 수만 낸다", "닫히지 않은 레슨런 처리 구간 | 1" in out, out)
-        check("주간 윈도우 행", "## 주간 윈도우" in out and "| 0% | 7.00 (6.00 + 1.00) | - |" in out, out)
+        check("주간 윈도우 행: 판정 세션 트랜스크립트는 빼고 관측 구간 전체 메시지를 센다",
+              "## 주간 윈도우" in out and "| 0% | 11.10 (10.10 + 1.00) | - |" in out, out)
+        check("단가 미등록 모델은 이름으로 낸다 (<synthetic> 제외)", "| 단가 미등록 모델 | claude-x |" in out, out)
+        check("단가 대조: 트랜스크립트 ÷ 상태줄 중앙값 (재시작 구간 합, 수집 직후 시작한 세션 제외)",
+              "중앙값 1.00 · 세션 3 " in out, out)
+        cache_file = ops(home, ".cache", "usage-transcripts.json")
+        cache = json.load(open(cache_file))
+        stored = cache["files"][projects(home, "-q", "s3.jsonl")]["events"][0]
+        stored[7] *= 2                                         # 출력 토큰을 바꿔 둔다: 파일이 그대로면 저장분을 쓴다
+        json.dump(cache, open(cache_file, "w"))
+        check("파일이 바뀌지 않았으면 저장분을 쓴다", "| 0% | 12.10 (11.10 + 1.00) | - |" in log(home, "estimate").stdout)
+        os.remove(projects(home, "-q", "s3.jsonl"))
+        check("트랜스크립트가 지워져도 저장분으로 같은 집계를 낸다",
+              "| 0% | 12.10 (11.10 + 1.00) | - |" in log(home, "estimate").stdout)
         log(home, "estimate", "--write")
         check("--write 는 파일로 낸다", os.path.exists(ops(home, "metrics", "usage-estimate.md")))
     with tempfile.TemporaryDirectory() as home:
@@ -245,9 +307,8 @@ def test_estimate() -> None:
         check("기록이 없으면 파일을 쓰지 않는다", r.returncode == 0 and not os.path.exists(ops(home, "metrics", "usage-estimate.md")))
 
 
-def weekly_row(t: float, cost: float, used: int, reset: int) -> dict:
-    return {"ts": iso(t), "session": "w", "cost_usd": cost,
-            "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": reset}}}
+def weekly_row(t: float, used: int, reset: int) -> dict:
+    return {"ts": iso(t), "session": "w", "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": reset}}}
 
 
 def test_weekly_forecast_and_review_lines() -> None:
@@ -257,14 +318,19 @@ def test_weekly_forecast_and_review_lines() -> None:
     with tempfile.TemporaryDirectory() as home:
         h = 3600
         write_jsonl(ops(home, "metrics", "usage-statusline.jsonl"), [
-            weekly_row(start, 0.0, 10, past),
-            weekly_row(start + h, 1.0, 12, past),
-            weekly_row(start + 2 * h, 2.0, 14, past),      # 전반: Δ 4% · 2달러 → 계수 2
-            weekly_row(start + 3 * h, 3.5, 17, past),
-            weekly_row(start + 4 * h, 5.0, 23, past),      # 후반: 3달러 → 예측 6%, 실측 23 - 14 = 9%
-            weekly_row(start + 2 * 86400, 6.0, 5, future),
-            weekly_row(start + 2 * 86400 + h, 7.0, 5, future),   # 전반 Δ 0 → 표본 부족
-            weekly_row(start + 2 * 86400 + 3 * h, 8.0, 6, future),
+            weekly_row(start, 10, past),
+            weekly_row(start + h, 12, past),
+            weekly_row(start + 2 * h, 14, past),      # 전반: Δ 4% · 2달러 → 계수 2
+            weekly_row(start + 3 * h, 17, past),
+            weekly_row(start + 4 * h, 23, past),      # 후반: 3달러 → 예측 6%, 실측 23 - 14 = 9%
+            weekly_row(start + 2 * 86400, 5, future),
+            weekly_row(start + 2 * 86400 + h, 5, future),   # 전반 Δ 0 → 표본 부족
+            weekly_row(start + 2 * 86400 + 3 * h, 6, future),
+        ])
+        write_jsonl(projects(home, "-p", "w.jsonl"), [
+            message(start + 0.5 * h, "w", out=50000), message(start + 1.5 * h, "w", out=50000),
+            message(start + 3 * h, "w", out=75000), message(start + 4 * h, "w", out=75000),
+            message(start + 2 * 86400 + 2 * h, "w", out=50000),
         ])
         out = log(home, "estimate").stdout
         label = lambda t: datetime.datetime.fromtimestamp(t).strftime("%m-%d %H:%M")  # noqa: E731
@@ -272,12 +338,13 @@ def test_weekly_forecast_and_review_lines() -> None:
               f"| 주간 예측 대 실측 (초기화 {label(past)}) | 예측 6.0% · 실측 9.0% · 비율 1.50 |" in out, out)
         check("주간 예측 대 실측: 전반 Δ% 0 이면 표본 부족",
               f"| 주간 예측 대 실측 (초기화 {label(future)}) | 표본 부족 |" in out, out)
+        check("% 환산 유지 기준이 보고서에 있다", "| % 환산 유지 기준 | 주간 예측 대 실측 비율이 0.80 ~ 1.25 안이면 유지" in out, out)
         day, end = datetime.date.fromtimestamp(start), datetime.date.fromtimestamp(now)
         weekdays = sum(1 for i in range((end - day).days + 1) if (day + datetime.timedelta(days=i)).isoweekday() <= 5)
-        check("수집 평일 n일째", f"| 수집 평일 | {weekdays}일째 " in out, out)
+        check("수집 평일 n일째", f"| 수집 평일 | {weekdays}일째 |" in out, out)
         check("첫 주간 초기화: 수집 시작 뒤 첫 초기화와 지남 표시", f"| 첫 주간 초기화 | {label(past)} 지남 |" in out, out)
     with tempfile.TemporaryDirectory() as home:
-        write_jsonl(ops(home, "metrics", "usage-statusline.jsonl"), [weekly_row(now - 60, 1.0, 1, future)])
+        write_jsonl(ops(home, "metrics", "usage-statusline.jsonl"), [weekly_row(now - 60, 1, future)])
         check("첫 주간 초기화: 아직이면 전", f"| 첫 주간 초기화 | {datetime.datetime.fromtimestamp(future).strftime('%m-%d %H:%M')} 전 |"
               in log(home, "estimate").stdout)
 
@@ -303,17 +370,18 @@ def test_weekdays_fixed_dates() -> None:
 
 
 def test_span_overlap() -> None:
-    """끝 표지를 찍는 턴의 증가분은 끝 시각 뒤에 기록된다. 걸친 증가분은 세고, 구간 밖 증가분은 세지 않는다 (#1247)."""
+    """처리 구간은 메시지 시각으로 판정한다. 구간 [시작, 끝] 안의 그 세션 메시지만 센다 (#1247 · #1326)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("usage_log_span", LOG)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     spans = [("s", 100.0, 200.0)]
-    check("구간: 끝을 걸친 증가분은 센다", mod.in_spans({"session": "s", "prev_ts": 190.0, "ts": 230.0}, spans))
-    check("구간: 시작을 걸친 증가분은 센다", mod.in_spans({"session": "s", "prev_ts": 90.0, "ts": 120.0}, spans))
-    check("구간: 끝 뒤 증가분은 세지 않는다", not mod.in_spans({"session": "s", "prev_ts": 210.0, "ts": 230.0}, spans))
-    check("구간: 시작 앞 증가분은 세지 않는다", not mod.in_spans({"session": "s", "prev_ts": 50.0, "ts": 100.0}, spans))
-    check("구간: 다른 세션은 세지 않는다", not mod.in_spans({"session": "x", "prev_ts": 190.0, "ts": 230.0}, spans))
+    ev = lambda t, s="s": [t, s, "m", 0, 0, 0, 0, 0, False, "id"]  # noqa: E731
+    check("구간: 안의 메시지는 센다 (양 끝 포함)",
+          mod.in_spans(ev(150.0), spans) and mod.in_spans(ev(100.0), spans) and mod.in_spans(ev(200.0), spans))
+    check("구간: 끝 뒤 메시지는 세지 않는다", not mod.in_spans(ev(230.0), spans))
+    check("구간: 시작 앞 메시지는 세지 않는다", not mod.in_spans(ev(90.0), spans))
+    check("구간: 다른 세션은 세지 않는다", not mod.in_spans(ev(150.0, "x"), spans))
 
 
 def main() -> int:
