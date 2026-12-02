@@ -161,6 +161,42 @@ denyCase('푸시와 함께 온 PR 생성도 막는다', [OTHER], 'git push -u or
 denyCase('가이드를 읽은 세션의 PR 생성은 통과', [SESSION_START, READ_GUIDE], PR, false);
 denyCase('읽지 않아도 커밋 · push 는 막지 않는다', [OTHER], 'git commit -m x && git push', false);
 
+// 이슈 시작 차단 (#1348). 시작 어댑터만 부르면 착수 읽기 · 착수 검증이 빠진다.
+const START = 'bash ~/.claude/ops-agent/current/scripts/gh-issue.sh start 12 --type fix --worktree';
+denyCase('가이드를 읽지 않은 이슈 시작은 막는다', [SESSION_START, OTHER], START, true);
+denyCase('cd 뒤에 온 이슈 시작도 막는다', [OTHER], 'cd /tmp/r && ' + START, true);
+denyCase('생성과 함께 시작(--start)도 막는다', [OTHER],
+  'bash scripts/gh-issue.sh create --title x --body-file b.md --type fix --start --worktree', true);
+denyCase('시작하지 않는 생성(--no-start)은 통과', [OTHER],
+  'bash scripts/gh-issue.sh create --title x --body-file b.md --type fix --no-start "백로그"', false);
+denyCase('가이드를 읽은 세션의 이슈 시작은 통과', [SESSION_START, READ_GUIDE], START, false);
+denyCase('따옴표 안의 시작 문구는 명령이 아니다', [OTHER], "echo 'gh-issue.sh start 12'", false);
+scenario('이슈 시작은 start 로 기록한다', [OTHER], START, { flow: 'missed', actions: ['start'] });
+
+// 소비 환경의 시작 어댑터는 flow-entry.local.json 의 startCommands 로 받는다. 목록이 없으면 보지 않는다.
+function consumerStartCase(name, config, command, wantDeny) {
+  const home = mkdtempSync(join(tmpdir(), 'flow-entry-'));
+  try {
+    if (config !== null) {
+      mkdirSync(join(home, '.claude', 'ops-agent'), { recursive: true });
+      writeFileSync(join(home, '.claude', 'ops-agent', 'flow-entry.local.json'), config);
+    }
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, OTHER + '\n');
+    const res = runHook(home, transcript, command, `c${++seq}`);
+    const denied = /"permissionDecision":"deny"/.test(res.stdout || '') && /이슈를 시작합니다/.test(res.stdout || '');
+    check(name, denied === wantDeny, (res.stdout || '').slice(0, 160));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+const CONSUMER = JSON.stringify({ startCommands: ['tracker-start.sh'] });
+consumerStartCase('선언한 소비 환경 시작 어댑터는 막는다', CONSUMER, '~/vault/scripts/tracker-start.sh --task-id 1', true);
+consumerStartCase('bash 로 부른 소비 환경 시작 어댑터도 막는다', CONSUMER, 'bash /v/scripts/tracker-start.sh --task-id 1', true);
+consumerStartCase('선언하지 않은 이름은 보지 않는다', CONSUMER, '/v/scripts/tracker-complete.sh --task-id 1', false);
+consumerStartCase('설정 파일이 없으면 소비 환경 어댑터를 보지 않는다', null, '/v/scripts/tracker-start.sh --task-id 1', false);
+consumerStartCase('설정 형식이 틀려도 가드는 오류 없이 내장만 본다', '{not json', '/v/scripts/tracker-start.sh --task-id 1', false);
+
 // 가이드 경로가 문자열로만 나오는 줄은 읽음이 아니다 (#1116).
 denyCase('셸 인자(grep 대상)의 가이드 경로는 읽음이 아니다', [OTHER, GREP_GUIDE], PR, true);
 denyCase('테스트 픽스처 문자열의 Read 모양은 읽음이 아니다', [OTHER, FIXTURE_EDIT], PR, true);
