@@ -11,6 +11,8 @@
  *                 "namespaces": ["ns1"], "clusterResources": ["nodes"] } ],
  *     "ssh":  [ { "host": "bastion.example.com" } ],
  *     "db":   [ { "host": "db.example.com", "mode": "all" | "scoped", "schemas": ["app"] } ] }
+ *   어느 항목이든 "stopped": { "since": "2026-11-25", "reason": "DB · 노드 전체 중지", "source": "<근거 자산>" } 를 두면
+ *   그 대상을 겨냥한 명령은 범위 · 긴급 갈래와 무관하게 실행 전에 거절한다 (#1338). 꺼진 대상에 접속을 시도하지 않고 차선책으로 넘어가게 한다
  * 예시는 templates/access-targets.example.json.
  *
  * 훅은 매 도구 호출마다 돈다. 하위 프로세스를 띄우지 않고 파일만 읽는다 (kubeconfig 의 current-context 줄).
@@ -27,7 +29,7 @@ const REGISTER_SCRIPT_RE = /(?:^|\/)access-targets[\w.-]*\.sh$/;
 const LIST_DISPLAY = '~/.claude/ops-agent/access-targets.local.json';
 const EMERGENCY_CMD = '`! bash ~/.claude/ops-agent/current/scripts/action-gate-allow.sh on access-emergency`';
 
-const REASON_TEXT = { unlisted: '등록되지 않은 대상', outside: '허용 범위 밖', unscoped: '범위 미지정' };
+const REASON_TEXT = { unlisted: '등록되지 않은 대상', outside: '허용 범위 밖', unscoped: '범위 미지정', stopped: '중지된 대상' };
 const KIND_TEXT = { kube: '클러스터', ssh: '원격 호스트', db: 'DB' };
 
 export function accessTargetsPath() {
@@ -47,6 +49,10 @@ function realPath(p, cwd) {
 // mode 가 all 이 아니면 범위로 본다. 빠뜨린 mode 가 전체 허용으로 읽히면 허용 목록이 금지 목록처럼 샌다.
 const modeOf = m => (m === 'all' ? 'all' : 'scoped');
 const strSet = xs => new Set((Array.isArray(xs) ? xs : []).map(String));
+// 중지 표시는 사유가 있어야 한다. 사유 없는 표시는 무엇을 피해 갈지 알려 주지 못해 표시로 보지 않는다
+const stoppedOf = e => (e.stopped && typeof e.stopped === 'object' && typeof e.stopped.reason === 'string' && e.stopped.reason
+  ? { since: String(e.stopped.since || ''), reason: e.stopped.reason, source: String(e.stopped.source || '') } : null);
+const stoppedDetail = st => [st.since && `${st.since} 부터`, st.reason, st.source && `근거 ${st.source}`].filter(Boolean).join(' · ');
 
 export function loadAccessTargets(path = accessTargetsPath()) {
   let raw;
@@ -60,10 +66,11 @@ export function loadAccessTargets(path = accessTargetsPath()) {
       mode: modeOf(e.mode),
       namespaces: strSet(e.namespaces),
       clusterResources: strSet(e.clusterResources),
+      stopped: stoppedOf(e),
     })).filter(e => e.kubeconfig || e.context),
-    ssh: arr(j.ssh).filter(e => typeof e.host === 'string' && e.host).map(e => ({ host: e.host.toLowerCase() })),
+    ssh: arr(j.ssh).filter(e => typeof e.host === 'string' && e.host).map(e => ({ host: e.host.toLowerCase(), stopped: stoppedOf(e) })),
     db: arr(j.db).filter(e => typeof e.host === 'string' && e.host).map(e => ({
-      host: e.host.toLowerCase(), mode: modeOf(e.mode), schemas: strSet(e.schemas),
+      host: e.host.toLowerCase(), mode: modeOf(e.mode), schemas: strSet(e.schemas), stopped: stoppedOf(e),
     })),
   };
 }
@@ -266,6 +273,7 @@ function judgeKube(list, k, t) {
   if (!t.context) return { kind: 'kube', id, reason: 'unlisted', detail: `실효 컨텍스트를 알 수 없음 · ${t.why}` };
   const e = matchKube(list, t);
   if (!e) return { kind: 'kube', id, reason: 'unlisted', detail: `kubectl ${k.verb || ''}`.trim() };
+  if (e.stopped) return { kind: 'kube', id, reason: 'stopped', detail: stoppedDetail(e.stopped) };
   if (e.mode === 'all') return null;
   const resources = (k.resource || '').split(',').filter(Boolean).map(r => r.split('/')[0]);
   if (resources.length && resources.every(r => e.clusterResources.has(r))) return null;
@@ -390,6 +398,7 @@ function judgeDb(list, cmd, host, dbs) {
   if (hasShellExpr(host)) return { kind: 'db', id, reason: 'unlisted', detail: `해석 불가(셸 표현) · ${cmd}` };
   const e = list.db.find(x => x.host === host);
   if (!e) return { kind: 'db', id, reason: 'unlisted', detail: cmd };
+  if (e.stopped) return { kind: 'db', id, reason: 'stopped', detail: stoppedDetail(e.stopped) };
   if (e.mode === 'all') return null;
   if (!dbs.length) return { kind: 'db', id, reason: 'unscoped', detail: `데이터베이스 지정 없음 · ${cmd}` };
   const out = dbs.find(d => !e.schemas.has(d));
@@ -441,7 +450,9 @@ export function findAccessViolation(list, command, cwd, hookEnv = process.env) {
     if (cmd === 'ssh' || cmd === 'scp' || cmd === 'sftp') {
       for (const h of sshHosts(cmd, args)) {
         if (hasShellExpr(h)) return { kind: 'ssh', id: h, reason: 'unlisted', detail: `해석 불가(셸 표현) · ${cmd}` };
-        if (!list.ssh.some(e => e.host === h)) return { kind: 'ssh', id: h, reason: 'unlisted', detail: cmd };
+        const e = list.ssh.find(x => x.host === h);
+        if (!e) return { kind: 'ssh', id: h, reason: 'unlisted', detail: cmd };
+        if (e.stopped) return { kind: 'ssh', id: h, reason: 'stopped', detail: stoppedDetail(e.stopped) };
       }
       continue;
     }
@@ -453,8 +464,22 @@ export function findAccessViolation(list, command, cwd, hookEnv = process.env) {
   return null;
 }
 
+/**
+ * DB 호스트가 중지 표시된 대상이면 위반 { kind, id, reason: 'stopped', detail }. 아니면 null.
+ * 셸 명령을 거치지 않는 조회 도구(db-query)가 접속 전에 부른다.
+ */
+export function stoppedDbViolation(list, host) {
+  if (!list || typeof host !== 'string' || !host) return null;
+  const e = list.db.find(x => x.host === host.toLowerCase());
+  return e && e.stopped ? { kind: 'db', id: e.host, reason: 'stopped', detail: stoppedDetail(e.stopped) } : null;
+}
+
 /** 위반을 차단 안내로. */
 export function denyMessage(v) {
+  if (v.reason === 'stopped') {
+    return `${DENY_HEADER} ${KIND_TEXT[v.kind]} ${v.id}: ${REASON_TEXT.stopped}입니다 (${v.detail}).\n`
+      + '꺼진 대상이라 실행하지 않습니다. 가동 중인 다른 환경이나 남아 있는 기록에서 같은 답을 얻는 차선책을 찾습니다. 대상이 다시 켜졌으면 목록의 stopped 를 지웁니다.\n';
+  }
   return `${DENY_HEADER} ${KIND_TEXT[v.kind]} ${v.id}: ${REASON_TEXT[v.reason]}입니다 (${v.detail}).\n`
     + '등록되지 않은 대상과 허용 범위 밖은 조회도 작업 대상이 아닙니다. 요청이 정말 이 대상 · 범위를 가리키는지 사용자에게 확인합니다.\n'
     + registerHint();

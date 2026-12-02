@@ -528,6 +528,7 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 | `ssh` | 항목마다 `host`. 호스트 단위 허용만 있고 범위는 없습니다. |
 | `db` | 항목마다 `host`, `mode`, `schemas` |
 | `mode` | `all` 은 그 대상 전체 허용, `scoped` 는 범위만 허용. `all` 이 아니면 `scoped` 로 읽습니다. |
+| `stopped` | 어느 항목이든 `{ "since", "reason", "source" }` 를 두면 중지된 대상으로 봅니다. 그 대상을 겨냥한 명령과 DB 조회 도구(`db-query`)의 조회는 범위 · 긴급 갈래와 무관하게 실행 전에 거절하고, 사유 · 근거와 함께 차선책을 찾으라고 안내합니다. `reason` 이 없으면 중지로 보지 않습니다. 대상이 다시 켜지면 지웁니다 (#1338). |
 
 ### 판정
 
@@ -541,7 +542,7 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 
 `kubectl config` · `completion` · `help` · `plugin` · `kustomize` · `options` · `version --client` 은 클러스터에 닿지 않아 판정하지 않습니다.
 
-차단 안내는 `[ops-agent 접근 대상 허용 목록 · 차단]` 머리로 대상 종류 · 식별값 · 이유(등록되지 않은 대상 · 허용 범위 밖 · 범위 미지정)를 담습니다.
+차단 안내는 `[ops-agent 접근 대상 허용 목록 · 차단]` 머리로 대상 종류 · 식별값 · 이유(등록되지 않은 대상 · 허용 범위 밖 · 범위 미지정 · 중지된 대상)를 담습니다.
 
 ### 긴급 갈래
 
@@ -553,7 +554,7 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 
 | 항목 | 내용 |
 |------|------|
-| 통과 범위 | 미등록 · 범위 밖 · 범위 미지정 조회 모두 |
+| 통과 범위 | 미등록 · 범위 밖 · 범위 미지정 조회 모두. 중지된 대상은 열어도 답이 없어 통과시키지 않습니다 |
 | `all` | 포함되지 않습니다. `all` 로 열어도 이 갈래는 닫혀 있고, 함께 열려면 `on all,access-emergency` 로 씁니다. |
 | 개방 시간 | 이 갈래만 열면 기본 15분, 다른 갈래와 함께면 30분 |
 | 쓰기 · exec | 이 갈래와 무관하게 기존 한시 권한(`cluster-write` · `cluster-exec`)을 그대로 거칩니다. 등록된 범위 안이어도 같습니다. |

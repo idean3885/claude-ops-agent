@@ -421,7 +421,8 @@ const ENV_VALUE_OPTS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split
       deny = `${ACCESS_DENY_HEADER} 접근 대상 목록 파일은 어시스턴트가 쓰지 않습니다.\n${accessRegisterHint()}`;
     } else if (list && toolName === 'Bash') {
       const v = findAccessViolation(list, command, hookInput.cwd || process.cwd());
-      if (v && !allowedScopes(hookInput.session_id).has(ACCESS_EMERGENCY_SCOPE)) deny = accessDenyMessage(v);
+      // 중지된 대상은 긴급 갈래로도 열지 않는다. 꺼진 대상은 열어도 답이 없다 (#1338)
+      if (v && (v.reason === 'stopped' || !allowedScopes(hookInput.session_id).has(ACCESS_EMERGENCY_SCOPE))) deny = accessDenyMessage(v);
     }
   } catch (e) {
     truncationNotice += `[ops-agent 접근 대상 허용 목록] 판정하지 못했습니다: ${(e && e.message) || e}. 이 호출은 목록 대조 없이 진행됩니다.\n`;

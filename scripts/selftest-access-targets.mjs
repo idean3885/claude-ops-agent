@@ -34,6 +34,7 @@ const kubeconfig = (path, current) => {
 const KC_SHARED = kubeconfig(join(base, 'kc-shared'), 'prod-ctx');
 const KC_DEV = kubeconfig(join(base, 'kc-dev'), 'dev-ctx');
 const KC_UNLISTED = kubeconfig(join(base, 'kc-unlisted'), 'other-ctx');
+const KC_STOPPED = kubeconfig(join(base, 'kc-stopped'), 'stopped-ctx');
 const KC_NOCUR = kubeconfig(join(base, 'kc-nocurrent'));
 const KC_EMPTYCUR = kubeconfig(join(base, 'kc-emptycurrent'), '""');
 kubeconfig(join(HOME, '.kube', 'config'), 'home-ctx');
@@ -46,11 +47,14 @@ writeFileSync(LIST, JSON.stringify({
     { context: 'dev-ctx', mode: 'all' },
     { context: 'prod-ctx', mode: 'scoped', namespaces: ['app'], clusterResources: ['nodes'] },
     { kubeconfig: '~/.kube/legacy', mode: 'all' },
+    { context: 'stopped-ctx', mode: 'all', stopped: { since: '2026-11-25', reason: '노드 전체 중지', source: '사이트 상태 자산' } },
   ],
-  ssh: [{ host: 'bastion.example.com' }, { host: 'app.example.com' }],
+  ssh: [{ host: 'bastion.example.com' }, { host: 'app.example.com' }, { host: 'down.example.com', stopped: { reason: '서버 반납' } }],
   db: [
     { host: 'db.example.com', mode: 'scoped', schemas: ['app'] },
     { host: 'db-dev.example.com', mode: 'all' },
+    { host: 'db-stopped.example.com', mode: 'all', stopped: { since: '2026-11-25', reason: 'DB 중지' } },
+    { host: 'db-noreason.example.com', mode: 'all', stopped: { since: '2026-11-25' } },
   ],
 }));
 const MISSING = join(base, 'none.json');
@@ -118,6 +122,12 @@ const CASES = [
   ['db scoped 데이터베이스 미지정 차단', ...bash('mysql --host=db.example.com -u u'), 'deny'],
   ['mariadb 미등록 차단', ...bash('mariadb --host unknown.example.com app'), 'deny'],
   ['psql 등록 통과', ...bash('psql -h db.example.com -d app -c "select 1"'), 'pass'],
+  // 중지된 대상 (#1338). 범위 · 긴급 갈래와 무관하게 실행 전에 거절한다
+  ['중지된 kube 대상 차단', ...bash(`kubectl --kubeconfig ${KC_STOPPED} get pods -n app`), 'deny'],
+  ['중지된 ssh 대상 차단', ...bash('ssh down.example.com uptime'), 'deny'],
+  ['중지된 db 대상 차단', ...bash('mysql -h db-stopped.example.com -u u app'), 'deny'],
+  ['중지된 db 대상은 긴급 갈래로도 차단', ...bash('mysql -h db-stopped.example.com -u u app'), 'deny', { marker: ['access-emergency'] }],
+  ['사유 없는 중지 표시는 중지로 보지 않음', ...bash('mysql -h db-noreason.example.com -u u app'), 'pass'],
   ['psql 연결 문자열 스키마 밖 차단', ...bash('psql "host=db.example.com dbname=other"'), 'deny'],
   ['psql URI 미등록 차단', ...bash('psql postgresql://u@unknown.example.com:5432/app'), 'deny'],
   ['psql all 대상 통과', ...bash('psql -h db-dev.example.com'), 'pass'],
