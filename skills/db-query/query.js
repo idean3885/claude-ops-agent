@@ -103,6 +103,11 @@ async function main() {
   const scope = guard.verdictDatabase(args.database || conn.database);
   if (!scope.ok) fail(3, `거절: ${scope.reason}`, base);
 
+  // 중지된 대상은 접속을 시도하지 않고 바로 거절한다. 꺼진 DB 에 터널 · 접속 시간을 쓰지 않고 차선책으로 넘어가게 한다 (#1338)
+  const rules = await import(require('url').pathToFileURL(path.join(__dirname, '..', '..', 'scripts', 'access-targets-rules.mjs')).href);
+  const stopped = rules.stoppedDbViolation(rules.loadAccessTargets(), conn.server);
+  if (stopped) fail(3, `거절: ${rules.denyMessage(stopped).trim()}`, base);
+
   const user = connections.findUser(conn);
   const password = connections.findPassword(conn, user);
   const route = await openRoute(conn);

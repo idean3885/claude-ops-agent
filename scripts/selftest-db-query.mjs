@@ -192,14 +192,14 @@ const READ = ['GRANT SELECT ON `app`.* TO `u`@`%`'];
 const WRITE = ['GRANT SELECT, INSERT ON `app`.* TO `u`@`%`'];
 const SMALL = [{ id: 1, table: 't', type: 'ref', rows: 10 }];
 
-function run(scenario, sql, extra = []) {
+function run(scenario, sql, extra = [], env = {}) {
   fs.rmSync(log, { force: true });
   const r = spawnSync('node', [path.join(here, '../skills/db-query/query.js'), '[test] x', '--sql', sql, ...extra], {
     encoding: 'utf8',
-    env: { ...process.env, DBGATE_CONNECTIONS: list, DB_QUERY_MYSQL2: fake, DB_QUERY_AUDIT_LOG: audit, FAKE_DB: JSON.stringify(scenario), FAKE_DB_LOG: log },
+    env: { ...process.env, DBGATE_CONNECTIONS: list, DB_QUERY_MYSQL2: fake, DB_QUERY_AUDIT_LOG: audit, FAKE_DB: JSON.stringify(scenario), FAKE_DB_LOG: log, OPS_AGENT_ACCESS_TARGETS: path.join(dir, 'no-access-targets.json'), ...env },
   });
   const last = fs.readFileSync(audit, 'utf8').trim().split('\n').pop();
-  return { code: r.status, out: r.stdout, executed: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', audit: JSON.parse(last) };
+  return { code: r.status, out: r.stdout, err: r.stderr, executed: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', audit: JSON.parse(last) };
 }
 
 test('DQ8 진입점', () => {
@@ -226,6 +226,22 @@ test('DQ8 진입점', () => {
   assert.match(r.executed, /\nLIMIT 200\n/);
   assert.match(r.out, /^id\ta\n1\t\*\*\*\n/);
   assert.deepEqual([r.audit.outcome, r.audit.account, r.audit.masked], ['ok', 'read-only', 1]);
+});
+
+// 중지된 대상 (#1338). 접근 대상 목록에 중지 표시된 DB 는 접속 전에 거절한다
+test('중지된 DB 대상은 접속하지 않고 거절', () => {
+  const targets = path.join(dir, 'access-targets.json');
+  const base = { plan: SMALL, rows: [[1]], fields: [{ name: 'id', orgName: 'id' }], grants: READ };
+  fs.writeFileSync(targets, JSON.stringify({ db: [{ host: 'db.invalid', mode: 'all', stopped: { since: '2026-11-25', reason: 'DB 중지', source: '사이트 상태 자산' } }] }));
+  let r = run(base, 'SELECT id FROM t', [], { OPS_AGENT_ACCESS_TARGETS: targets });
+  assert.equal(r.code, 3);
+  assert.equal(r.executed, '');
+  assert.match(r.err, /중지된 대상/);
+  assert.equal(r.audit.outcome, 'rejected');
+
+  fs.writeFileSync(targets, JSON.stringify({ db: [{ host: 'db.invalid', mode: 'all', stopped: { since: '2026-11-25' } }] }));
+  r = run(base, 'SELECT id FROM t', [], { OPS_AGENT_ACCESS_TARGETS: targets });
+  assert.equal(r.code, 0, '사유 없는 표시는 중지로 보지 않는다');
 });
 
 let failed = 0;
