@@ -42,6 +42,14 @@ const SQL_TEXT_SOURCES = new RegExp([
   String.raw`\bSHOW\s+CREATE\s+USER\b`,
 ].join('|'));
 
+// 예외 하나: 쿼리 다이제스트 표 (#1340). 쿼리를 정규화(값을 ? 로)해 묶은 통계라 값이 나오지 않고, 원인 SQL 을 특정하는 가장 짧은 길이다.
+// 같은 표의 원문 예시 칸(QUERY_SAMPLE_*)은 값이 그대로라 부르면 예외를 적용하지 않는다. 다른 시스템 표와 함께 쓰면 그 표에서 걸린다
+const DIGEST_TABLE = String.raw`\x60?PERFORMANCE_SCHEMA\x60?\s*\.\s*\x60?EVENTS_STATEMENTS_SUMMARY_BY_DIGEST\x60?\b`;
+function withoutDigestTable(up, head) {
+  if (head !== 'SELECT' || /QUERY_SAMPLE/.test(up) || !new RegExp(DIGEST_TABLE).test(up)) return up;
+  return up.replace(new RegExp(DIGEST_TABLE, 'g'), ' STATEMENT_DIGEST_SUMMARY ');
+}
+
 // 접속 기본 스키마가 시스템 스키마면 스키마 이름 없이도 원문 테이블에 닿는다
 function verdictDatabase(database) {
   const name = String(database || '').replace(/`/g, '').trim().toUpperCase();
@@ -117,7 +125,7 @@ function verdictSql(sql, patterns = piiColumnPatterns()) {
   if (lock) return { ok: false, reason: `${lock} 는 보내지 않는다` };
   if (head === 'WITH' && WRITE_WORDS.test(up)) return { ok: false, reason: 'WITH 뒤에 쓰기 문장이 있다' };
   if (SLOW_FUNCS.test(up)) return { ok: false, reason: '대기 · 부하 함수는 보내지 않는다' };
-  if (SQL_TEXT_SOURCES.test(up)) return { ok: false, reason: '실행 중 쿼리 원문 · 변경 로그 · 시스템 스키마(performance_schema · sys · mysql)는 조회하지 않는다 (값이 가림 없이 나온다)' };
+  if (SQL_TEXT_SOURCES.test(withoutDigestTable(up, head))) return { ok: false, reason: '실행 중 쿼리 원문 · 변경 로그 · 시스템 스키마(performance_schema · sys · mysql)는 조회하지 않는다 (값이 가림 없이 나온다)' };
   if (/^(EXPLAIN|DESCRIBE|DESC)\s+ANALYZE\b/.test(up)) return { ok: false, reason: 'EXPLAIN ANALYZE 는 조회를 실제로 실행한다. EXPLAIN 만 보낸다' };
   if (head !== 'SELECT' && head !== 'WITH') return { ok: true, kind: 'meta' };
 

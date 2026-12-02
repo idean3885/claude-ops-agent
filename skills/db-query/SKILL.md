@@ -68,6 +68,7 @@ AI 가 DB 를 조회하는 유일한 길이다. 대상은 MySQL 이다. 사람�
 | 순서 | 막는 것 | 거절 시 종료 |
 |------|---------|--------------|
 | 문장 | 읽기 문장(SELECT · WITH · SHOW · DESC · EXPLAIN) 하나만. 잠금 읽기 · 파일 출력 · 대기 함수 · `EXPLAIN ANALYZE`(실제로 실행한다) 거절. 문자열 · 주석은 나타난 순서대로 지우고, 버전 주석(`/*!…*/` · MariaDB `/*M!…*/`)과 실행 시간 힌트(`MAX_EXECUTION_TIME`)는 거절한다. | 3 |
+| 시스템 스키마 | 실행 중 쿼리 원문 · 변경 로그 · 시스템 스키마는 거절. 예외는 쿼리 다이제스트 표(`performance_schema.events_statements_summary_by_digest`) 하나로, 값이 `?` 로 정규화된 통계라 원인 SQL 특정에 쓴다. 원문 예시 칸(`QUERY_SAMPLE_*`)을 부르거나 다른 시스템 표와 함께 쓰면 예외를 적용하지 않는다 (#1340) | 3 |
 | 결과 컬럼 | SELECT 목록의 `*` 와 개인정보 이름의 컬럼(별칭 · 함수 · 백틱 · camelCase 포함) 거절. `COUNT(…)` 안과 `EXISTS (SELECT * …)` 는 허용 | 3 |
 | 계정 | `SHOW GRANTS` 가 조회 권한(SELECT · SHOW VIEW · USAGE · SHOW DATABASES)뿐인가. 부분 회수 줄은 무시 | 4 |
 | 세션 | 읽기 전용 트랜잭션, 서버 실행 시간 상한 10초 | (서버가 끊음) |

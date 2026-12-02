@@ -9,6 +9,7 @@
 //   DQ5  큰 테이블 전체 훑기와 큰 조인은 거절한다. 같은 id 는 곱하고 다른 id 는 더한다
 //   DQ6  바깥 LIMIT 이 없으면 줄을 바꿔 붙이고, 상한을 넘는 LIMIT 은 거절한다
 //   DQ7  개인정보 컬럼은 결과로 내지 않는다(별칭 · 함수 · 백틱 · camelCase 포함). 가림은 원래 이름과 결과 이름을 함께 보고, 값 안의 형태는 그 부분만 가린다. 실행 중 쿼리 원문 · 변경 로그는 조회하지 않는다
+//   DQ9  시스템 스키마 가운데 쿼리 다이제스트 표만 통과한다. 원문 예시 칸(QUERY_SAMPLE_*)을 부르거나 다른 시스템 표와 함께 쓰면 거절한다 (#1340)
 //   DQ8  진입점: 조회 전용 아님 → 종료 4, 예외 옵션 → 실행 · exception 기록, 비용 거절 → 본 조회 미실행, 정상 → LIMIT · 가림 · 기록
 import { createRequire } from 'module';
 import { spawnSync } from 'child_process';
@@ -191,6 +192,22 @@ const log = path.join(dir, 'executed.log');
 const READ = ['GRANT SELECT ON `app`.* TO `u`@`%`'];
 const WRITE = ['GRANT SELECT, INSERT ON `app`.* TO `u`@`%`'];
 const SMALL = [{ id: 1, table: 't', type: 'ref', rows: 10 }];
+
+test('DQ9 쿼리 다이제스트 표 예외', () => {
+  [
+    "SELECT LEFT(DIGEST_TEXT, 200) AS query, COUNT_STAR, SUM_NO_INDEX_USED FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME = 'app' ORDER BY SUM_NO_INDEX_USED DESC LIMIT 20",
+    'SELECT COUNT_STAR, LAST_SEEN FROM `performance_schema`.`events_statements_summary_by_digest` LIMIT 5',
+    'SELECT d.COUNT_STAR FROM PERFORMANCE_SCHEMA.EVENTS_STATEMENTS_SUMMARY_BY_DIGEST d LIMIT 5',
+  ].forEach(ok);
+  [
+    'SELECT QUERY_SAMPLE_TEXT FROM performance_schema.events_statements_summary_by_digest LIMIT 5',
+    'SELECT DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest WHERE QUERY_SAMPLE_TEXT LIKE \'%x%\' LIMIT 5',
+    'SELECT SQL_TEXT FROM performance_schema.events_statements_history LIMIT 5',
+    'SELECT d.COUNT_STAR, h.SQL_TEXT FROM performance_schema.events_statements_summary_by_digest d JOIN performance_schema.events_statements_history h ON h.DIGEST = d.DIGEST LIMIT 5',
+    'SELECT COUNT_STAR FROM performance_schema.events_statements_summary_by_digest UNION SELECT user FROM mysql.user',
+    'SELECT * FROM performance_schema.events_statements_summary_by_digest LIMIT 5',
+  ].forEach(no);
+});
 
 function run(scenario, sql, extra = [], env = {}) {
   fs.rmSync(log, { force: true });
