@@ -466,6 +466,24 @@ reviewCase('형식이 다른 회차 줄: 전각 콜론', '## 주장 검증\n- 1�
 reviewCase('형식이 다른 회차 줄: 「+」 글머리', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 1건\n+ 3회: 차단 0건\n', false, '형식이 다른 회차 줄');
 reviewCase('형식이 다른 회차 줄: 인용', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 1건\n> - 3회: 차단 0건\n', false, '형식이 다른 회차 줄');
 reviewCase('회차 아닌 줄의 「N회째」는 형식 검사 밖', '## 주장 검증\n- 1회: 차단 0건 · 못 본 행 0\n- 미결: 4회째가 필요한 경우 → 사용자 결정 대기\n', true);
+// 주장 검증 회차 지표 (#1334). 최종 점검 지표 한 줄에 회차 수와 마지막 회차의 지적 수를 함께 남긴다. 판정과 같은 노트를 읽는다
+function summaryCase(name, notes, want) {
+  const file = join(reviewDir, `summary-${typeCaseCount}.md`);
+  if (notes !== null) writeFileSync(file, notes);
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; claim_round_summary "$2"', 'selftest', FC, file], { encoding: 'utf8' });
+  let got = null;
+  try { got = JSON.parse((res.stdout || '').trim()); } catch { /* 실패로 센다 */ }
+  const ok = res.status === 0 && JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  주장 검증 지표: ${name} — ${(res.stdout || res.stderr || '').trim()}`);
+}
+summaryCase('2회 기록은 마지막 회차 값', '## 주장 검증\n- 1회: 차단 2건 · 권장 3건 · 사소 1건 · 못 본 행 1 (HEAD 1a2b3c4)\n- 2회: 차단 0건 · 권장 1건 · 사소 0건 · 못 본 행 0 (HEAD 5d6e7f8)\n',
+  { rounds: 2, blocking: 0, recommended: 1, minor: 0, unseen: 0 });
+summaryCase('빠진 수는 null', '## 주장 검증\n- 1회: 차단 0건\n', { rounds: 1, blocking: 0, recommended: null, minor: null, unseen: null });
+summaryCase('회차 줄 없음은 0회', '## 교정\n- 1회: 차단 0건\n\n## 주장 검증\n했다\n', { rounds: 0, blocking: null, recommended: null, minor: null, unseen: null });
+summaryCase('노트 파일 없음은 0회', null, { rounds: 0, blocking: null, recommended: null, minor: null, unseen: null });
+summaryCase('다른 제목 절의 회차 줄은 세지 않는다', '## 주장 검증\n- 1회: 차단 1건 · 못 본 행 0\n\n## 주장 검증 (머지 준비)\n- 2회: 차단 0건 · 못 본 행 0\n', { rounds: 1, blocking: 1, recommended: null, minor: null, unseen: 0 });
 // 줄 머리의 장식을 걷고 숫자(전각 포함) + 회 · 차 · 번째로 시작하는 줄은 회차로 읽힌다. 정해진 형식이 아니면 실패다(주장 검증 1회차 반례)
 {
   const base = '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 0건 · 못 본 행 0\n';

@@ -408,7 +408,7 @@ GitHub API 조회는 PR 주소의 호스트로 보냅니다. GitHub Enterprise �
 | 항목 | 값 |
 |------|-----|
 | 통과 기록 | `~/.claude/ops-agent/.cache/final-check/<owner>__<repo>__<PR>.json` = `{pr, head, branch, repo, at, notes}` |
-| 지표 | `~/.claude/ops-agent/metrics/final-check.jsonl` 에 매 실행 한 줄. 점검은 `{ts, repo, pr, result: pass\|fail, failed, duration_ms}`, 훅 차단은 `{ts, repo, pr, result: blocked, reason}` |
+| 지표 | `~/.claude/ops-agent/metrics/final-check.jsonl` 에 매 실행 한 줄. 점검은 `{ts, repo, pr, result: pass\|fail, failed, duration_ms, claim_check}`. `claim_check` 는 노트 `## 주장 검증` 의 회차 수와 마지막 회차의 차단 · 권장 · 사소 · 못 본 행 수다(회차 줄이 없으면 회차 0 · 나머지 null, #1334), 훅 차단은 `{ts, repo, pr, result: blocked, reason}` |
 
 ### 훅 판정
 
