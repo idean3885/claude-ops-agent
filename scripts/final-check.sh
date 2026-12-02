@@ -111,6 +111,25 @@ claim_check_failure() {
   ' "$notes"
 }
 
+# 지표: 노트의 ## 주장 검증 절에서 회차 수와 마지막 회차의 지적 수를 JSON 한 줄로 낸다 (#1334).
+# why: 판정만 남기면 주장 검증이 PR 마다 몇 회 돌았고 무엇을 찾았는지 세어 볼 수 없다. 판정이 읽는 같은 회차 줄을 지표에 함께 남긴다
+#      판정(claim_check_failure)과 독립이다. 형식이 다른 줄은 세지 않고, 판정 실패 여부와 무관하게 값을 낸다
+claim_round_summary() {
+  local notes="$1"
+  [ -f "$notes" ] || { echo '{"rounds":0,"blocking":null,"recommended":null,"minor":null,"unseen":null}'; return 0; }
+  LC_ALL=C awk '
+    function num(label,   v) { if (match(line, label "[[:space:]]*[0-9]+")) { v=substr(line, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); return v+0 } return "null" }
+    /^##[[:space:]]/ { t=$0; sub(/^##[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); on=(t=="주장 검증"); next }
+    /^###[[:space:]]/ { if (on) sub_on=1; next }
+    on && !sub_on && /^[[:space:]]*[-*][[:space:]]*[0-9]+회:/ { n++; line=$0 }
+    /^##[[:space:]]/ { sub_on=0 }
+    END {
+      if (n == 0) { print "{\"rounds\":0,\"blocking\":null,\"recommended\":null,\"minor\":null,\"unseen\":null}"; exit }
+      printf "{\"rounds\":%d,\"blocking\":%s,\"recommended\":%s,\"minor\":%s,\"unseen\":%s}\n", n, num("차단"), num("권장"), num("사소"), num("못 본 행")
+    }
+  ' "$notes"
+}
+
 # h. 노트의 ## 주장 검증 절에서 주장 검증 입력(이슈 본문 원문 파일)을 판정한다. 통과면 아무것도 출력하지 않는다.
 # why: 「빠진 행」은 이슈 완료 조건 · Todo 를 원문으로 받아야 검출력이 있다. 요약을 넘기면 차단 0건으로 통과해 누락을 가린다 (#928)
 claim_input_failure() {
@@ -334,7 +353,8 @@ record() {
   jq -nc --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg repo "$REPO" --argjson pr "$PR" --arg result "$result" \
     --argjson failed "$(printf '%s\n' "${failed[@]:-}" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)" \
     --argjson d "$((end_ms - START_MS))" \
-    '{ts:$ts,repo:$repo,pr:$pr,result:$result,failed:$failed,duration_ms:$d}' >>"$METRICS_FILE"
+    --argjson claim "$(claim_round_summary "${NOTES:-}" 2>/dev/null || echo null)" \
+    '{ts:$ts,repo:$repo,pr:$pr,result:$result,failed:$failed,duration_ms:$d,claim_check:$claim}' >>"$METRICS_FILE"
 }
 
 if [ "${#failed[@]}" -gt 0 ]; then
