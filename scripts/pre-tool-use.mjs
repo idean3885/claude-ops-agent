@@ -221,6 +221,11 @@ const FLOW_ACTION_RES = [
   ['push', /^(?:\S*\/)?git(?:\s+-C\s+\S+)*\s+push\b/],
   ['pr', /^(?:\S*\/)?gh\s+pr\s+create\b/],
 ];
+// 이슈 시작 (#1348). 시작 어댑터를 가이드 없이 직접 부르면 착수 읽기 · 착수 검증이 빠진다.
+// 내장 어댑터는 `gh-issue.sh start` 와 `gh-issue.sh create … --start` 다. 소비 환경의 시작 어댑터는
+// ~/.claude/ops-agent/flow-entry.local.json 의 startCommands(스크립트 파일 이름 배열)로 받는다.
+const FLOW_SCRIPT_RE = /^(?:(?:bash|sh)\s+)?(\S+)(?:\s+([\s\S]*))?$/;
+const flowEntryConfigPath = () => join(homedir(), '.claude', 'ops-agent', 'flow-entry.local.json');
 const FLOW_SCAN_CHUNK = 4 << 20;
 // 전문가 경유 지표 (#1154). 판정 상수도 훅 본문보다 위에 둔다 (초기화 전 접근 방지).
 // 기록은 통과하는 호출의 respondContinue 안에서만 한다. 뒤 가드에 막힌 쓰기를 세면 재시도가 두 번 남는다.
@@ -296,6 +301,10 @@ const HANDBACK_RE_G = /<agent-message from="([A-Za-z0-9_-]{1,128})">([\s\S]*?)(?
 const HANDBACK_REPORT_RE = /The report follows:\n([\s\S]*)/;
 // 공유 표면 쓰기를 기록할 호출 입력. 가드를 모두 통과한 뒤 respondContinue 가 판정한다.
 let routeInput = null;
+const FLOW_START_DENY = '[ops-agent 플로우 진입 · 차단] 이 세션은 플로우 가이드를 읽지 않고(또는 압축 뒤 다시 읽지 않고) 이슈를 시작합니다 (#1348).\n'
+  + '시작 어댑터만 부르면 착수 읽기(상위 · 형제)와 착수 검증(처방 · 원인 근거 판정)이 빠집니다. 먼저 읽고 「/issue start」 순서대로 시작합니다:\n'
+  + '  ~/.claude/ops-agent/current/skills/flow/guides/issue.md\n'
+  + '읽으면 다음 컨텍스트 압축 전까지 통과합니다. 비활성: 사람이 세션 환경에서 OPS_AGENT_FLOW_ENTRY_DISABLE=1 (명령 앞 대입은 차단)';
 const FLOW_PR_DENY = '[ops-agent 플로우 진입 · 차단] 이 세션은 플로우 가이드를 읽지 않고(또는 압축 뒤 다시 읽지 않고) PR 을 만듭니다 (#773 · #891).\n'
   + 'PR 생성의 초안 · 본문 · 리뷰 요청 순서는 가이드에 있습니다. 먼저 읽고 가이드 절차(초안 생성)대로 다시 만듭니다:\n'
   + '  ~/.claude/ops-agent/current/skills/flow/guides/pr.md\n'
@@ -494,9 +503,10 @@ if (!DISABLE) {
       const flowEntry = recordFlowEntry(command, hookInput, cwd);
       // PR 생성은 공유 표면에 알림이 나가 되돌릴 수 없다. 가이드(초안 생성 · 본문 규칙)를 읽지 않은 세션이면 막는다.
       // 판정하지 못한 경우(unknown)는 막지 않는다. 커밋 · push 는 되돌릴 수 있어 세기만 한다 (#773).
-      if (flowEntry && flowEntry.flow === 'missed' && flowEntry.actions.includes('pr')) {
+      // 이슈 시작도 막는다. 착수 검증을 건너뛴 처방(실측 없는 원인 단정)이 이슈 · PR 로 퍼진다 (#1348).
+      if (flowEntry && flowEntry.flow === 'missed' && (flowEntry.actions.includes('pr') || flowEntry.actions.includes('start'))) {
         process.stdout.write(JSON.stringify({
-          hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: FLOW_PR_DENY },
+          hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: flowEntry.actions.includes('pr') ? FLOW_PR_DENY : FLOW_START_DENY },
         }));
         process.exit(0);
       }
@@ -2036,9 +2046,14 @@ function recordFlowEntry(command, hookInput, cwd) {
   // 대화 기록이 없는 호출(자체 점검 · 수동 실행)은 세지 않는다. 실제 하네스 입력에는 늘 있다.
   if (FLOW_ENTRY_DISABLE || !hookInput.transcript_path) return null;
   const actions = [];
+  let starts = null;
   for (const seg of gateSegments(command)) {
     for (const [name, re] of FLOW_ACTION_RES) {
       if (re.test(seg) && !actions.includes(name)) actions.push(name);
+    }
+    if (!actions.includes('start')) {
+      if (starts === null) starts = consumerStartCommands();
+      if (isFlowStart(seg, starts)) actions.push('start');
     }
   }
   if (!actions.length) return null;
@@ -2063,6 +2078,24 @@ function recordFlowEntry(command, hookInput, cwd) {
     }) + '\n');
   } catch { /* 기록 실패가 가드 판정을 바꾸지 않는다 */ }
   return { actions, flow };
+}
+
+// 이슈 시작 명령인가 (#1348). 세그먼트 첫 실행 파일(앞의 bash · sh 는 건너뜀)의 파일 이름으로 본다.
+function isFlowStart(seg, consumerStarts) {
+  const m = FLOW_SCRIPT_RE.exec(seg);
+  if (!m) return false;
+  const name = basename(m[1].replace(/^["']|["']$/g, ''));
+  const rest = m[2] || '';
+  if (name === 'gh-issue.sh') return /^start\b/.test(rest) || (/^create\b/.test(rest) && /(?:^|\s)--start(?=\s|$)/.test(rest));
+  return consumerStarts.includes(name);
+}
+
+// 소비 환경의 시작 어댑터 이름 목록. 파일이 없거나 형식이 틀리면 빈 목록이다(내장 어댑터만 본다).
+function consumerStartCommands() {
+  try {
+    const j = JSON.parse(readFileSync(flowEntryConfigPath(), 'utf8'));
+    return Array.isArray(j.startCommands) ? j.startCommands.filter(x => typeof x === 'string' && x) : [];
+  } catch { return []; }
 }
 
 // 스킬 사용 지표 (#1135). 스킬 이름은 Skill 도구의 input.skill, 또는 플러그인 설치본 skills/<이름>/SKILL.md 의 Read 에서 얻는다.
