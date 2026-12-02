@@ -8,7 +8,7 @@
     lessons-judge.py report --sessions-from <jsonl> [--days N]  그 지표 파일의 세션들과 나머지의 정답률
     lessons-judge.py samples [--n 5]       사람이 판정할 표본
     lessons-judge.py sample-record <transcript> <answer> <correct|content|level|path>
-    lessons-judge.py approve               이번 승인 묶음(등재 후보)을 검토 완료로 바꾼다
+    lessons-judge.py approve               report 가 마지막으로 보인 승인 묶음(등재 후보)만 검토 완료로 바꾼다
     lessons-judge.py wrap                  세션 마무리 훅. 올릴 대기가 있으면 승인 묶음 안내 한 줄 (ADR-0047)
     lessons-judge.py baseline [--sample 20] 기준선 1회: 설치 이전 지난 기록 표본을 판정한다 (다시 실행하지 않는다)
     lessons-judge.py baseline --path [--sample 20]  경로 원인 기준선 1회: 원인 둘 시절에 판정한 세션을 다시 판정한다 (ADR-0043)
@@ -261,6 +261,19 @@ def batch_candidates(rows: list[dict]) -> list[tuple[dict, dict]]:
     pool = [(r, c) for r in rows if r.get("status") == "pending" for c in open_candidates(r)]
     pool.sort(key=lambda rc: 0 if hints.get(asset_key(rc[0], rc[1], dates), 0) >= 2 else 1)
     return pool[:APPROVE_BATCH]
+
+
+def candidate_key(row: dict, c: dict) -> list[str]:
+    """승인 묶음에 남기는 후보 식별자. 같은 세션의 다시 판정된 행에서도 같은 후보를 가리킨다."""
+    return [row.get("transcript", ""), c.get("answer", ""), c.get("cause", ""), c.get("why", "")]
+
+
+def save_shown_batch(batch: list[tuple[dict, dict]]) -> None:
+    """report 가 보인 묶음을 남긴다. approve 는 이 목록만 닫는다 (#1352)."""
+    tmp = lesson_path("batch.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump([candidate_key(r, c) for r, c in batch], f, ensure_ascii=False)
+    os.replace(tmp, lesson_path("batch.json"))
 
 
 def pending_candidate_count() -> int:
@@ -839,6 +852,7 @@ def cmd_report(args: list[str]) -> None:
         verdict = "" if len(samples) < SAMPLE_GOAL else (" · 기준 충족" if ratio >= AGREEMENT_MIN else " · 기준 미달: 사람 표본 주기 점검으로 전환")
         print(f"\n표본 일치도: {agree}/{len(samples)} ({ratio * 100:.0f}%, 기준 {AGREEMENT_MIN * 100:.0f}%){verdict}")
     waiting = batch_candidates(rows)
+    save_shown_batch(waiting)
     if waiting:
         print(f"\n이번 승인 묶음 (후보 {len(waiting)}개, approve 가 이 후보만 닫는다)\n")
         for r, c in waiting:
@@ -936,15 +950,31 @@ def cmd_sample_record(args: list[str]) -> None:
 
 
 def cmd_approve() -> None:
-    """report 가 보인 승인 묶음(등재 후보 APPROVE_BATCH 개)만 닫는다. 보이지 않은 후보는 남긴다.
-    세션은 남은 후보가 없을 때 검토 완료가 된다 (#1209)"""
+    """report 가 마지막으로 보인 승인 묶음만 닫는다. 보이지 않은 후보는 남긴다.
+    세션은 남은 후보가 없을 때 검토 완료가 된다 (#1209)
+    why: 실행 시점에 묶음을 다시 계산하면, 두 번째 호출이 판정하지 않은 다음 묶음을 닫는다 (#1352).
+    닫은 뒤 목록을 지워 같은 묶음에 다시 불러도 아무것도 닫지 않는다"""
     if not acquire_lock():
         raise SystemExit("판정이 진행 중이다. 잠시 뒤 다시 실행한다")
     try:
+        try:
+            with open(lesson_path("batch.json"), encoding="utf-8") as f:
+                shown = {tuple(k) for k in json.load(f)}
+        except (OSError, ValueError):
+            shown = set()
+        if not shown:
+            print("닫을 승인 묶음이 없다. report 로 묶음을 보인 뒤 approve 한다")
+            return
         path = lesson_path("judgments.jsonl")
         rows = latest_per_transcript(read_jsonl(path))
-        for _, c in batch_candidates(rows):
-            c["reviewed"] = True
+        closed = 0
+        for r in rows:
+            if r.get("status") != "pending":
+                continue
+            for c in open_candidates(r):
+                if tuple(candidate_key(r, c)) in shown:
+                    c["reviewed"] = True
+                    closed += 1
         for r in rows:
             if r.get("status") == "pending" and not open_candidates(r):
                 r["status"] = "reviewed"
@@ -952,6 +982,8 @@ def cmd_approve() -> None:
         state = load_state()
         state["last_approval"] = today()
         save_state(state)
+        os.remove(lesson_path("batch.json"))
+        print(f"승인 묶음 후보 {closed}개를 닫았다")
     finally:
         release_lock()
 
