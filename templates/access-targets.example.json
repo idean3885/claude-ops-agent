@@ -1,0 +1,20 @@
+{
+  "kube": [
+    { "context": "dev-cluster", "mode": "all" },
+    {
+      "kubeconfig": "~/.kube/config-shared",
+      "context": "prod-cluster",
+      "mode": "scoped",
+      "namespaces": ["team-app", "team-batch"],
+      "clusterResources": ["nodes", "namespaces"]
+    }
+  ],
+  "ssh": [
+    { "host": "bastion.example.com" },
+    { "host": "10.0.0.10" }
+  ],
+  "db": [
+    { "host": "db-dev.example.com", "mode": "all" },
+    { "host": "db.example.com", "mode": "scoped", "schemas": ["app"] }
+  ]
+}

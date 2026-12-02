@@ -20,6 +20,8 @@ import { basename, dirname, join } from 'path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hook = join(here, 'pre-tool-use.mjs');
+// 사용자의 접근 대상 목록(#1327)이 이 점검의 판정을 가로채지 않게 없는 경로로 돌린다. 그 가드는 selftest-access-targets.mjs 가 본다
+process.env.OPS_AGENT_ACCESS_TARGETS = join(here, '.no-access-targets.json');
 const repoRoot = join(here, '..');
 
 // 레포 유형 선언이 없으면 work 라 `gh pr merge` 가 거부된다 (ADR-0028). 기존 케이스는 갈래 판정을 보는 것이라

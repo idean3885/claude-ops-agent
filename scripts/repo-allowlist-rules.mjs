@@ -151,8 +151,8 @@ export function judgeRepo(allow, repo, need) {
 
 // ─── 셸 명령 해석 ───
 
-// 셸 인용 규칙으로 토큰을 나눈다. 따옴표는 벗긴다. 구분자(; && || | 줄바꿈)는 따로 '\0' 토큰으로 남긴다.
-function tokenize(s) {
+// 셸 인용 규칙으로 토큰을 나눈다. 따옴표는 벗긴다. 접근 대상 허용 목록(access-targets-rules.mjs)도 같은 분할을 쓴다. 구분자(; && || | 줄바꿈)는 따로 '\0' 토큰으로 남긴다.
+export function tokenize(s) {
   const out = [];
   let cur = null;
   let q = null;
@@ -190,7 +190,7 @@ function tokenize(s) {
   return out;
 }
 
-function segmentsOf(command) {
+export function segmentsOf(command) {
   const segs = [[]];
   for (const t of tokenize(command)) {
     if (t === '\0') { if (segs[segs.length - 1].length) segs.push([]); continue; }

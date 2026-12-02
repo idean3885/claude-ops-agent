@@ -1,6 +1,6 @@
 # 차단 규칙 레퍼런스
 
-`scripts/pre-tool-use.mjs` (PreToolUse hook) 가 실행 전에 막는 열한 가지 규칙의 정본입니다. 표현 규칙처럼 알리기만 하는 hook 은 [hooks-config.md](hooks-config.md) 에 있습니다.
+`scripts/pre-tool-use.mjs` (PreToolUse hook) 가 실행 전에 막는 열두 가지 규칙의 정본입니다. 표현 규칙처럼 알리기만 하는 hook 은 [hooks-config.md](hooks-config.md) 에 있습니다.
 
 이 hook 은 판정만 합니다. 세션 컨텍스트 주입은 `scripts/session-start.mjs` 가 맡습니다.
 
@@ -16,6 +16,7 @@
 | 플로우 진입 | 플로우 가이드를 읽지 않은 세션의 `gh pr create` | 가이드를 읽습니다. 상세는 [hooks-config.md](hooks-config.md) 「플로우 진입 지표」 |
 | 초안 PR 가드 | 초안 플래그(`--draft` · `-d`) 없는 `gh pr create`, 어시스턴트의 준비 완료 전환(`gh pr ready` · GraphQL 전환. `--undo` 제외). 최상위 명령만 봅니다 (「한계」). | 초안으로 만듭니다. 전환은 작성자가 웹에서 하고, 리뷰 준비와 머지 준비는 초안 상태로 진행합니다 (#876 · #977). 드래프트 생략을 선언한 레포는 둘 다 통과합니다 (ADR-0044). |
 | 레포 허용 목록 | 사용자가 등록하지 않은 레포의 클론 · 읽기 · 쓰기, 읽기 전용 레포의 쓰기 | 사용자가 목록 파일에 등록합니다 (#969) |
+| 접근 대상 허용 목록 | 등록하지 않은 클러스터 · 원격 호스트 · DB 를 겨냥한 명령(조회 포함), 범위만 허용한 대상의 범위 밖 · 범위 미지정 조회 | 사용자가 목록 파일에 등록합니다. 긴급 조회는 사용자가 `access-emergency` 갈래를 엽니다 (#1327) |
 | 가드 해제 대입 차단 | 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하는 Bash 호출 | 대입을 뺍니다. 해제가 필요하면 사람이 세션 환경에서 켭니다 (#1142) |
 
 규칙은 셸 명령 글자 전체를 봅니다. heredoc 본문에 담은 문자열(예: 원격 클러스터에 보낼 실행 명령 · 개방 스크립트 이름)도 명령의 일부로 읽혀 막힐 수 있습니다. 그 내용이 실행할 명령이 아니라 파일에 담을 글이면, 파일은 Write · Edit 도구로 만들고 셸은 그 파일을 실행만 합니다. 같은 글을 heredoc 으로 다시 보내거나 문자열을 쪼개 우회하지 않습니다.
@@ -274,7 +275,8 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 | `git-force` | force push · 원격 브랜치 삭제 |
 | `git-default-push` | 기본 브랜치 직접 push. 저장소 유형 레포는 일반 push 를 판정하지 않는다. 강제 push 는 `git-force` 로 계속 막힌다 ([ADR-0049](adr/0049-default-branch-push-gate-follows-rollback.md)). |
 | `worktree-destructive` | `git reset --hard` · `clean`(`-n` · `--dry-run` 제외) · `branch -D` · `restore` |
-| `all` | 전부 |
+| `access-emergency` | 접근 대상 허용 목록의 미등록 · 범위 밖 · 범위 미지정 조회. `all` 에 포함되지 않고, 이 갈래만 열면 기본 개방 시간이 15분입니다. 아래 「접근 대상 허용 목록」 |
+| `all` | 전부 (`access-emergency` 제외) |
 
 갈래를 이 형태로 둔 판단입니다.
 
@@ -511,6 +513,79 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 
 ---
 
+## 접근 대상 허용 목록
+
+클러스터 · 원격 호스트 · DB 를 겨냥한 Bash 명령을 사용자가 등록한 대상과 허용 범위 안에서만 통과시킵니다 (#1327). 한시 권한은 쓰기 · exec 같은 위험 동작만 막고 조회는 대상을 가리지 않고 통과시켰습니다(#132). 운영 환경은 조회만 해도 접근 기록이 남고, 고객 영역은 네임스페이스 · 레지스트리 · 스토리지 · DB 에 흩어져 있어 금지 목록은 하나를 빠뜨리면 지울 수 없는 기록이 남습니다. 허용 목록은 빠뜨려도 한 번 막히고 등록으로 넓힙니다. 흐름은 레포 허용 목록과 같습니다.
+
+기준은 하나입니다: **접근 대상은 화이트리스트, 글 내용 검사는 탐지 목록.** 원천은 [working-principles.md](working-principles.md) 「비슷한 기능은 같은 흐름으로 만든다」.
+
+### 대상과 스키마
+
+| 항목 | 내용 |
+|------|------|
+| 목록 파일 | `~/.claude/ops-agent/access-targets.local.json`. 예시는 [`templates/access-targets.example.json`](../templates/access-targets.example.json). 파일이 없으면 판정하지 않습니다. |
+| `kube` | 항목마다 `kubeconfig`(경로. `~` 를 펼쳐 실제 경로로 비교) 또는 `context`(이름), `mode`, `namespaces`, `clusterResources` |
+| `ssh` | 항목마다 `host`. 호스트 단위 허용만 있고 범위는 없습니다. |
+| `db` | 항목마다 `host`, `mode`, `schemas` |
+| `mode` | `all` 은 그 대상 전체 허용, `scoped` 는 범위만 허용. `all` 이 아니면 `scoped` 로 읽습니다. |
+
+### 판정
+
+명령은 체인 세그먼트로 나눠 각각 판정하고, 앞의 환경 변수 대입 · `sudo` · `env` 는 떼고 봅니다. 하위 프로세스를 띄우지 않고 파일만 읽습니다.
+
+| 명령 | 대상 | 범위(`scoped`) |
+|------|------|----------------|
+| `kubectl` | 실효 컨텍스트. `--context` 값, 없으면 kubeconfig 의 `current-context` 입니다. kubeconfig 는 `--kubeconfig` > 같은 명령 · 앞 세그먼트의 `KUBECONFIG=` 대입 · `export KUBECONFIG=` > 훅 환경의 `KUBECONFIG` > `~/.kube/config` 순으로 정합니다. 콜론으로 여러 파일이면 `current-context` 를 가진 첫 파일의 값입니다. `context` 키 항목은 실효 컨텍스트로, `kubeconfig` 키 항목은 그 컨텍스트를 준 파일 경로로 대조하고, 두 키가 다 있으면 둘 다 맞아야 합니다. 실효 컨텍스트를 알 수 없으면(파일 없음 · `current-context` 없음 · 셸 표현) 미등록으로 막습니다. | `-n` · `--namespace` 가 `namespaces` 안이어야 통과합니다. `-A` · `--all-namespaces` · 네임스페이스 미지정은 범위 미지정으로 막습니다. 리소스(쉼표로 여럿이면 전부)가 `clusterResources` 에 들면 네임스페이스 없이 통과합니다. 리소스 이름은 글자 그대로 대조합니다(`node` 와 `nodes` 는 다름). |
+| `ssh` · `scp` · `sftp` | 목적 호스트(`user@host` 의 host · `ssh://` 형식), `-J` 점프 호스트 각각, `-o ProxyJump=`, `-o ProxyCommand=` 안의 ssh 목적지, scp 의 `host:경로` 인자입니다. 하나라도 미등록이면 막습니다. `~/.ssh/config` 별칭은 해석하지 않고 이름 그대로 대조합니다. | 없음 |
+| `mysql` · `mariadb` · `psql` | `-h` · `--host`, psql 은 `host=` 연결 문자열 · `postgresql://` URI 도 봅니다. 호스트 미지정(로컬 소켓)과 `/` 로 시작하는 소켓 경로는 판정하지 않습니다. | 데이터베이스(mysql 위치 인자 · `-D` · `--database`, psql `-d` · `--dbname` · 위치 인자 · 연결 문자열의 `dbname`)가 `schemas` 안이어야 통과합니다. 미지정은 막습니다. |
+
+`kubectl config` · `completion` · `help` · `plugin` · `kustomize` · `options` · `version --client` 은 클러스터에 닿지 않아 판정하지 않습니다.
+
+차단 안내는 `[ops-agent 접근 대상 허용 목록 · 차단]` 머리로 대상 종류 · 식별값 · 이유(등록되지 않은 대상 · 허용 범위 밖 · 범위 미지정)를 담습니다.
+
+### 긴급 갈래
+
+긴급 조회는 사람이 `access-emergency` 갈래를 열어 통과시킵니다.
+
+```bash
+! bash ~/.claude/ops-agent/current/scripts/action-gate-allow.sh on access-emergency
+```
+
+| 항목 | 내용 |
+|------|------|
+| 통과 범위 | 미등록 · 범위 밖 · 범위 미지정 조회 모두 |
+| `all` | 포함되지 않습니다. `all` 로 열어도 이 갈래는 닫혀 있고, 함께 열려면 `on all,access-emergency` 로 씁니다. |
+| 개방 시간 | 이 갈래만 열면 기본 15분, 다른 갈래와 함께면 30분 |
+| 쓰기 · exec | 이 갈래와 무관하게 기존 한시 권한(`cluster-write` · `cluster-exec`)을 그대로 거칩니다. 등록된 범위 안이어도 같습니다. |
+| 한시 권한 차단 안내 | 이미 열린 갈래를 개방 명령에 함께 싣지만 이 갈래는 싣지 않습니다. 함께 열면 개방 시간이 30분으로 늘어납니다. |
+
+### 등록
+
+등록의 트리거는 사용자입니다. 차단 안내는 두 길을 한 번에 제시합니다: 사용자가 목록 파일에 대상 · 범위를 등록하거나, 긴급이면 위 개방 명령을 실행합니다.
+
+| 항목 | 내용 |
+|------|------|
+| 목록 파일 편집 | 어시스턴트가 `access-targets.json` · `access-targets.local.json` 을 쓰지 못합니다(Write · Edit · 셸 리다이렉션 · `tee` · `sed -i` 등). 조회(`cat`)는 통과합니다. 쓰기 형태 판정은 레포 허용 목록과 같습니다. |
+| 등록 명령 | 어시스턴트가 `access-targets*.sh` 를 실행하지 못합니다. 조회(`list`)만 통과합니다. 설치된 확장 저장소에 등록 스크립트(`<toolkit>/scripts/access-targets*.sh`)가 있으면 차단 안내가 목록 파일 대신 그 명령을 싣습니다. |
+
+### 한계
+
+- Bash 만 판정합니다. MCP 도구 호출은 보지 않습니다.
+- 명령 글자를 그대로 해석할 수 없는 모양(`eval` · `sh -c` · `bash -c` 의 따옴표 안 · 스크립트 내부 · `$( )`)은 보지 않습니다. 다른 가드와 같은 수준입니다.
+- 셸 변수가 든 대상(`ssh "$HOST"` · `--kubeconfig "$KC"`)은 해석할 수 없어 미등록으로 막습니다.
+- helm · argocd 는 이번 범위 밖입니다.
+- 같은 블록에서 kubeconfig 를 바꾸는 명령(`kubectl config use-context` 뒤 조회)은 바뀌기 전 `current-context` 로 판정합니다.
+- psql 의 `PGHOST` · `PGDATABASE`, mysql 의 옵션 파일(`--defaults-file` · `--login-path`)이 주는 호스트 · 데이터베이스는 보지 않습니다.
+- 데이터베이스 안의 질의(`-e "select … from other.t"` · `\c other`)가 다른 스키마로 넘어가는 것은 보지 않습니다.
+
+| 항목 | 값 |
+|------|-----|
+| 판정 | `scripts/access-targets-rules.mjs` |
+| 자체 점검 | `node scripts/selftest-access-targets.mjs` (실제 훅 · 실제 개방 스크립트, 임시 HOME) |
+| 비활성 | 목록 파일을 지웁니다. 다른 가드의 비활성 플래그와 무관하게 돕니다. |
+
+---
+
 ## 가드 해제 대입 차단
 
 어시스턴트가 명령 글자에서 가드 해제 변수(이름이 `_DISABLE` 로 끝나는 변수. 접두는 보지 않습니다)를 대입하는 것을 막습니다 (#1142). 이 훅은 하네스가 띄운 별도 프로세스라 명령 앞 대입이 닿지 않습니다. 그러나 명령이 부르는 스크립트가 스스로 읽는 해제 변수(이슈 생성 어댑터의 글 판정 · 한자 섞임 검사)는 `X_DISABLE=1 bash …` 한 줄로 꺼집니다. 가드 해제는 사람만 하고, 사람이 세션 환경에서 켭니다. 해제를 어시스턴트에게 한시로 맡기는 경로는 #1144(한시 권한 이관)가 다룹니다.
@@ -555,6 +630,7 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 | 스킬 사용 기록 | 없음 | `OPS_AGENT_SKILL_USE_DISABLE=1` |
 | 전문가 경유 기록 | 없음 | `OPS_AGENT_EXPERT_ROUTE_DISABLE=1` |
 | 레포 허용 목록 | 없음 | 플래그 없음. 목록 파일이 없으면 판정하지 않습니다 |
+| 접근 대상 허용 목록 | 없음 | 플래그 없음. 목록 파일이 없으면 판정하지 않습니다 |
 | 가드 해제 대입 차단 | 없음 | `OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1` (세션 환경에서만. 명령 앞 대입은 이 판정이 막습니다) |
 
 새 키워드를 등록할 때는 드라이런으로 먼저 돌려 오탐을 확인합니다.

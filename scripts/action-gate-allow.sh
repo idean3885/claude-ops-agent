@@ -28,7 +28,8 @@
 #   git-force             force push · 원격 브랜치 삭제
 #   git-default-push      기본 브랜치 직접 push
 #   worktree-destructive  git reset --hard · clean · branch -D · restore
-#   all                   전부
+#   access-emergency      접근 대상 허용 목록의 미등록 · 범위 밖 조회 (all 에 포함되지 않음, 이 갈래만 열면 기본 15분)
+#   all                   전부 (access-emergency 제외)
 #
 # 시간만으로 열면 열린 동안 승인 대상이 아니던 갈래까지 통과한다. 갈래를 함께 담는
 # 이유가 그것이다. TTL 은 개방 시간만 정하고 범위는 정하지 않는다.
@@ -49,7 +50,11 @@ warn_lost_scopes() {
   [ -n "$prev_scopes" ] || return 0
   new_csv=",$(printf '%s' "$new_scopes" | tr -d ' '),"
   if [ "${new_csv#*,all,}" != "$new_csv" ]; then
-    return 0  # 새 목록이 전부 열므로 잃는 갈래가 없다
+    # all 은 긴급 조회 갈래를 담지 않는다 (#1327). 그 갈래만 잃는다
+    if [ "${new_csv#*,access-emergency,}" = "$new_csv" ] && [ "${prev_scopes/access-emergency/}" != "$prev_scopes" ]; then
+      echo "[action-gate-allow] 긴급 조회 갈래 access-emergency 는 all 에 포함되지 않아 닫힙니다. 함께 열려면 on all,access-emergency 형태로 실행하세요." >&2
+    fi
+    return 0
   fi
   # 부분 문자열이 아니라 항목으로 본다. 이름에 all 을 담은 갈래가 생기면 오판한다.
   prev_csv=",$prev_scopes,"
@@ -98,7 +103,10 @@ case "$cmd" in
       sid="${3:-}"
     else
       scopes="${arg2:-all}"
-      ttl="${3:-30}"
+      # 긴급 조회 갈래만 열면 기본 개방 시간이 짧다 (#1327). 다른 갈래와 함께 열면 30분이다
+      default_ttl=30
+      [ "$(printf '%s' "$scopes" | tr -d ' ')" = "access-emergency" ] && default_ttl=15
+      ttl="${3:-$default_ttl}"
       sid="${4:-}"
     fi
 
