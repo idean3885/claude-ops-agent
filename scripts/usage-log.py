@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """모델 사용량을 쓰는 작업의 비용을 한도 대비 % · 토큰 · 달러로 모으고 역산한다 (#1242).
+사용률은 상태줄에서, 달러 · 토큰은 트랜스크립트에서 받는다 (#1326).
 
     usage-log.py record                    상태줄 래퍼가 부른다. stdin 은 상태줄 입력. 세션의 값이 바뀌었을 때만 한 줄 덧붙인다
     usage-log.py mark <작업> <start|end>     대화형 작업 구간 표지. 세션은 CLAUDE_CODE_SESSION_ID
@@ -27,6 +28,7 @@ WRAPPER_COMMAND = 'bash "$HOME/.claude/ops-agent/current/scripts/usage-statuslin
 SESSION_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 LAST_KEEP_DAYS = 14      # 세션별 마지막 값 캐시를 지우는 나이. 이보다 오래 쉰 세션은 다시 첫 줄부터 센다
 WINDOWS = (("five_hour", "5시간"), ("seven_day", "주간"))
+KEEP_RATIO = (0.80, 1.25)  # % 환산을 유지하는 주간 예측 대 실측 비율 (#1326)
 JUDGE_TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 
@@ -82,13 +84,10 @@ def write_atomic(path: str, text: str) -> None:
 def snapshot(data: dict) -> dict:
     """상태줄 입력에서 남길 값. 사용 한도 값은 받은 모양 그대로 둔다 (다른 윈도우 · 모델별 한도 포함)."""
     cost = data.get("cost") if isinstance(data.get("cost"), dict) else {}
-    window = data.get("context_window") if isinstance(data.get("context_window"), dict) else {}
     model = data.get("model") if isinstance(data.get("model"), dict) else {}
     row = {
         "model": model.get("id"),
         "cost_usd": cost.get("total_cost_usd"),
-        "input_tokens": window.get("total_input_tokens"),
-        "output_tokens": window.get("total_output_tokens"),
         "rate_limits": data.get("rate_limits"),
     }
     for key, value in data.items():
@@ -152,28 +151,161 @@ def window_of(row: dict, name: str) -> tuple[int | None, float | None]:
     return int(reset), (float(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else None)
 
 
-def increments(rows: list[dict]) -> list[dict]:
-    """세션별 앞뒤 두 줄의 증가분. 누적값이 줄면 재시작으로 보고 그 값을 새 기준으로 삼는다(그 걸음은 0).
-    세션의 첫 줄도 기준만 잡는다. 기록 전에 쌓인 값을 이번 구간의 사용으로 세지 않기 위해서다."""
-    prev: dict[str, dict] = {}
-    out = []
-    for row in rows:
-        session = row.get("session")
-        t = epoch(row.get("ts"))
-        if not session or t is None:
+# --- 트랜스크립트 사용량 (#1326) ---
+# 달러 · 토큰은 트랜스크립트에서 센다. 상태줄을 그리지 않는 실행 경로(외부 세션 관리 도구 등)의 대화형 세션도
+# 트랜스크립트는 남기고, 상태줄 입력의 토큰 값은 세션 누적이 아니기 때문이다. 상태줄에서는 사용률만 받는다.
+
+# 단가(달러 / 백만 토큰): 입력 · 출력 · 캐시 읽기. 원천은 Anthropic 공식 단가표다.
+# 캐시 쓰기는 입력 단가의 1.25배(5분) · 2배(1시간), 빠른 모드는 전부 2배다. 앞에서부터 접두로 맞추므로 긴 이름을 먼저 둔다.
+# 표에 없는 모델은 달러를 세지 않고 「단가 미등록」으로 따로 낸다.
+PRICES = (
+    ("claude-fable-5-2", 8.0, 40.0, 0.20), ("claude-mythos-5-2", 8.0, 40.0, 0.20),
+    ("claude-fable-5-1", 10.0, 50.0, 0.25), ("claude-mythos-5-1", 10.0, 50.0, 0.25),
+    ("claude-opus-5-5", 4.0, 20.0, 0.20), ("claude-opus-5", 5.0, 25.0, 0.50),
+    ("claude-opus-4-8", 5.0, 25.0, 0.50), ("claude-opus-4-7", 5.0, 25.0, 0.50), ("claude-opus-4-6", 5.0, 25.0, 0.50),
+    ("claude-sonnet-5-5", 2.0, 10.0, 0.10), ("claude-sonnet-5", 2.0, 10.0, 0.20), ("claude-sonnet-4-6", 3.0, 15.0, 0.30),
+    ("claude-haiku-5-5", 0.10, 0.50, 0.01), ("claude-haiku-4-5", 1.0, 5.0, 0.10),
+)
+CACHE_KEEP_DAYS = 120    # 트랜스크립트가 지워진 뒤에도 집계를 남기는 기간. 트랜스크립트 보존 기간보다 길다
+# 이벤트 = [시각, 세션, 모델, 입력, 캐시 읽기, 캐시 쓰기 5분, 캐시 쓰기 1시간, 출력, 빠른 모드, 메시지 식별자]
+T, SESSION, MODEL, INPUT, READ, WRITE5, WRITE1H, OUTPUT, FAST, MESSAGE = range(10)
+CACHE_VERSION = 2       # 이벤트 모양이 바뀌면 올린다. 다른 버전의 저장분은 버리고 다시 읽는다
+
+
+def claude_dir() -> str:
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def project_dir_name(path: str) -> str:
+    """Claude Code 가 작업 디렉토리를 projects 하위 디렉토리 이름으로 바꾸는 규칙. lessons-judge.py 와 같다."""
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(path))
+
+
+def transcript_files() -> list[str]:
+    """메인 세션과 서브에이전트 트랜스크립트. 레슨런 판정 세션은 판정 기록의 비용으로 따로 세므로 뺀다."""
+    base = os.path.join(claude_dir(), "projects")
+    judge = project_dir_name(ops_path("lessons", "work"))
+    paths = glob.glob(os.path.join(base, "*", "*.jsonl")) + glob.glob(os.path.join(base, "*", "*", "subagents", "*.jsonl"))
+    return [p for p in paths if os.path.relpath(p, base).split(os.sep)[0] != judge]
+
+
+def parse_transcript(path: str, since: float) -> list[list]:
+    """어시스턴트 메시지마다 이벤트 하나. 같은 메시지가 여러 줄로 나뉘어 기록되므로 메시지 식별자의 마지막 줄을 쓴다."""
+    found: dict[str, list] = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if '"usage"' not in line or '"assistant"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                m = d.get("message") if isinstance(d, dict) and d.get("type") == "assistant" else None
+                usage = m.get("usage") if isinstance(m, dict) else None
+                t = epoch(str(d.get("timestamp", "")).replace("Z", "+00:00"))
+                # why: 오류 · 중단 자리에 Claude Code 가 넣는 메시지는 모델 이름이 <synthetic> 이고 호출이 아니다
+                if not isinstance(usage, dict) or t is None or t < since or m.get("model") == "<synthetic>":
+                    continue
+                cc = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else None
+                write5 = number(cc.get("ephemeral_5m_input_tokens")) if cc else number(usage.get("cache_creation_input_tokens"))
+                write1h = number(cc.get("ephemeral_1h_input_tokens")) if cc else 0.0
+                key = str(m.get("id") or f"{path}#{len(found)}")
+                found[key] = [
+                    t, str(d.get("sessionId") or ""), str(m.get("model") or ""),
+                    number(usage.get("input_tokens")), number(usage.get("cache_read_input_tokens")), write5, write1h,
+                    number(usage.get("output_tokens")), usage.get("speed") == "fast", key]
+    except OSError:
+        return []
+    return list(found.values())
+
+
+def transcript_events(since: float, now: float) -> list[list]:
+    """수집 시작 뒤의 이벤트. 파일마다 크기 · 수정 시각이 같으면 저장해 둔 이벤트를 쓴다.
+    트랜스크립트가 지워져도 저장분은 보존 기간 동안 남겨, 지난 윈도우의 집계가 바뀌지 않게 한다."""
+    cache_path = ops_path(".cache", "usage-transcripts.json")
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            cache = json.load(f)
+        if not isinstance(cache, dict) or cache.get("version") != CACHE_VERSION or not isinstance(cache.get("files"), dict):
+            cache = {}
+        cache = cache.get("files", {})
+    except (OSError, ValueError):
+        cache = {}
+    changed = False
+    for path in transcript_files():
+        try:
+            st = os.stat(path)
+        except OSError:
             continue
-        before = prev.get(session)
-        prev[session] = row
-        if before is None:
+        if st.st_mtime < since:
             continue
-        step = {"session": session, "ts": t, "prev_ts": epoch(before.get("ts"))}
-        for field in ("cost_usd", "input_tokens", "output_tokens"):
-            a, b = number(before.get(field)), number(row.get(field))
-            step[field] = b - a if b >= a else 0.0
-        for name, _ in WINDOWS:
-            step[name] = (window_of(before, name)[0], window_of(row, name)[0])
-        out.append(step)
-    return out
+        entry = cache.get(path)
+        if isinstance(entry, dict) and entry.get("size") == st.st_size and entry.get("mtime") == st.st_mtime:
+            continue
+        cache[path] = {"size": st.st_size, "mtime": st.st_mtime, "events": parse_transcript(path, since)}
+        changed = True
+    for path in [p for p, e in cache.items() if not isinstance(e, dict) or now - number(e.get("mtime")) > CACHE_KEEP_DAYS * 86400]:
+        del cache[path]
+        changed = True
+    if changed:
+        try:
+            write_atomic(cache_path, json.dumps({"version": CACHE_VERSION, "files": cache}, ensure_ascii=False))
+        except OSError:
+            pass
+    # why: 이어 연 세션은 이전 대화를 새 트랜스크립트에 복사한다. 같은 메시지는 파일을 가로질러 가장 이른 것 하나만 센다
+    first: dict[str, list] = {}
+    for entry in cache.values():
+        for e in entry.get("events", []):
+            if e[T] >= since and (e[MESSAGE] not in first or e[T] < first[e[MESSAGE]][T]):
+                first[e[MESSAGE]] = e
+    return sorted(first.values(), key=lambda e: e[T])
+
+
+def price_of(model: str) -> tuple[float, float, float] | None:
+    for prefix, inp, out, read in PRICES:
+        if model.startswith(prefix):
+            return inp, out, read
+    return None
+
+
+def cost_of(e: list) -> float | None:
+    p = price_of(e[MODEL])
+    if p is None:
+        return None
+    inp, out, read = p
+    usd = (e[INPUT] * inp + e[READ] * read + e[WRITE5] * inp * 1.25 + e[WRITE1H] * inp * 2 + e[OUTPUT] * out) / 1e6
+    return usd * 2 if e[FAST] else usd
+
+
+def statusline_session_cost(rows: list[dict]) -> dict[str, float]:
+    """상태줄이 낸 세션별 비용. 누적값이 줄면 프로세스 재시작이라 새 구간으로 더한다. 단가 대조에만 쓴다."""
+    total: dict[str, float] = {}
+    prev: dict[str, float] = {}
+    for r in rows:
+        s, v = r.get("session"), r.get("cost_usd")
+        if not s or not isinstance(v, (int, float)) or isinstance(v, bool):
+            continue
+        before = prev.get(s)
+        total[s] = total.get(s, 0.0) + (v if before is None or v < before else v - before)
+        prev[s] = v
+    return total
+
+
+def price_check(rows: list[dict], events: list[list], start: float) -> tuple[float | None, int]:
+    """트랜스크립트 달러 ÷ 상태줄 달러의 세션별 중앙값. 수집 시작 뒤에 시작했고 모든 메시지에 단가가 있는 세션만 견준다.
+    상태줄 달러는 Claude Code 가 직접 낸 값이라 단가표가 맞는지 보는 바깥 기준이다."""
+    by_session: dict[str, list[list]] = {}
+    for e in events:
+        by_session.setdefault(e[SESSION], []).append(e)
+    status = statusline_session_cost(rows)
+    ratios = []
+    for s, evs in by_session.items():
+        costs = [cost_of(e) for e in evs]
+        if s not in status or status[s] <= 0 or None in costs or min(e[T] for e in evs) < start + 60:
+            continue
+        ratios.append(sum(costs) / status[s])
+    return (statistics.median(ratios) if ratios else None), len(ratios)
 
 
 def intervals(marks: list[dict], task: str) -> tuple[list[tuple[str, float, float]], int]:
@@ -216,18 +348,27 @@ def judge_runs(rows: list[dict]) -> list[dict]:
     return runs
 
 
-def in_spans(step: dict, spans: list[tuple[str, float, float]]) -> bool:
-    """증가분 (앞 줄 시각, 이 줄 시각] 이 구간 (시작, 끝] 과 겹치면 센다. 상태줄 기록은 값이 바뀐 뒤에 남아,
-    끝 표지를 찍는 턴의 증가분은 끝 시각 뒤에 기록되기 때문이다 (#1247)."""
-    begin = step.get("prev_ts")
-    if begin is None:
-        begin = step["ts"]
-    return any(s == step["session"] and begin < end and step["ts"] > start for s, start, end in spans)
+def in_spans(e: list, spans: list[tuple[str, float, float]]) -> bool:
+    """메시지가 그 세션의 처리 구간 [시작, 끝] 안에 있는가. 메시지마다 시각이 있어 구간 경계가 정확하다."""
+    return any(s == e[SESSION] and start <= e[T] <= end for s, start, end in spans)
 
 
-def windows(rows: list[dict], steps: list[dict], runs: list[dict], spans: list, name: str) -> list[dict]:
+def tokens_of(events: list[list], runs: list[dict]) -> dict:
+    return {
+        "input": sum(e[INPUT] for e in events) + sum(r["input_tokens"] for r in runs),
+        "output": sum(e[OUTPUT] for e in events) + sum(r["output_tokens"] for r in runs),
+        "cache": sum(e[READ] + e[WRITE5] + e[WRITE1H] for e in events)
+                 + sum(r["cache_creation_input_tokens"] + r["cache_read_input_tokens"] for r in runs),
+    }
+
+
+def priced(events: list[list]) -> float:
+    return sum(c for c in (cost_of(e) for e in events) if c is not None)
+
+
+def windows(rows: list[dict], events: list[list], runs: list[dict], spans: list, name: str) -> list[dict]:
     """윈도우(resets_at)마다 표본. 사용률 변화는 그 윈도우에서 관측한 최대 - 최소,
-    비용은 앞뒤 두 줄이 모두 그 윈도우에 든 증가분 합에 관측 구간 안의 판정 비용을 더한다."""
+    비용은 같은 관측 구간 [첫 관측, 마지막 관측] 안의 메시지 달러에 판정 비용을 더한다."""
     seen: dict[int, dict] = {}
     for row in rows:
         reset, used = window_of(row, name)
@@ -241,35 +382,27 @@ def windows(rows: list[dict], steps: list[dict], runs: list[dict], spans: list, 
     out = []
     for reset in sorted(seen):
         w = seen[reset]
-        inside = [s for s in steps if s[name] == (reset, reset)]
-        learn = [s for s in inside if in_spans(s, spans)]
+        inside = [e for e in events if w["first"] <= e[T] <= w["last"]]
+        learn = [e for e in inside if in_spans(e, spans)]
         judged = [r for r in runs if w["first"] <= r["ts"] <= w["last"]]
-        status_cost = sum(s["cost_usd"] for s in inside)
+        chat_cost = priced(inside)
         judge_cost = sum(r["cost_usd"] for r in judged)
-        learn_cost = sum(s["cost_usd"] for s in learn)
-        total = status_cost + judge_cost
+        total = chat_cost + judge_cost
         delta = (max(w["used"]) - min(w["used"])) if w["used"] else 0.0
-        lesson = judge_cost + learn_cost
+        lesson = judge_cost + priced(learn)
         share = lesson / total if total > 0 else None
         out.append({
-            "reset": reset, "delta": delta, "status_cost": status_cost, "judge_cost": judge_cost,
+            "reset": reset, "delta": delta, "chat_cost": chat_cost, "judge_cost": judge_cost,
             "total": total, "lesson": lesson, "share": share,
             "coef": delta / total if total > 0 and delta > 0 else None,
             "estimate": share * delta if share is not None else None,
-            "lesson_tokens": {
-                "input": sum(r["input_tokens"] for r in judged) + sum(s["input_tokens"] for s in learn),
-                "output": sum(r["output_tokens"] for r in judged) + sum(s["output_tokens"] for s in learn),
-                "cache": sum(r["cache_creation_input_tokens"] + r["cache_read_input_tokens"] for r in judged),
-            },
-            "total_tokens": {
-                "input": sum(s["input_tokens"] for s in inside) + sum(r["input_tokens"] for r in judged),
-                "output": sum(s["output_tokens"] for s in inside) + sum(r["output_tokens"] for r in judged),
-            },
+            "lesson_tokens": tokens_of(learn, judged),
+            "total_tokens": tokens_of(inside, judged),
         })
     return out
 
 
-def forecast(rows: list[dict], steps: list[dict], runs: list[dict], name: str, reset: int) -> dict | None:
+def forecast(rows: list[dict], events: list[list], runs: list[dict], name: str, reset: int) -> dict | None:
     """주간 예측 대 실측. 관측 구간을 시각으로 반으로 나눠 전반 계수(%/달러)에 후반 달러를 곱한 예측 Δ% 를
     후반 실측 Δ%(후반 최대 - 전반 최대)와 대조한다. 같은 표본으로 잡은 계수를 같은 표본에 쓰면 예측이 늘 맞으므로 나눈다.
     전반 Δ% · 달러가 0 이거나 후반 관측이 없으면 None(표본 부족)."""
@@ -281,9 +414,8 @@ def forecast(rows: list[dict], steps: list[dict], runs: list[dict], name: str, r
     mid = (first + last) / 2
     early = [u for t, u in seen if t <= mid]
     late = [u for t, u in seen if t > mid]
-    inside = [s for s in steps if s[name] == (reset, reset)]
-    early_cost = sum(s["cost_usd"] for s in inside if s["ts"] <= mid) + sum(r["cost_usd"] for r in runs if first <= r["ts"] <= mid)
-    late_cost = sum(s["cost_usd"] for s in inside if s["ts"] > mid) + sum(r["cost_usd"] for r in runs if mid < r["ts"] <= last)
+    early_cost = priced([e for e in events if first <= e[T] <= mid]) + sum(r["cost_usd"] for r in runs if first <= r["ts"] <= mid)
+    late_cost = priced([e for e in events if mid < e[T] <= last]) + sum(r["cost_usd"] for r in runs if mid < r["ts"] <= last)
     early_delta = max(early) - min(early)
     if not late or early_delta <= 0 or early_cost <= 0:
         return None
@@ -327,51 +459,58 @@ def render(now: float) -> str | None:
     times = [t for t in (epoch(r.get("ts")) for r in rows) if t is not None]
     if not times:
         return None
-    steps = increments(rows)
+    start = min(times)
+    events = transcript_events(start, now)
     runs = judge_runs(read_jsonl(ops_path("lessons", "judgments.jsonl")))
     spans, unclosed = intervals(read_jsonl(ops_path("metrics", "usage-marks.jsonl")), "learn")
-    start = min(times)
     weekly_resets = sorted({w for w in (window_of(r, "seven_day")[0] for r in rows) if w is not None})
     first_weekly = next((w for w in weekly_resets if w > start), None)
+    ratio, compared = price_check(rows, events, start)
+    unpriced = sorted({e[MODEL] for e in events if price_of(e[MODEL]) is None})
     lines = [
         f"# 사용량 역산 ({datetime.datetime.fromtimestamp(now).strftime('%Y-%m-%d %H:%M')} 생성)",
         "",
         "몫은 이 기기 기록에서 낸 정확값이다. 한도 % 는 계정 전체 사용률에서 역산한 추정값이다 (이 기기 밖 사용 · 정수 해상도).",
+        "달러 · 토큰은 트랜스크립트(서브에이전트 포함, 레슨런 판정 세션은 판정 기록)에서, 사용률은 상태줄에서 받는다.",
         "",
         "## 재판단 자리",
         "",
         "| 항목 | 값 |",
         "|---|---|",
         f"| 수집 시작 | {datetime.datetime.fromtimestamp(start).strftime('%Y-%m-%d %H:%M')} |",
-        f"| 수집 평일 | {weekdays_since(start, now)}일째 (3일째부터 5시간 계수의 흩어짐으로 % 환산 유지 · 폐기를 판정) |",
+        f"| 수집 평일 | {weekdays_since(start, now)}일째 |",
         f"| 첫 주간 초기화 | {local(first_weekly) + (' 지남' if now >= first_weekly else ' 전') if first_weekly else '-'} |",
+        f"| % 환산 유지 기준 | 주간 예측 대 실측 비율이 {KEEP_RATIO[0]:.2f} ~ {KEEP_RATIO[1]:.2f} 안이면 유지, 벗어나면 몫 · 달러만 남긴다 |",
+        f"| 단가 대조 (트랜스크립트 ÷ 상태줄) | 중앙값 {fmt(ratio, '{:.2f}')} · 세션 {compared} (1 에서 멀면 단가표를 고친다) |",
+        f"| 단가 미등록 모델 | {', '.join(unpriced) if unpriced else '없음'} |",
     ]
     for name, label in WINDOWS:
-        samples = windows(rows, steps, runs, spans, name)
+        samples = windows(rows, events, runs, spans, name)
         median, cv = spread([s["coef"] for s in samples if s["coef"] is not None])
         lines.append(f"| {label} 계수 (%/달러) | 중앙값 {fmt(median, '{:.3f}')} · 변동계수 {fmt(cv, '{:.2f}')} · 표본 {sum(1 for s in samples if s['coef'] is not None)} |")
     for reset in weekly_resets:
-        f = forecast(rows, steps, runs, "seven_day", reset)
+        f = forecast(rows, events, runs, "seven_day", reset)
         value = "표본 부족" if f is None else (
             f"예측 {f['predicted']:.1f}% · 실측 {f['actual']:.1f}% · 비율 {fmt(f['ratio'], '{:.2f}')}")
         lines.append(f"| 주간 예측 대 실측 (초기화 {local(reset)}) | {value} |")
     if unclosed:
         lines.append(f"| 닫히지 않은 레슨런 처리 구간 | {unclosed} (끝 표지가 없어 세지 않았다) |")
     for name, label in WINDOWS:
-        samples = windows(rows, steps, runs, spans, name)
+        samples = windows(rows, events, runs, spans, name)
         lines += [
             "",
             f"## {label} 윈도우",
             "",
-            "| 초기화 | Δ사용률 | 전체 달러 (상태줄 + 판정) | 계수 %/달러 | 레슨런 달러 | 레슨런 몫 | 레슨런 추정 한도 % | 레슨런 토큰 (입력 · 출력 · 캐시) | 전체 토큰 (입력 · 출력) |",
+            "| 초기화 | Δ사용률 | 전체 달러 (대화 + 판정) | 계수 %/달러 | 레슨런 달러 | 레슨런 몫 | 레슨런 추정 한도 % | 레슨런 토큰 (입력 · 출력 · 캐시) | 전체 토큰 (입력 · 출력 · 캐시) |",
             "|---|---|---|---|---|---|---|---|---|",
         ]
         for s in samples:
             lt, tt = s["lesson_tokens"], s["total_tokens"]
             lines.append(
-                f"| {local(s['reset'])} | {s['delta']:.0f}% | {s['total']:.2f} ({s['status_cost']:.2f} + {s['judge_cost']:.2f}) | "
+                f"| {local(s['reset'])} | {s['delta']:.0f}% | {s['total']:.2f} ({s['chat_cost']:.2f} + {s['judge_cost']:.2f}) | "
                 f"{fmt(s['coef'], '{:.3f}')} | {s['lesson']:.2f} | {fmt(None if s['share'] is None else s['share'] * 100, '{:.1f}%')} | "
-                f"{fmt(s['estimate'], '{:.2f}% (추정)')} | {lt['input']:.0f} · {lt['output']:.0f} · {lt['cache']:.0f} | {tt['input']:.0f} · {tt['output']:.0f} |")
+                f"{fmt(s['estimate'], '{:.2f}% (추정)')} | {lt['input']:.0f} · {lt['output']:.0f} · {lt['cache']:.0f} | "
+                f"{tt['input']:.0f} · {tt['output']:.0f} · {tt['cache']:.0f} |")
     return "\n".join(lines) + "\n"
 
 
