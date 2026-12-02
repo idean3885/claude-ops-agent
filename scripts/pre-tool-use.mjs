@@ -36,6 +36,10 @@
  * 7. 레포 허용 목록 (#969): 도구 호출이 닿는 레포를 원격 주소로 식별해 ~/.claude/ops-agent/repo-allowlist.local.json
  *    과 대조한다. 판정 호스트의 레포가 목록에 없으면 읽기부터, 읽기 전용이면 쓰기를 막는다. 목록 파일은 사람이 쓴다.
  *    다른 가드의 비활성 플래그와 무관하게 돈다. 목록 파일이 없으면 판정하지 않는다. 규칙은 repo-allowlist-rules.mjs.
+ * 7-1. 접근 대상 허용 목록 (#1327): kubectl · ssh · scp · sftp · mysql · mariadb · psql 이 겨냥한 클러스터(실효 컨텍스트) · 호스트 · DB 를
+ *    ~/.claude/ops-agent/access-targets.local.json 과 대조한다. 미등록이면 조회도, 범위만 허용한 대상은 범위 밖 · 범위 미지정 조회를 막는다.
+ *    긴급 갈래 access-emergency(all 에 포함되지 않음)가 열려 있으면 통과. 목록 파일은 사람이 쓴다. 파일이 없으면 판정하지 않는다.
+ *    다른 가드의 비활성 플래그와 무관하게 돈다. 규칙은 access-targets-rules.mjs.
  * 8. 글 판정 가드 (#1112): 이슈 · PR 본문 · 코멘트를 보내기 전에 문서 규칙 카운터로 확정 항목(L9 · PN8 · PN9)을 판정해
  *    걸리면 차단한다. 비활성 OPS_AGENT_BODY_LINT_DISABLE=1.
  * 9. 가드 해제 대입 차단 (#1142): Bash 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하면(명령 머리 · env · export
@@ -68,6 +72,11 @@ import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.m
 import {
   ALLOWLIST_FILE_RE, DENY_HEADER as ALLOWLIST_DENY_HEADER, registerHint, checkRepoAllowlist, loadAllowlist, runsRegisterScript,
 } from './repo-allowlist-rules.mjs';
+import {
+  ACCESS_TARGETS_FILE_RE, DENY_HEADER as ACCESS_DENY_HEADER, EMERGENCY_SCOPE as ACCESS_EMERGENCY_SCOPE,
+  registerHint as accessRegisterHint, denyMessage as accessDenyMessage, findAccessViolation, loadAccessTargets,
+  runsRegisterScript as runsAccessRegisterScript,
+} from './access-targets-rules.mjs';
 // 규칙 로딩·공개 여부 판정은 confidential-scan.mjs 와 공유한다.
 // 복제하면 가드와 스캐너의 판정이 달라진다.
 import {
@@ -386,6 +395,36 @@ const ENV_VALUE_OPTS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split
     }
   } catch (e) {
     truncationNotice += `[ops-agent 레포 허용 목록] 판정하지 못했습니다: ${(e && e.message) || e}. 이 호출은 목록 대조 없이 진행됩니다.\n`;
+  }
+  if (deny) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: deny },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 접근 대상 허용 목록 (#1327) ───
+// 레포 허용 목록과 같은 흐름이다. 다른 가드의 비활성 플래그와 무관하게 돈다. 판정하지 못하면 통과시키되 사실을 알린다.
+// 긴급 갈래(access-emergency)가 열려 있으면 미등록 · 범위 밖 · 범위 미지정 조회를 통과시킨다. all 은 이 갈래를 열지 않는다.
+// 쓰기 · exec 는 여기서 통과해도 아래 한시 권한을 그대로 거친다.
+{
+  let deny = null;
+  try {
+    const hookInput = JSON.parse(input);
+    const toolName = hookInput.tool_name || '';
+    const list = loadAccessTargets();
+    const command = (hookInput.tool_input && hookInput.tool_input.command) || '';
+    if (toolName === 'Bash' && runsAccessRegisterScript(command)) {
+      deny = `${ACCESS_DENY_HEADER} 접근 대상 등록 명령은 사용자가 실행합니다.\n${accessRegisterHint()}`;
+    } else if (list && writesGuardedFile(toolName, hookInput.tool_input, ACCESS_TARGETS_FILE_RE, 'access-targets')) {
+      deny = `${ACCESS_DENY_HEADER} 접근 대상 목록 파일은 어시스턴트가 쓰지 않습니다.\n${accessRegisterHint()}`;
+    } else if (list && toolName === 'Bash') {
+      const v = findAccessViolation(list, command, hookInput.cwd || process.cwd());
+      if (v && !allowedScopes(hookInput.session_id).has(ACCESS_EMERGENCY_SCOPE)) deny = accessDenyMessage(v);
+    }
+  } catch (e) {
+    truncationNotice += `[ops-agent 접근 대상 허용 목록] 판정하지 못했습니다: ${(e && e.message) || e}. 이 호출은 목록 대조 없이 진행됩니다.\n`;
   }
   if (deny) {
     process.stdout.write(JSON.stringify({
@@ -730,7 +769,8 @@ if (!DISABLE) {
           // TTL 이 함께 연장되어 먼저 연 갈래의 개방 시간이 사람이 의도한 길이를 넘기기 때문이다.
           // 마커는 사람이 마지막으로 승인한 것을 그대로 담고, 합치는 일은 이 메시지가 한다.
           const blockedScopes = [...new Set(gateResult.ops.map(o => o.scope).filter(Boolean))];
-          const openScopes = (gateResult.allowed || []).filter(s => s && s !== 'all' && s !== 'unscoped');
+          // 긴급 조회 갈래는 싣지 않는다. 다른 갈래와 함께 열면 기본 개방 시간이 30분으로 늘어난다 (#1327)
+          const openScopes = (gateResult.allowed || []).filter(s => s && s !== 'all' && s !== 'unscoped' && s !== ACCESS_EMERGENCY_SCOPE);
           const carried = openScopes.filter(s => !blockedScopes.includes(s));
           const scopeArg = [...blockedScopes, ...carried].join(',') || 'all';
           const msg = `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +

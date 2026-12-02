@@ -17,6 +17,8 @@ import { dirname, join } from 'path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hook = join(here, 'pre-tool-use.mjs');
+// 사용자의 접근 대상 목록(#1327)이 이 점검의 판정을 가로채지 않게 없는 경로로 돌린다. 그 가드는 selftest-access-targets.mjs 가 본다
+process.env.OPS_AGENT_ACCESS_TARGETS = join(here, '.no-access-targets.json');
 
 const work = mkdtempSync(join(tmpdir(), 'ops-db-client-'));
 const notes = join(work, 'client.md');
