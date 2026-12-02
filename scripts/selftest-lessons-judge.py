@@ -188,6 +188,7 @@ def test_review_fixes() -> None:
     with tempfile.TemporaryDirectory() as home:
         for i in range(12):
             write_judgment(home, iso(1), 10, 1, transcript=f"t{i}")
+        run(home, "report")
         run(home, "approve")
         r = run(home, "report")
         check("승인은 묶음 5건만 닫는다 (대기 7건 남음)", "| 승인 대기 | 7건 |" in r.stdout, r.stdout)
@@ -195,6 +196,12 @@ def test_review_fixes() -> None:
         write_judgment(home, iso(1), 10, 2, hint="원천 먼저 열기")
         r = run(home, "report")
         check("같은 자산 2회는 구조 수정 후보", "| 원천 먼저 열기 | 2 | 예 |" in r.stdout, r.stdout)
+    with tempfile.TemporaryDirectory() as home:
+        for i in range(3):
+            write_judgment(home, iso(1), 10, 1, transcript=f"t{i}")
+        r = run(home, "approve")
+        r2 = run(home, "report")
+        check("#1352: report 없이 approve 하면 아무것도 닫지 않는다", "없다" in r.stdout and "| 승인 대기 | 3건 |" in r2.stdout, r.stdout + r2.stdout)
     with tempfile.TemporaryDirectory() as home:
         os.makedirs(os.path.dirname(lessons(home, "x")), exist_ok=True)
         open(lessons(home, "judge.lock"), "w").write("1")
@@ -269,6 +276,7 @@ def test_round3_fixes() -> None:
         run(home, "worker", path, env={"OPS_AGENT_LESSONS_CLAUDE": fake})
         rows = [json.loads(l) for l in open(lessons(home, "judgments.jsonl"), encoding="utf-8")]
         check("잘린 입력: 분모는 잘린 범위 안의 답만", 0 < rows[0]["answers"] < 200, str(rows[0]["answers"]))
+        run(home, "report")
         run(home, "approve")
         first = rows[0]["first_mtime"]
         with open(path, "a", encoding="utf-8") as f:
@@ -808,8 +816,24 @@ def test_candidate_batch() -> None:
         check("approve: 후보가 다 닫힌 세션만 검토 완료", got["small"]["status"] == "reviewed", str(got["small"]))
         check("approve: 후보가 남은 세션은 대기로 남는다", got["big"]["status"] == "pending"
               and sum(1 for c in got["big"]["corrections"] if c.get("reviewed")) == 3, str(got["big"]))
+        r = run(home, "approve")
+        check("#1352: 같은 묶음에 approve 를 다시 불러도 닫지 않는다", "없다" in r.stdout
+              and sum(1 for c in {x["transcript"]: x for x in read_rows(home)}["big"]["corrections"] if c.get("reviewed")) == 3, r.stdout)
         r = run(home, "report")
         check("다음 묶음은 남은 후보에서 5개", "| 승인 대기 후보 | 15개 |" in r.stdout and "- big A3 ·" in r.stdout and "- big A0 ·" not in r.stdout, r.stdout)
+    with tempfile.TemporaryDirectory() as home:
+        # #1352: 대기가 아닌 세션의 후보는 목록에 있어도 닫지 않는다. 보인 묶음이 비면 목록도 비운다
+        write_rows(home, [{"ts": iso(1), "transcript": "old", "answers": 20, "status": "expired", "corrections": cands(1, "X")}])
+        with open(lessons(home, "batch.json"), "w", encoding="utf-8") as f:
+            json.dump([["old", "X0", "content", ""]], f)
+        run(home, "approve")
+        got = read_rows(home)[0]
+        check("#1352: 대기가 아닌 세션의 후보는 닫지 않는다", not got["corrections"][0].get("reviewed"), str(got))
+        with open(lessons(home, "batch.json"), "w", encoding="utf-8") as f:
+            json.dump([["old", "X0", "content", ""]], f)
+        run(home, "report")
+        with open(lessons(home, "batch.json"), encoding="utf-8") as f:
+            check("#1352: 보인 묶음이 비면 목록도 비운다", json.load(f) == [])
     with tempfile.TemporaryDirectory() as home:
         seed_state(home, 7 * 86400)
         path = write_transcript(home, "proj", "s-partial", 3600)

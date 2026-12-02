@@ -27,7 +27,7 @@ trigger: ["learn", "레슨런", "레슨 정리", "교훈", "자산화"]
 3. `python3 ~/.claude/ops-agent/current/scripts/lessons-judge.py samples` 로 표본 5건을 사용자에게 판정받고, 답마다 `sample-record <트랜스크립트> <답> <correct|content|level|path>` 로 남긴다. 기계 판정과 사람 판정의 일치도를 보는 표본이다.
 4. report 의 「자산이 있었는데 틀린 답」 표에서 후보(같은 자산 2회 이상)마다, 그 자산에 도구 경계 로드 자리를 줄지 사용자에게 승인받는다 (lessons.md 「도구 경계에서 로드한다」).
 5. 아래 절차(대조 · 게이트 · 등재)로 간다.
-6. 끝나면 `python3 ~/.claude/ops-agent/current/scripts/lessons-judge.py approve` 로 이번 묶음의 후보만 닫는다. 보이지 않은 후보는 닫지 않고, 세션은 남은 후보가 없을 때 검토 완료가 된다. 이어서 `python3 ~/.claude/ops-agent/current/scripts/usage-log.py mark learn end` 로 처리 구간을 닫는다.
+6. 끝나면 `python3 ~/.claude/ops-agent/current/scripts/lessons-judge.py approve` 로 report 가 마지막으로 보인 묶음의 후보만 닫는다. 닫은 묶음은 지워져 approve 를 다시 불러도 아무것도 닫지 않고, report 없이 부르면 닫지 않는다 (#1352). 보이지 않은 후보는 닫지 않고, 세션은 남은 후보가 없을 때 검토 완료가 된다. 이어서 `python3 ~/.claude/ops-agent/current/scripts/usage-log.py mark learn end` 로 처리 구간을 닫는다.
 
 ## 절차
 
