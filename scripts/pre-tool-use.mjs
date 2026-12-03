@@ -334,6 +334,8 @@ const KUBECTL_WRITE = new Set([
 // 파드 안으로 들어가거나 파일을 옮기는 동사. 쓰기 갈래와 따로 열 수 있게 갈래를 나눈다 (#445).
 // 원격 명령의 내용은 보지 않는다. 호환을 위해 cluster-write 가 열려 있으면 이 갈래도 통과한다.
 const KUBECTL_EXEC = new Set(['exec', 'cp']);
+// rollout 의 읽기 하위 명령은 쓰기 판정 · 같은 블록 판정에서 뺀다 (#1360). restart · undo · pause · resume 은 쓰기다.
+const KUBECTL_ROLLOUT_READ = new Set(['status', 'history']);
 const ARGOCD_WRITE = new Set([
   'create', 'delete', 'set', 'unset', 'sync', 'rollback', 'patch', 'add', 'rm',
   'terminate-op', 'actions', 'update-password',
@@ -2111,6 +2113,7 @@ function detectClusterMutations(command) {
     let m;
     if ((m = seg.match(/^(?:\S*\/)?kubectl\s+(.*)$/s))) {
       const verb = firstPositional(m[1]);
+      if (verb === 'rollout' && KUBECTL_ROLLOUT_READ.has(positionalAt(m[1], 1))) continue;
       if (verb && KUBECTL_WRITE.has(verb)) ops.push({ category: 'cluster', scope: KUBECTL_EXEC.has(verb) ? 'cluster-exec' : 'cluster-write', tool: 'kubectl', verb });
     } else if ((m = seg.match(/^(?:\S*\/)?argocd\s+(app|proj|repo|cluster|account|admin)\s+(.*)$/s))) {
       const verb = firstPositional(m[2]);
@@ -2808,14 +2811,21 @@ function checkFinalReceipt(command, hookCwd) {
 // 명령 뒤 토큰들에서 첫 positional(=서브커맨드/verb) 을 찾는다.
 // 플래그(-x)와 값 취하는 플래그의 값 토큰은 건너뛴다. --flag=val 형태는 자체 완결.
 function firstPositional(rest) {
+  return positionalAt(rest, 0);
+}
+
+// index 번째 positional. 첫 positional 이 동사, 그다음이 하위 명령(`rollout status` 의 status)이다.
+function positionalAt(rest, index) {
   const tokens = rest.trim().split(/\s+/).filter(Boolean);
+  let n = 0;
   for (let i = 0; i < tokens.length; i++) {
     const tk = tokens[i];
     if (tk.startsWith('-')) {
       if (VALUE_FLAGS.has(tk)) i++;
       continue;
     }
-    return tk;
+    if (n === index) return tk;
+    n++;
   }
   return null;
 }

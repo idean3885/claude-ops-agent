@@ -172,7 +172,7 @@
 | 레포 | `gh release` | `create` · `edit` · `delete` |
 | 레포 | `gh repo` | `delete` · `archive` |
 | 레포 | `git push` | `--force` · `--force-with-lease` · `-f` · `--delete` · 삭제 refspec |
-| 클러스터 | `kubectl` | `apply` `patch` `replace` `delete` `edit` `scale` `annotate` `label` `set` `cordon` `drain` `uncordon` `taint` `rollout` `create` `expose` `autoscale` `run` `exec` `cp` `attach` `certificate` |
+| 클러스터 | `kubectl` | `apply` `patch` `replace` `delete` `edit` `scale` `annotate` `label` `set` `cordon` `drain` `uncordon` `taint` `rollout`(`status` · `history` 제외, #1360) `create` `expose` `autoscale` `run` `exec` `cp` `attach` `certificate` |
 | 클러스터 | `argocd app/proj/repo/cluster/account/admin` | `create` `delete` `set` `unset` `sync` `rollback` `patch` `add` `rm` `terminate-op` `actions` `update-password` |
 | 클러스터 | `helm` | `install` `upgrade` `uninstall` `delete` `rollback` |
 

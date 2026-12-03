@@ -67,6 +67,10 @@ const CASES = [
   ['조회 뒤 머지', 'git log --oneline -3\ngh pr merge 386 --merge', 'deny'],
   ['조회 뒤 릴리즈', 'gh release list\ngh release create v1 -n x', 'deny'],
   ['조회 뒤 클러스터 삭제', 'kubectl get pods\nkubectl delete pod x', 'deny'],
+  // rollout 의 읽기 하위 명령은 같은 블록 판정에서 통과한다. 쓰기 하위 명령은 그대로 막는다 (#1360)
+  ['조회 뒤 rollout status', 'kubectl get pods\nkubectl rollout status deployment/app', 'pass'],
+  ['조회 뒤 rollout history', 'kubectl get deploy app && kubectl rollout history deployment/app', 'pass'],
+  ['조회 뒤 rollout restart', 'kubectl get pods\nkubectl rollout restart deployment/app', 'deny'],
   ['파이프 뒤 머지', 'echo y | gh pr merge 386 --merge', 'deny'],
   // 따옴표 안 구분자는 명령 경계가 아니다 (#473). 검색 패턴·인용문의 행위 문구가 세그먼트로 떨어져 오탐했다.
   ["따옴표 안 행위 문구를 검색하는 읽기 명령", "grep -n '웹 머지\\|머지는 사용자가\\|gh pr merge' skills/flow/SKILL.md | head -12", "pass"],
@@ -207,6 +211,15 @@ const SCOPE_GATE_CASES = [
   ['cluster-exec 는 쓰기를 열지 않는다', 'deny', 'kubectl delete pod pod-a', ['cluster-exec']],
   ['cluster-write 는 exec 를 계속 연다 (호환)', 'pass', 'kubectl exec -it pod-a -- sh', ['cluster-write']],
   ['cluster-write 는 쓰기를 연다', 'pass', 'kubectl delete pod pod-a', ['cluster-write']],
+  // rollout 의 읽기 하위 명령(status · history)은 쓰기 판정에서 뺀다. restart · undo · pause · resume 은 cluster-write 가 필요하다 (#1360)
+  ['rollout status 는 갈래 없이 통과', 'pass', 'kubectl rollout status deployment/app', null],
+  ['rollout history 는 갈래 없이 통과', 'pass', 'kubectl rollout history deployment/app', null],
+  ['옵션 선행 rollout status 는 갈래 없이 통과', 'pass', 'kubectl -n app rollout status deployment/app', null],
+  ['rollout restart 는 닫힘', 'deny', 'kubectl rollout restart deployment/app', null],
+  ['rollout undo 는 닫힘', 'deny', 'kubectl rollout undo deployment/app', null],
+  ['rollout pause 는 닫힘', 'deny', 'kubectl rollout pause deployment/app', null],
+  ['rollout resume 는 닫힘', 'deny', 'kubectl rollout resume deployment/app', null],
+  ['rollout restart 는 cluster-write 로 통과', 'pass', 'kubectl rollout restart deployment/app', ['cluster-write']],
   // git 전역 옵션이 앞에 와도 같은 행위로 감지한다 (#1083)
   ['-C 선행 강제 푸시는 닫힘', 'deny', 'git -C /tmp/x push --force-with-lease origin feature/x', null],
   ['-c 선행 강제 푸시는 닫힘', 'deny', 'git -c core.quotepath=false push --force origin feature/x', null],
