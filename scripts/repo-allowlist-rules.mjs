@@ -157,6 +157,26 @@ export function tokenize(s) {
   let cur = null;
   let q = null;
   const push = () => { if (cur !== null) out.push(cur); cur = null; };
+  // heredoc(<< · <<-) 본문은 명령이 아니다. 줄이 끝나면 그 줄에서 연 heredoc 의 종료 줄까지 건너뛴다 (#1355)
+  let hdFrom = 0;
+  const skipHeredocs = i => {
+    for (let k = hdFrom; k < out.length; k++) {
+      const t = out[k];
+      if (!t || typeof t !== 'object' || t.redirect !== '<<' || typeof out[k + 1] !== 'string') continue;
+      const tabs = out[k + 1].startsWith('-');
+      const delim = tabs ? out[k + 1].slice(1) : out[k + 1];
+      while (i < s.length) {
+        const start = i + 1;
+        let end = s.indexOf('\n', start);
+        if (end < 0) end = s.length;
+        const line = s.slice(start, end);
+        i = end;
+        if ((tabs ? line.replace(/^\t+/, '') : line) === delim) break;
+      }
+    }
+    hdFrom = out.length;
+    return i;
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
@@ -167,7 +187,8 @@ export function tokenize(s) {
     }
     if (c === "'" || c === '"') { q = c; if (cur === null) cur = ''; continue; }
     if (c === '\\' && i + 1 < s.length) { if (s[i + 1] !== '\n') cur = (cur ?? '') + s[i + 1]; i++; continue; }
-    if (c === '\n' || c === ';' || c === '|' || (c === '&' && s[i + 1] === '&')) {
+    if (c === '\n') { push(); i = skipHeredocs(i); out.push('\0'); continue; }
+    if (c === ';' || c === '|' || (c === '&' && s[i + 1] === '&')) {
       push(); out.push('\0');
       if ((c === '|' && s[i + 1] === '|') || c === '&') i++;
       continue;

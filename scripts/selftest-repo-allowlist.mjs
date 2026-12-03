@@ -90,6 +90,11 @@ const CASES = [
   ['읽기 전용으로 복사해 들어감', ...bash(`cp /tmp/b ${join(R, 'a.txt')}`), 'deny'],
   ['읽기 전용 sed -i', ...bash(`sed -i '' s/a/b/ ${join(R, 'a.txt')}`), 'deny'],
   ['읽기 전용 cwd 에서 바깥 sed -i', ...bash(`sed -i '' s/a/b/ /tmp/b`, R), 'pass'],
+  // heredoc 본문의 < · > 는 리다이렉트가 아니다 (#1355)
+  ['읽기 전용 cwd 바깥 heredoc 본문 <br>', ...bash("cat > /tmp/x.md <<'EOF'\n| a<br>대상: b |\nEOF\necho ok", R), 'pass'],
+  ['읽기 전용 cwd 바깥 heredoc <<- 탭 종료', ...bash("cat > /tmp/x.md <<-EOF\n\t<p>x</p> > y\n\tEOF", R), 'pass'],
+  ['heredoc 종료 뒤 명령은 판정', ...bash(`cat > /tmp/x.md <<'EOF'\n<br>\nEOF\necho x > ${join(R, 'a.txt')}`), 'deny'],
+  ['heredoc 대상이 읽기 전용', ...bash(`cat > ${join(R, 'a.txt')} <<'EOF'\nx\nEOF`), 'deny'],
   ['읽기 전용 cwd stderr 버림', ...bash('ls 2>/dev/null', R), 'pass'],
   ['git 아닌 디렉토리 ls', ...bash('ls'), 'pass'],
   ['목록 파일 Edit', 'Edit', { file_path: '/x/repo-allowlist.local.json', old_string: 'a', new_string: 'b' }, PLAIN, 'deny'],
