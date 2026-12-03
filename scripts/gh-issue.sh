@@ -136,7 +136,7 @@ cmd_start() {
   [ -n "$REPO" ] && R=(-R "$(resolve_repo "$REPO")")
 
   if [ -z "$TYPE" ]; then
-    # 타입은 라벨에서 읽는다. 타입 라벨 5종 중 하나여야 한다. priority/* 같은 다른 라벨은 세지 않는다.
+    # 타입은 라벨에서 읽는다. 타입 라벨(feat · fix · docs · refactor · chore) 중 하나여야 한다. priority/* 같은 다른 라벨은 세지 않는다.
     local labels found=() l
     labels=$(gh issue view "$NUMBER" ${R[@]+"${R[@]}"} --json labels --jq '.labels[].name' 2>/dev/null) \
       || err_json 2 "이슈 조회 실패: $NUMBER" number="$NUMBER"

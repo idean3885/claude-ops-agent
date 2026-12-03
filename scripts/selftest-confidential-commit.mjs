@@ -215,7 +215,7 @@ expect('none', 'cat <<EOF\n$(git commit -m x)\nEOF', 'deny', '비인용 히어�
 expect('none', 'git commit -m x', 'pass', '깨끗한 스테이징');
 expect('staged', 'git commit -m x', 'deny', '키워드 스테이징');
 expect('tracked', 'git commit -a -m x', 'deny', '-a 키워드');
-// 허용 메시지 꼴 4종
+// 허용 메시지 꼴(따옴표 문자열 · 표준 히어닥 · -F - 히어닥 · -F 경로)
 expect('none', 'git commit -q -m "fix: two words"', 'pass', '따옴표 문자열');
 expect('none', "git commit -m \"$(cat <<'EOF'\nfix: it's \"fine\"\n\nCo-Authored-By: A <a@example.com>\nEOF\n)\"", 'pass', '표준 히어닥 메시지');
 expect('none', "git commit -s -F - <<'EOF'\nfix: x\nEOF", 'pass', '-F - 히어닥');
