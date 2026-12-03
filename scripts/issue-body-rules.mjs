@@ -31,6 +31,8 @@ const HEADING = /^#{1,6}\s+/;
 const TABLE = /^\s*\|/;
 const RECORD_LINE = /^(?:[-*]|\d+\.)\s+(?:\*\*)?기존 기록(?:\*\*)?\s*[:：]/;
 const NESTED_BULLET = /^\s+(?:[-*]|\d+\.)\s+/;
+// 링크 하나만 있는 하위 불릿. 문장의 뒷받침인 링크를 하위 불릿으로 내리는 자리(readability LB1)라 Why 한 단계 검사에서 제외한다 (#1379)
+const LINK_ONLY_BULLET = /^\s+(?:[-*]|\d+\.)\s+\[[^\]\n]*\]\([^)\s]+(?:\s+"[^"\n]*")?\)\s*$/;
 // 실행 요청 이슈의 블로킹 줄: 본문 맨 위(첫 ## 앞)에 「블로킹: …」 (#1314)
 const BLOCKING_LINE = /^(?:(?:[-*]|\d+\.)\s+)?(?:\*\*)?블로킹(?:\*\*)?\s*[:：]\s*\S/;
 // 점검 기록: 날짜와 점검 낱말이 한 줄에 있다. 「알파 실측 (2026-11-17, …)」 · 「점검 일시: 2026-11-17」 꼴이 대상이다 (#1067).
@@ -144,7 +146,7 @@ export function checkIssueBody(body, structure, opts = {}) {
         failures.push({ check: 'why-count', message: `## Why 배경 사실 불릿은 ${WHY_MIN}~${WHY_MAX}개 (지금 ${facts}개, 기존 기록 줄 제외)` });
       }
       // 하위 불릿은 5개 상한을 우회한다. 배경 사실 하나가 하위 목록을 거느리면 점검 기록이 된다 (#1067)
-      const nested = why.lines.filter(l => NESTED_BULLET.test(l));
+      const nested = why.lines.filter(l => NESTED_BULLET.test(l) && !LINK_ONLY_BULLET.test(l));
       if (nested.length > 0) {
         failures.push({ check: 'why-nested', message: `## Why 에 하위 불릿 ${nested.length}개. Why 는 한 단계 불릿만 둔다` });
       }
