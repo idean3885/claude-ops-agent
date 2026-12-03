@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Added
+* 화이트보드 스킬 추가. 사용자가 로컬 판에 그리면 Claude 가 같은 판을 읽어 원천과 대조하고 주석을 단다. 판 자리는 ~/.claude/ops-agent/whiteboard/homes.json 에 이름별로 등록한다 (#1372)
+
 ## [9.98.0] - 2026-12-03
 
 ### Added

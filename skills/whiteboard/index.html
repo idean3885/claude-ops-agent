@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>화이트보드</title>
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+  #bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 10;
+         font: 13px -apple-system, sans-serif; background: #fff8; padding: 4px 10px; border-radius: 6px; }
+  #bar button { margin-left: 8px; }
+</style>
+<script>window.EXCALIDRAW_ASSET_PATH = "/node_modules/@excalidraw/excalidraw/dist/";</script>
+<script src="/node_modules/react/umd/react.production.min.js"></script>
+<script src="/node_modules/react-dom/umd/react-dom.production.min.js"></script>
+<script src="/node_modules/@excalidraw/excalidraw/dist/excalidraw.production.min.js"></script>
+</head>
+<body>
+<div id="bar"><span id="topic"></span> · <span id="status">불러오는 중</span><button id="final" type="button">최종 저장</button></div>
+<div id="app"></div>
+<script>
+(async () => {
+  const L = ExcalidrawLib;
+  const topic = (location.hash.slice(1) || "scratch").toLowerCase();
+  const statusEl = document.getElementById("status");
+  document.getElementById("topic").textContent = topic;
+  const NOTE = "#e03131";
+
+  let initialData = null;
+  const res = await fetch(`/api/load?name=${topic}`);
+  if (res.ok) initialData = L.restore(await res.json(), null, null);
+
+  let api = null;
+  let timer = null;
+  const save = (kind, body, type) =>
+    fetch(`/api/save?name=${topic}&kind=${kind}`, { method: "POST", headers: { "Content-Type": type }, body });
+  const json = () => L.serializeAsJSON(api.getSceneElements(), api.getAppState(), api.getFiles(), "local");
+
+  const onChange = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const r = await save("draft", json(), "application/json");
+      statusEl.textContent = r.ok ? "자동 저장 " + new Date().toLocaleTimeString() : "저장 실패";
+    }, 1500);
+  };
+
+  const live = () => api.getSceneElements().filter(e => !e.isDeleted);
+  const textOf = (el, all) => {
+    if (el.type === "text") return el.text;
+    const b = (el.boundElements || []).find(x => x.type === "text");
+    const t = b && all.find(e => e.id === b.id);
+    return t ? t.text : "";
+  };
+  const label = (id, all) => { const e = all.find(x => x.id === id); return e ? `${e.type}:${id.slice(0, 6)} "${textOf(e, all)}"` : "(빈 끝)"; };
+
+  // Claude 가 쓰는 함수. 결과를 짧은 줄로 돌려줘 토큰을 아낀다.
+  window.wb = {
+    summary() {
+      const all = live();
+      const lines = [];
+      let free = 0;
+      for (const e of all) {
+        if (e.type === "text" && e.containerId) continue;
+        if (e.type === "freedraw") { free++; continue; }
+        const who = e.customData && e.customData.by === "claude" ? " [주석]" : "";
+        if (e.type === "arrow" || e.type === "line") {
+          const s = e.startBinding ? label(e.startBinding.elementId, all) : "(빈 끝)";
+          const t = e.endBinding ? label(e.endBinding.elementId, all) : "(빈 끝)";
+          lines.push(`${e.type}:${e.id.slice(0, 6)} ${s} -> ${t} "${textOf(e, all)}"${who}`);
+        } else {
+          lines.push(`${e.type}:${e.id.slice(0, 6)} @${Math.round(e.x)},${Math.round(e.y)} "${textOf(e, all)}"${who}`);
+        }
+      }
+      if (free) lines.push(`손그림 선 ${free}개 (내용은 스크린샷으로만 보인다)`);
+      return lines.join("\n") || "(빈 판)";
+    },
+    // 주석은 대상 모서리에 빨간 번호만 달고, 설명은 다이어그램 오른쪽 밖 목록에 같은 번호로 쌓는다.
+    // 긴 지시선은 다이어그램을 가로질러 읽기를 방해하므로 쓰지 않는다.
+    annotate(idPrefix, note) {
+      const all = live();
+      const t = all.find(e => e.id.startsWith(idPrefix));
+      if (!t) return "대상 없음: " + idPrefix;
+      const own = all.filter(e => !(e.customData && e.customData.by === "claude"));
+      const notes = all.filter(e => e.type === "text" && e.customData && e.customData.kind === "note");
+      const right = Math.max(...own.map(e => e.x + e.width));
+      const top = Math.min(...own.map(e => e.y));
+      const y = notes.length ? Math.max(...notes.map(e => e.y + e.height)) + 24 : top;
+      const k = notes.length + 1;
+      const wrap = s => s.replace(/(.{1,34})(\s|$)/g, "$1\n").trim();
+      const els = L.convertToExcalidrawElements([
+        { type: "text", x: right + 80, y, text: `[${k}] ${wrap(note)}`, strokeColor: NOTE, fontSize: 16,
+          customData: { by: "claude", kind: "note" } },
+        { type: "text", x: t.x + t.width - 4, y: t.y - 22, text: `[${k}]`, strokeColor: NOTE, fontSize: 18,
+          customData: { by: "claude", kind: "badge" } }]);
+      api.updateScene({ elements: [...api.getSceneElements(), ...els] });
+      return `주석 ${k}`;
+    },
+    // 요소를 지운다(보완을 되돌릴 때).
+    remove(idPrefix) {
+      const els = api.getSceneElements();
+      const t = els.find(e => e.id.startsWith(idPrefix) && !e.isDeleted);
+      if (!t) return "대상 없음: " + idPrefix;
+      const ids = new Set([t.id, ...(t.boundElements || []).filter(x => x.type === "text").map(x => x.id)]);
+      api.updateScene({ elements: els.filter(e => !ids.has(e.id)) });
+      return "지움 " + t.id.slice(0, 6);
+    },
+    // 꺾인 화살표를 점 목록으로 그린다. 보완 화살표라 확정본에 남는다.
+    path(points, color) {
+      const [x0, y0] = points[0];
+      const [a] = L.convertToExcalidrawElements([{ type: "arrow", x: x0, y: y0,
+        points: points.map(([x, y]) => [x - x0, y - y0]), strokeColor: color || "#1e1e1e" }]);
+      api.updateScene({ elements: [...api.getSceneElements(), a] });
+      return "화살표 " + a.id.slice(0, 6);
+    },
+    // 두 요소를 화살표로 잇는다. 보완 화살표라 확정본에 남는다(주석 표시 없음).
+    link(fromPrefix, toPrefix, label, color) {
+      const all = live();
+      const f = all.find(e => e.id.startsWith(fromPrefix)), t = all.find(e => e.id.startsWith(toPrefix));
+      if (!f || !t) return "대상 없음";
+      const c = e => [e.x + e.width / 2, e.y + e.height / 2];
+      const edge = (e, dx, dy) => { const [cx, cy] = c(e); const s = Math.min(Math.abs(e.width / 2 / (dx || 1e-9)), Math.abs(e.height / 2 / (dy || 1e-9))); return [cx + dx * s, cy + dy * s]; };
+      const [fx, fy] = c(f), [tx, ty] = c(t);
+      const [sx, sy] = edge(f, tx - fx, ty - fy), [ex, ey] = edge(t, fx - tx, fy - ty);
+      const sk = { type: "arrow", x: sx, y: sy, points: [[0, 0], [ex - sx, ey - sy]], strokeColor: color || "#1e1e1e",
+        start: { id: f.id }, end: { id: t.id } };
+      if (label) sk.label = { text: label, strokeColor: color || "#1e1e1e", fontSize: 16 };
+      const n = L.convertToExcalidrawElements([sk]);
+      api.updateScene({ elements: [...api.getSceneElements(), ...n] });
+      return "화살표 " + n[0].id.slice(0, 6);
+    },
+    // 상자 · 글자의 글을 고친다. 상자면 안에 묶인 글자를 고친다.
+    edit(idPrefix, text, color) {
+      const els = api.getSceneElements();
+      const t = els.find(e => e.id.startsWith(idPrefix) && !e.isDeleted);
+      if (!t) return "대상 없음: " + idPrefix;
+      const b = t.type === "text" ? t : (t.boundElements || []).filter(x => x.type === "text").map(x => els.find(e => e.id === x.id))[0];
+      if (!b) return "글자 없음: " + idPrefix;
+      const bump = e => ({ ...e, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
+      // 줄 수가 바뀌면 높이와 세로 위치를 다시 잡는다(상자 안 글자는 상자 가운데).
+      const h = text.split("\n").length * b.fontSize * (b.lineHeight || 1.25);
+      const box = b.containerId && els.find(e => e.id === b.containerId);
+      const y = box ? box.y + (box.height - h) / 2 : b.y;
+      const next = els.map(e => {
+        if (e.id === b.id) return bump({ ...e, text, originalText: text, height: h, y, ...(color ? { strokeColor: color } : {}) });
+        if (color && e.id === t.id) return bump({ ...e, strokeColor: color });
+        return e;
+      });
+      api.updateScene({ elements: next });
+      return "고침 " + b.id.slice(0, 6);
+    },
+    // 요소의 선 모양 · 색 같은 속성을 바꾼다(예: { strokeStyle: "dashed" }).
+    restyle(idPrefix, props) {
+      const els = api.getSceneElements();
+      const t = els.find(e => e.id.startsWith(idPrefix) && !e.isDeleted);
+      if (!t) return "대상 없음: " + idPrefix;
+      api.updateScene({ elements: els.map(e => e.id === t.id
+        ? { ...e, ...props, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) } : e) });
+      return "바꿈 " + t.id.slice(0, 6);
+    },
+    // 다이어그램과 주석 목록이 한 화면에 들어오게 맞춘다.
+    fit() {
+      api.scrollToContent(live(), { fitToContent: true });
+      return "맞춤";
+    },
+    add(skeletons) {
+      const n = L.convertToExcalidrawElements(skeletons);
+      api.updateScene({ elements: [...api.getSceneElements(), ...n] });
+      return "추가 " + n.length;
+    },
+    clearNotes() {
+      const kept = api.getSceneElements().filter(e => !(e.customData && e.customData.by === "claude"));
+      api.updateScene({ elements: kept });
+      return "주석 지움";
+    },
+    async saveFinal() {
+      const kept = live().filter(e => !(e.customData && e.customData.by === "claude"));
+      const blob = await L.exportToBlob({ elements: kept, appState: { ...api.getAppState(), exportBackground: true },
+        files: api.getFiles(), mimeType: "image/png" });
+      const a = await save("final", L.serializeAsJSON(kept, api.getAppState(), api.getFiles(), "local"), "application/json");
+      const b = await save("png", blob, "image/png");
+      return a.ok && b.ok ? "최종 저장 완료" : "최종 저장 실패";
+    },
+  };
+
+  document.getElementById("final").onclick = async () => { statusEl.textContent = await wb.saveFinal(); };
+
+  const App = () => React.createElement(L.Excalidraw, {
+    excalidrawAPI: a => { api = a; },
+    initialData: initialData || { appState: { viewBackgroundColor: "#ffffff" } },
+    langCode: "ko-KR",
+    onChange,
+  });
+  ReactDOM.createRoot(document.getElementById("app")).render(React.createElement(App));
+  statusEl.textContent = initialData ? "이어 그리기" : "새 판";
+})();
+</script>
+</body>
+</html>
