@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Added
+* 표준 용어 목록에 「포함 일치」(contains match) 등재 (#1362)
+
 ## [9.96.3] - 2026-12-03
 
 ### Fixed
