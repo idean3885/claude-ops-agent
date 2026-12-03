@@ -222,6 +222,7 @@ main ────────────────●─────
   node scripts/selftest-access-targets.mjs
   node scripts/selftest-action-gate-prompt.mjs
   node scripts/selftest-git-guard-rules.mjs
+  node scripts/selftest-gate-wait.mjs
   ```
 - [ ] **`scripts/han-intrusion.mjs` 를 고쳤으면 자체 점검을 실행한다.** 섞임 판정이 무너지면 한자로 바뀐 글자가 신호 없이 트래커 · 커밋 · PR 로 나간다.
   ```bash
