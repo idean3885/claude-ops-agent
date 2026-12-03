@@ -13,6 +13,16 @@
 
 ## [Unreleased]
 
+### Added
+* 한시 권한 게이트가 열린 PR 의 base 브랜치 강제 push 를 막는다. git-force 갈래가 열려 있어도 그 PR 번호 · 제목을 보여 주고, PR 조회 실패도 막는다 (#1358).
+* 인증(-u · --user · URL userinfo)을 붙인 curl 이 -w 형식에서 %{redirect_url} · %{url_effective} 를 출력하면 막고, 상태 코드만 출력하는 형식을 안내한다 (#1359).
+
+### Changed
+* 표준 용어 목록에 「이미지 N개」 등재 (#1364)
+
+### Fixed
+* 한시 권한 게이트가 kubectl rollout status · history 를 쓰기로 보지 않는다. 다른 조회와 한 블록이어도 통과하고, restart · undo · pause · resume 은 그대로 cluster-write 갈래가 필요하다 (#1360).
+
 ## [9.97.0] - 2026-12-03
 
 ### Added

@@ -26,6 +26,7 @@
  *    (레거시 OPS_AGENT_CLUSTER_WRITE_ALLOW / _GUARD_* · cluster-write-allow.json 도 계속 인식)
  *    레포 유형 (ADR-0028): `.ops-agent/repo-type.json` 선언을 AI 가 쓰지 못하게 막고,
  *    업무 · 사상 유형(기본값 work) 레포의 `gh pr merge` 는 갈래가 열려 있어도 거부한다.
+ *    강제 push 대상 브랜치를 base 로 둔 열린 PR 이 있거나 PR 조회가 실패하면 git-force 갈래가 열려 있어도 거부한다 (#1358).
  * 4. 최종 점검 통과 기록 (#612): `gh pr merge` 는 게이트 개방과 별개로 scripts/final-check.sh 가 남긴
  *    통과 기록이 있어야 통과한다. 판정은 로컬만이다. 통과 기록 head 와 origin 추적 브랜치를 비교한다.
  *    비활성 OPS_AGENT_FINAL_CHECK_DISABLE=1.
@@ -48,6 +49,8 @@
  *    통과할 때 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 경유 · 누락 · 판정 불가로 남긴다. 막지 않는다.
  *    경유는 전문가 호출 결과의 첫 줄 판정 표식뿐이다. 메인 텍스트의 표식 · 전문가 파일 직접 읽기는 경유가 아니다.
  *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1.
+ * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
+ *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
  *
  * 키워드 소스: ~/.claude/ops-agent/confidential-keywords.local.json
  * 드라이런: OPS_AGENT_CONFIDENTIAL_DRYRUN=1 설정 시 차단 대신 경고만 출력
@@ -63,7 +66,7 @@ import { homedir, tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { scanWhatViolations, snippet } from './what-guard-rules.mjs';
 import { findIntrusions } from './han-intrusion.mjs';
-import { detectGitRiskActions, stripGitGlobalOptions } from './git-guard-rules.mjs';
+import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { analyzeCommits, broadScopes } from './commit-scope.mjs';
@@ -331,6 +334,8 @@ const KUBECTL_WRITE = new Set([
 // 파드 안으로 들어가거나 파일을 옮기는 동사. 쓰기 갈래와 따로 열 수 있게 갈래를 나눈다 (#445).
 // 원격 명령의 내용은 보지 않는다. 호환을 위해 cluster-write 가 열려 있으면 이 갈래도 통과한다.
 const KUBECTL_EXEC = new Set(['exec', 'cp']);
+// rollout 의 읽기 하위 명령은 쓰기 판정 · 같은 블록 판정에서 뺀다 (#1360). restart · undo · pause · resume 은 쓰기다.
+const KUBECTL_ROLLOUT_READ = new Set(['status', 'history']);
 const ARGOCD_WRITE = new Set([
   'create', 'delete', 'set', 'unset', 'sync', 'rollback', 'patch', 'add', 'rm',
   'terminate-op', 'actions', 'update-password',
@@ -364,6 +369,14 @@ const ISSUE_ADAPTER_CREATE_RE = /\bgh-issue\.sh\s+create\b/;
 // 스스로 읽는 해제 변수는 `X_DISABLE=1 bash …` 로 꺼진다. 해제는 사람이 세션 환경에서 한다.
 // 다른 가드의 비활성 플래그 · 시간 예산과 무관하게 맨 앞에서 돈다. 판정 범위는 docs/action-gate.md 「가드 해제 대입 차단」.
 const DISABLE_ASSIGN_GUARD_DISABLE = process.env.OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE === '1';
+// 인증 URL 출력 차단 (#1359). 인증을 붙인 curl 이 리다이렉트를 받으면 %{redirect_url} 출력에 `https://사용자:토큰@호스트/…` 가
+// 그대로 실려 대화 기록에 남는다. 상태 코드만 보려는 명령에 URL 출력이 섞이기 쉬워 사람의 주의로는 막히지 않는다.
+const CRED_URL_GUARD_DISABLE = process.env.OPS_AGENT_CRED_URL_GUARD_DISABLE === '1';
+const CURL_WORD_RE = /(?:^|[\s(`])(?:[\w./-]*\/)?curl(?=\s)/;
+const CURL_USER_OPT_RE = /^(?:--user(?:=|$)|-[A-Za-z]*u)/;
+const CURL_URL_USERINFO_RE = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s\/?#@'"]+@/;
+const CURL_WRITE_OUT_OPT_RE = /^(?:--write-out(?:=|$)|-[A-Za-z]*w)/;
+const CURL_URL_VAR_RE = /%\{(?:redirect_url|url_effective)\}/;
 const ASSIGN_WORD_RE = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const DISABLE_ASSIGN_WORD_RE = /^([A-Za-z_][A-Za-z0-9_]*_DISABLE)\+?=/;
 // 뒤에 오는 낱말이 다시 명령 머리가 되는 예약어
@@ -382,6 +395,27 @@ const ENV_VALUE_OPTS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
         permissionDecisionReason: `[ops-agent 가드 해제 대입 · 차단] 가드 해제는 사람만 한다. 필요하면 사람이 세션 환경에서 켠다 (대입: ${name}). 해제를 한시 권한으로 넘기는 일은 #1144.` },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 인증 URL 출력 차단 (#1359) ───
+// 다른 가드의 비활성 플래그와 무관하게 돈다. 판정은 정규식 수준이라 예산을 쓰지 않는다.
+if (!CRED_URL_GUARD_DISABLE) {
+  let hit = false;
+  try {
+    const hookInput = JSON.parse(input);
+    if ((hookInput.tool_name || '') === 'Bash') hit = curlPrintsCredentialUrl(String((hookInput.tool_input || {}).command || ''));
+  } catch { /* 입력을 읽지 못하면 판정할 명령이 없다 */ }
+  if (hit) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+        permissionDecisionReason: '[ops-agent 인증 URL 출력 · 차단] 인증 정보를 붙인 curl 이 응답 URL 을 출력합니다.\n'
+          + '-u · --user 또는 URL userinfo 가 있는 요청의 %{redirect_url} · %{url_effective} 출력에는 `https://사용자:토큰@호스트/…` 형태로 자격이 그대로 들어가 대화 기록에 남습니다.\n\n'
+          + '상태 코드만 출력합니다:\n'
+          + "  curl -s -o /dev/null -w '%{http_code}\\n' -u <자격> <URL>\n"
+          + '비활성: 사람이 세션 환경에서 OPS_AGENT_CRED_URL_GUARD_DISABLE=1 (명령 앞 대입은 차단)' },
     }));
     process.exit(0);
   }
@@ -877,6 +911,33 @@ if (!DISABLE) {
                   permissionDecision: 'deny',
                   permissionDecisionReason: msg,
                 },
+              }));
+              process.exit(0);
+            }
+          }
+        }
+        // 열린 PR 의 base 브랜치 강제 push (#1358). git-force 갈래는 「이 브랜치를 덮어써도 된다」의 승인이고
+        // 「그 브랜치를 base 로 둔 열린 PR 을 닫아도 된다」의 승인이 아니다. 조회하지 못하면 「PR 없음」으로 보지 않고 막는다.
+        if (!gateResult.blocked && (gateResult.detected || []).some(o => o.scope === 'git-force' && o.verb === 'force')) {
+          const hit = findOpenPrsOnForceBase(command, hookInput.cwd);
+          if (hit) {
+            const header = GATE_DRYRUN
+              ? '[ops-agent 한시 권한 · 드라이런]'
+              : '[ops-agent 한시 권한 · 차단]';
+            const msg = hit.failed
+              ? `${header} 강제 push 대상 브랜치${hit.target ? `(${hit.target})` : ''}를 base 로 둔 열린 PR 을 조회하지 못했습니다: ${hit.failed}\n\n` +
+                `조회하지 못한 상태를 「열린 PR 없음」으로 보지 않습니다. 조회가 되는 위치에서 다시 실행하세요.\n` +
+                `git-force 갈래가 열려 있어도 이 판정은 따로 합니다.`
+              : `${header} 강제 push 대상 브랜치(${hit.target})를 base 로 둔 열린 PR 이 있습니다:\n` +
+                `${hit.prs.map(p => `  - #${p.number} ${p.title}`).join('\n')}\n\n` +
+                `base 브랜치 이력을 갈아엎으면 위 PR 은 「공통 이력 없음」으로 닫히고, 닫힌 PR 은 다시 열 수 없습니다.\n` +
+                `git-force 갈래는 이 브랜치의 강제 push 를 연 것이고 열린 PR 을 닫는 것까지 연 것이 아닙니다.\n` +
+                `상황을 사람에게 보고하고 멈춥니다.`;
+            if (GATE_DRYRUN) {
+              process.stderr.write(msg + '\n');
+            } else {
+              process.stdout.write(JSON.stringify({
+                hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
               }));
               process.exit(0);
             }
@@ -1899,6 +1960,44 @@ function detectGateCohabitation(command, hookCwd) {
   return null;
 }
 
+// 강제 push 대상 브랜치를 base 로 둔 열린 PR 을 찾는다 (#1358).
+// 열린 PR 이 있으면 { target, prs }, 조회하지 못하면 { target, failed }, 없으면 null.
+// 대상 브랜치를 확정하지 못한 것도 조회 실패다. 대상이 `HEAD` 면 현재 브랜치로 읽는다.
+// 조회는 명령이 향한 디렉토리에서 gh 가 고르는 레포로 한다.
+function findOpenPrsOnForceBase(command, hookCwd) {
+  const dir = extractCwdFromCommand(command, hookCwd);
+  const runGit = args => {
+    try {
+      return execSync(`git ${args}`, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: budgeted(800) });
+    } catch {
+      return null;
+    }
+  };
+  for (const raw of gateSegments(command)) {
+    if (!detectRepoActions(raw).some(o => o.verb === 'force')) continue;
+    const seg = stripGitGlobalOptions(raw);
+    let target = pushTargetBranch(seg, runGit);
+    if (target === 'HEAD') {
+      const cur = runGit('rev-parse --abbrev-ref HEAD');
+      target = cur && cur.trim() && cur.trim() !== 'HEAD' ? cur.trim() : null;
+    }
+    if (!target) return { target: null, failed: '대상 브랜치를 확정하지 못했습니다' };
+    let prs;
+    try {
+      const out = execFileSync('gh', ['pr', 'list', '--base', target, '--state', 'open', '--json', 'number,title'], {
+        cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: budgeted(1200),
+      });
+      prs = JSON.parse(out);
+      if (!Array.isArray(prs)) throw new Error('응답이 목록이 아닙니다');
+    } catch (e) {
+      const why = (e && e.stderr && String(e.stderr).trim().split('\n')[0]) || (e && e.message) || String(e);
+      return { target, failed: `gh pr list — ${why}` };
+    }
+    if (prs.length) return { target, prs };
+  }
+  return null;
+}
+
 // 하네스 Bash 허용 규칙 (#1082). 사용자 설정과, 명령이 향한 레포의 프로젝트 설정을 모은다.
 function harnessBashAllowRules(dir) {
   const files = [join(homedir(), '.claude', 'settings.json'), join(homedir(), '.claude', 'settings.local.json')];
@@ -1966,6 +2065,22 @@ function gateSegments(command) {
     .replace(/^sudo\s+/, ''));
 }
 
+// curl 이 인증(-u · --user · URL userinfo)을 붙이고 -w 형식에서 응답 URL 을 출력하는가 (#1359).
+// 명령 대체(`$(curl …)`) 안의 curl 도 본다. -w 형식을 파일에서 읽는 `-w @파일` 은 보지 않는다.
+function curlPrintsCredentialUrl(command) {
+  const segs = splitOutsideQuotes(command) ?? command.split(/&&|\|\||;|\n|\|/);
+  for (const seg of segs) {
+    const m = seg.match(CURL_WORD_RE);
+    if (!m) continue;
+    const rest = seg.slice(m.index + m[0].length);
+    const tokens = rest.trim().split(/\s+/);
+    const auth = tokens.some(t => CURL_USER_OPT_RE.test(t)) || CURL_URL_USERINFO_RE.test(rest);
+    const writeOut = tokens.some(t => CURL_WRITE_OUT_OPT_RE.test(t));
+    if (auth && writeOut && CURL_URL_VAR_RE.test(rest)) return true;
+  }
+  return false;
+}
+
 // 셸 인용 규칙만 본다: 작은따옴표 안은 그대로, 큰따옴표 안은 백슬래시 이스케이프,
 // 따옴표 밖 백슬래시는 다음 한 글자를 구분자에서 제외한다. 닫히지 않으면 null.
 function splitOutsideQuotes(s) {
@@ -1998,6 +2113,7 @@ function detectClusterMutations(command) {
     let m;
     if ((m = seg.match(/^(?:\S*\/)?kubectl\s+(.*)$/s))) {
       const verb = firstPositional(m[1]);
+      if (verb === 'rollout' && KUBECTL_ROLLOUT_READ.has(positionalAt(m[1], 1))) continue;
       if (verb && KUBECTL_WRITE.has(verb)) ops.push({ category: 'cluster', scope: KUBECTL_EXEC.has(verb) ? 'cluster-exec' : 'cluster-write', tool: 'kubectl', verb });
     } else if ((m = seg.match(/^(?:\S*\/)?argocd\s+(app|proj|repo|cluster|account|admin)\s+(.*)$/s))) {
       const verb = firstPositional(m[2]);
@@ -2695,14 +2811,21 @@ function checkFinalReceipt(command, hookCwd) {
 // 명령 뒤 토큰들에서 첫 positional(=서브커맨드/verb) 을 찾는다.
 // 플래그(-x)와 값 취하는 플래그의 값 토큰은 건너뛴다. --flag=val 형태는 자체 완결.
 function firstPositional(rest) {
+  return positionalAt(rest, 0);
+}
+
+// index 번째 positional. 첫 positional 이 동사, 그다음이 하위 명령(`rollout status` 의 status)이다.
+function positionalAt(rest, index) {
   const tokens = rest.trim().split(/\s+/).filter(Boolean);
+  let n = 0;
   for (let i = 0; i < tokens.length; i++) {
     const tk = tokens[i];
     if (tk.startsWith('-')) {
       if (VALUE_FLAGS.has(tk)) i++;
       continue;
     }
-    return tk;
+    if (n === index) return tk;
+    n++;
   }
   return null;
 }

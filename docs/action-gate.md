@@ -1,6 +1,6 @@
 # 차단 규칙 레퍼런스
 
-`scripts/pre-tool-use.mjs` (PreToolUse hook) 가 실행 전에 막는 열두 가지 규칙의 정본입니다. 표현 규칙처럼 알리기만 하는 hook 은 [hooks-config.md](hooks-config.md) 에 있습니다.
+`scripts/pre-tool-use.mjs` (PreToolUse hook) 가 실행 전에 막는 열세 가지 규칙의 정본입니다. 표현 규칙처럼 알리기만 하는 hook 은 [hooks-config.md](hooks-config.md) 에 있습니다.
 
 이 hook 은 판정만 합니다. 세션 컨텍스트 주입은 `scripts/session-start.mjs` 가 맡습니다.
 
@@ -18,6 +18,7 @@
 | 레포 허용 목록 | 사용자가 등록하지 않은 레포의 클론 · 읽기 · 쓰기, 읽기 전용 레포의 쓰기 | 사용자가 목록 파일에 등록합니다 (#969) |
 | 접근 대상 허용 목록 | 등록하지 않은 클러스터 · 원격 호스트 · DB 를 겨냥한 명령(조회 포함), 범위만 허용한 대상의 범위 밖 · 범위 미지정 조회 | 사용자가 목록 파일에 등록합니다. 긴급 조회는 사용자가 `access-emergency` 갈래를 엽니다 (#1327) |
 | 가드 해제 대입 차단 | 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하는 Bash 호출 | 대입을 뺍니다. 해제가 필요하면 사람이 세션 환경에서 켭니다 (#1142) |
+| 인증 URL 출력 차단 | 인증(`-u` · `--user` · URL userinfo)을 붙인 `curl` 이 `-w` 형식에서 `%{redirect_url}` · `%{url_effective}` 를 출력하는 Bash 호출 | 상태 코드(`%{http_code}`)만 출력합니다 (#1359). |
 
 규칙은 셸 명령 글자 전체를 봅니다. heredoc 본문에 담은 문자열(예: 원격 클러스터에 보낼 실행 명령 · 개방 스크립트 이름)도 명령의 일부로 읽혀 막힐 수 있습니다. 그 내용이 실행할 명령이 아니라 파일에 담을 글이면, 파일은 Write · Edit 도구로 만들고 셸은 그 파일을 실행만 합니다. 같은 글을 heredoc 으로 다시 보내거나 문자열을 쪼개 우회하지 않습니다.
 
@@ -171,7 +172,7 @@
 | 레포 | `gh release` | `create` · `edit` · `delete` |
 | 레포 | `gh repo` | `delete` · `archive` |
 | 레포 | `git push` | `--force` · `--force-with-lease` · `-f` · `--delete` · 삭제 refspec |
-| 클러스터 | `kubectl` | `apply` `patch` `replace` `delete` `edit` `scale` `annotate` `label` `set` `cordon` `drain` `uncordon` `taint` `rollout` `create` `expose` `autoscale` `run` `exec` `cp` `attach` `certificate` |
+| 클러스터 | `kubectl` | `apply` `patch` `replace` `delete` `edit` `scale` `annotate` `label` `set` `cordon` `drain` `uncordon` `taint` `rollout`(`status` · `history` 제외, #1360) `create` `expose` `autoscale` `run` `exec` `cp` `attach` `certificate` |
 | 클러스터 | `argocd app/proj/repo/cluster/account/admin` | `create` `delete` `set` `unset` `sync` `rollback` `patch` `add` `rm` `terminate-op` `actions` `update-password` |
 | 클러스터 | `helm` | `install` `upgrade` `uninstall` `delete` `rollback` |
 
@@ -307,6 +308,18 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 예외는 판정을 **종료 코드로** 돌려주는 검사 하나입니다. `scripts/pre-merge-check.sh` 는 검출하면 종료 코드 1 이라, `&&` 로 물리면 사람이 출력을 읽지 않아도 다음 명령이 실행되지 않습니다. 문자열로만 「멈춤」을 알리는 스니펫과 다른 점이 이 하나입니다.
 
 「분리해서 실행하라」를 지시로만 두면 잊었을 때 걸리는 것이 없습니다. 그래서 지시가 아니라 훅이 거릅니다.
+
+#### 열린 PR 의 base 브랜치는 강제 push 하지 않는다
+
+`git-force` 갈래가 열려 있어도, 강제 push 대상 브랜치를 base 로 둔 열린 PR 이 있으면 막고 PR 번호 · 제목을 보여 줍니다 (#1358). base 브랜치 이력을 갈아엎으면 그 PR 은 「공통 이력 없음」으로 닫히고, 닫힌 PR 은 다시 열 수 없습니다. 갈래를 연 사람은 그 브랜치의 강제 push 를 승인한 것이지 열린 PR 을 닫는 것을 승인한 것이 아닙니다.
+
+| 형태 | 판정 |
+|------|------|
+| 대상 브랜치를 base 로 둔 열린 PR 이 있음 | **차단** (PR 번호 · 제목) |
+| 열린 PR 없음 · PR head 브랜치 자신의 강제 push | 갈래 판정만 |
+| PR 조회 실패 · 대상 브랜치를 확정하지 못함 | **차단**. 조회 실패를 「PR 없음」으로 보지 않습니다. |
+
+대상 브랜치는 refspec 의 받는 쪽(`+HEAD:<브랜치>` 의 `<브랜치>`)이고, refspec 이 없거나 `HEAD` 면 현재 브랜치입니다. 조회는 명령이 향한 디렉토리에서 `gh pr list --base <브랜치> --state open` 으로 합니다.
 
 #### 판정 자체 점검
 
@@ -613,6 +626,29 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 
 ---
 
+## 인증 URL 출력 차단
+
+인증 정보를 붙인 `curl` 이 응답 URL 을 출력하는 명령을 막습니다 (#1359). `curl -u 사용자:토큰` 요청이 리다이렉트를 받으면 `-w '%{redirect_url}'` 출력에 `https://사용자:토큰@호스트/…` 형태로 자격이 그대로 들어가 대화 기록에 남습니다. 상태 코드만 보려는 명령에 URL 출력이 섞이기 쉬워 사람의 주의로는 막히지 않습니다.
+
+| 막는 것 | 막지 않는 것 |
+|---------|--------------|
+| `-u` · `--user`(짧은 옵션 묶음 `-su` 포함) 또는 URL userinfo(`https://사용자:토큰@호스트`)가 있고, `-w` · `--write-out` 형식에 `%{redirect_url}` · `%{url_effective}` 가 있는 `curl` | 인증 없는 `curl` 의 같은 형식 |
+| 체인 · 명령 대체(`$(curl …)`) 안의 같은 `curl` | 인증 `curl` 의 상태 코드 출력(`-w '%{http_code}'`) |
+
+막을 때는 상태 코드만 출력하는 형식(`curl -s -o /dev/null -w '%{http_code}\n' -u <자격> <URL>`)을 안내합니다. 다른 가드의 비활성 플래그와 무관하게 돌고, 판정은 정규식 수준이라 예산을 쓰지 않습니다.
+
+### 한계
+
+- `-w @파일` 처럼 형식을 파일에서 읽는 경우는 보지 않습니다.
+
+| 항목 | 값 |
+|------|-----|
+| 판정 | `scripts/pre-tool-use.mjs` |
+| 자체 점검 | `node scripts/selftest-action-gate.mjs` (실제 훅) |
+| 비활성 | `OPS_AGENT_CRED_URL_GUARD_DISABLE=1`. 사람이 세션 환경에서만 켭니다. |
+
+---
+
 ## 플래그
 
 오탐 조정과 파이프라인 실행용입니다. 상시 사용을 전제하지 않습니다. 비활성 플래그는 사람이 세션 환경에서 켭니다. 어시스턴트가 명령 앞 · `env` · `export` 로 대입하면 「가드 해제 대입 차단」이 막습니다.
@@ -633,5 +669,6 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 | 레포 허용 목록 | 없음 | 플래그 없음. 목록 파일이 없으면 판정하지 않습니다 |
 | 접근 대상 허용 목록 | 없음 | 플래그 없음. 목록 파일이 없으면 판정하지 않습니다 |
 | 가드 해제 대입 차단 | 없음 | `OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1` (세션 환경에서만. 명령 앞 대입은 이 판정이 막습니다) |
+| 인증 URL 출력 차단 | 없음 | `OPS_AGENT_CRED_URL_GUARD_DISABLE=1` |
 
 새 키워드를 등록할 때는 드라이런으로 먼저 돌려 오탐을 확인합니다.

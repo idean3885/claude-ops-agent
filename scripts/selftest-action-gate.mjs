@@ -36,6 +36,21 @@ mkdirSync(join(skipDraftRepo, '.git'));
 mkdirSync(join(skipDraftRepo, '.ops-agent'));
 writeFileSync(join(skipDraftRepo, '.ops-agent', 'repo-type.json'), '{"type": "storage", "allow": ["skip-draft"]}');
 
+// 열린 PR 조회(#1358)는 네트워크 대신 가짜 gh 로 본다. `pr list` 만 가로채고 나머지는 실제 gh 로 넘긴다.
+// SELFTEST_GH_PR_BASE 와 같은 --base 조회에만 열린 PR 하나를 돌려주고, SELFTEST_GH_FAIL=1 이면 조회가 실패한다.
+const fakeGhDir = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+const realGh = (spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8' }).stdout || '').trim();
+writeFileSync(join(fakeGhDir, 'gh'), `#!/bin/bash
+if [ "$1" = pr ] && [ "$2" = list ]; then
+  if [ "$SELFTEST_GH_FAIL" = 1 ]; then echo 'selftest: 조회 실패' >&2; exit 1; fi
+  base=; state=; while [ $# -gt 0 ]; do case "$1" in --base) base=$2;; --state) state=$2;; esac; shift; done
+  if [ -n "$SELFTEST_GH_PR_BASE" ] && [ "$base" = "$SELFTEST_GH_PR_BASE" ] && [ "$state" = open ]; then echo '[{"number":42,"title":"selftest 열린 PR"}]'; else echo '[]'; fi
+  exit 0
+fi
+${realGh ? `exec '${realGh}' "$@"` : 'exit 127'}
+`, { mode: 0o755 });
+process.env.PATH = `${fakeGhDir}:${process.env.PATH}`;
+
 // want: 'pass' = 통과해야 한다, 'deny' = 차단되어야 한다
 const CASES = [
   ['gated 행위 단독', 'gh pr merge 386 --merge', 'pass'],
@@ -52,6 +67,10 @@ const CASES = [
   ['조회 뒤 머지', 'git log --oneline -3\ngh pr merge 386 --merge', 'deny'],
   ['조회 뒤 릴리즈', 'gh release list\ngh release create v1 -n x', 'deny'],
   ['조회 뒤 클러스터 삭제', 'kubectl get pods\nkubectl delete pod x', 'deny'],
+  // rollout 의 읽기 하위 명령은 같은 블록 판정에서 통과한다. 쓰기 하위 명령은 그대로 막는다 (#1360)
+  ['조회 뒤 rollout status', 'kubectl get pods\nkubectl rollout status deployment/app', 'pass'],
+  ['조회 뒤 rollout history', 'kubectl get deploy app && kubectl rollout history deployment/app', 'pass'],
+  ['조회 뒤 rollout restart', 'kubectl get pods\nkubectl rollout restart deployment/app', 'deny'],
   ['파이프 뒤 머지', 'echo y | gh pr merge 386 --merge', 'deny'],
   // 따옴표 안 구분자는 명령 경계가 아니다 (#473). 검색 패턴·인용문의 행위 문구가 세그먼트로 떨어져 오탐했다.
   ["따옴표 안 행위 문구를 검색하는 읽기 명령", "grep -n '웹 머지\\|머지는 사용자가\\|gh pr merge' skills/flow/SKILL.md | head -12", "pass"],
@@ -192,6 +211,15 @@ const SCOPE_GATE_CASES = [
   ['cluster-exec 는 쓰기를 열지 않는다', 'deny', 'kubectl delete pod pod-a', ['cluster-exec']],
   ['cluster-write 는 exec 를 계속 연다 (호환)', 'pass', 'kubectl exec -it pod-a -- sh', ['cluster-write']],
   ['cluster-write 는 쓰기를 연다', 'pass', 'kubectl delete pod pod-a', ['cluster-write']],
+  // rollout 의 읽기 하위 명령(status · history)은 쓰기 판정에서 뺀다. restart · undo · pause · resume 은 cluster-write 가 필요하다 (#1360)
+  ['rollout status 는 갈래 없이 통과', 'pass', 'kubectl rollout status deployment/app', null],
+  ['rollout history 는 갈래 없이 통과', 'pass', 'kubectl rollout history deployment/app', null],
+  ['옵션 선행 rollout status 는 갈래 없이 통과', 'pass', 'kubectl -n app rollout status deployment/app', null],
+  ['rollout restart 는 닫힘', 'deny', 'kubectl rollout restart deployment/app', null],
+  ['rollout undo 는 닫힘', 'deny', 'kubectl rollout undo deployment/app', null],
+  ['rollout pause 는 닫힘', 'deny', 'kubectl rollout pause deployment/app', null],
+  ['rollout resume 는 닫힘', 'deny', 'kubectl rollout resume deployment/app', null],
+  ['rollout restart 는 cluster-write 로 통과', 'pass', 'kubectl rollout restart deployment/app', ['cluster-write']],
   // git 전역 옵션이 앞에 와도 같은 행위로 감지한다 (#1083)
   ['-C 선행 강제 푸시는 닫힘', 'deny', 'git -C /tmp/x push --force-with-lease origin feature/x', null],
   ['-c 선행 강제 푸시는 닫힘', 'deny', 'git -c core.quotepath=false push --force origin feature/x', null],
@@ -199,7 +227,8 @@ const SCOPE_GATE_CASES = [
   ['-C 선행 기본 브랜치 push 는 닫힘', 'deny', 'git -C . push origin main', null],
   ['-C 선행 reset --hard 는 닫힘', 'deny', 'git -C . reset --hard HEAD~1', null],
   ['-C 선행 일반 push 는 통과', 'pass', 'git -C . push origin feature/x', null],
-  ['-C 선행 강제 푸시는 열린 갈래에서 통과', 'pass', 'git -C /tmp/x push --force-with-lease origin feature/x', ['git-force']],
+  // 열린 PR 조회(#1358)가 그 디렉토리에서 돌므로 있는 경로를 준다
+  ['-C 선행 강제 푸시는 열린 갈래에서 통과', 'pass', `git -C ${tmpdir()} push --force-with-lease origin feature/x`, ['git-force']],
   // 기본 브랜치 강제 푸시는 git-force 와 git-default-push 둘 다 열려야 통과한다 (#1133)
   ['기본 브랜치 강제 푸시는 닫힘', 'deny', 'git push --force-with-lease origin main', null],
   ['기본 브랜치 강제 푸시는 git-force 만으로 닫힘', 'deny', 'git push --force-with-lease origin main', ['git-force']],
@@ -216,6 +245,50 @@ const SCOPE_GATE_CASES = [
   ['+기본 브랜치 refspec 은 두 갈래가 열리면 통과', 'pass', 'git push origin +HEAD:main', ['git-force', 'git-default-push']],
 ];
 for (const [name, want, command, scopes] of SCOPE_GATE_CASES) scopeGateCase(name, want, command, scopes);
+
+// 열린 PR 의 base 브랜치 강제 push (#1358). git-force 갈래가 열려 있어도 그 브랜치를 base 로 둔 열린 PR 이 있으면 막고,
+// PR 번호 · 제목을 싣는다. 조회 실패는 막는다. PR head 브랜치 자신 · 열린 PR 없음은 갈래 판정만 한다.
+// 임시 레포의 현재 브랜치는 feature/base 다. 가짜 gh 가 SELFTEST_GH_PR_BASE 브랜치에만 PR #42 를 돌려준다.
+function prBaseCase(name, want, command, env, reasonHas = []) {
+  const home = mkdtempSync(join(tmpdir(), 'pr-base-selftest-'));
+  const repo = join(home, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['-C', repo, 'init', '-q', '-b', 'feature/base']);
+  spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  // 대상 미확정: detached HEAD 에서는 HEAD 를 브랜치로 읽을 수 없다
+  if (env.SELFTEST_DETACH) spawnSync('git', ['-C', repo, 'checkout', '-q', '--detach']);
+  const dir = join(home, '.claude', 'ops-agent', '.cache');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'action-gate-allow.json'), JSON.stringify({ expiresAt: Date.now() + 600000, scopes: ['git-force'] }));
+  const res = spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: repo, session_id: 'selftest', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '', OPS_AGENT_CLUSTER_WRITE_ALLOW: '', OPS_AGENT_FINAL_CHECK_DISABLE: '1',
+      SELFTEST_GH_PR_BASE: '', SELFTEST_GH_FAIL: '', ...env },
+  });
+  rmSync(home, { recursive: true, force: true });
+  let got = 'pass';
+  let reason = '';
+  try {
+    const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput;
+    if (hs && hs.permissionDecision === 'deny') { got = 'deny'; reason = hs.permissionDecisionReason; }
+  } catch { /* 출력 없음 = 통과 */ }
+  const missing = reasonHas.filter(t => !reason.includes(t));
+  const ok = got === want && !missing.length;
+  if (!ok) failed++;
+  console.log(`${ok ? '  OK' : '  XX'}  열린 PR base: ${name} — want ${want}, got ${got}${missing.length ? ` · 빠진 문구: ${missing.join(', ')}` : ''}`);
+}
+const PR_BASE = { SELFTEST_GH_PR_BASE: 'feature/base' };
+const PR_BASE_CASES = [
+  ['base 브랜치 강제 push 는 갈래가 열려도 막고 PR 을 싣는다', 'deny', 'git push --force-with-lease origin feature/base', PR_BASE, ['feature/base', '#42', 'selftest 열린 PR']],
+  ['+refspec 으로 base 브랜치를 덮어써도 막는다', 'deny', 'git push origin +HEAD:feature/base', PR_BASE, ['#42']],
+  ['HEAD 대상은 현재 브랜치로 읽는다', 'deny', 'git push -f origin HEAD', PR_BASE, ['#42']],
+  ['PR head 브랜치 자신의 강제 push 는 통과', 'pass', 'git push --force-with-lease origin feature/head', PR_BASE],
+  ['열린 PR 이 없으면 통과', 'pass', 'git push --force-with-lease origin feature/base', {}],
+  ['PR 조회 실패는 막는다', 'deny', 'git push --force-with-lease origin feature/base', { SELFTEST_GH_FAIL: '1' }, ['조회하지 못했습니다']],
+  ['대상 브랜치를 확정하지 못하면 막는다', 'deny', 'git push -f origin HEAD', { SELFTEST_DETACH: '1' }, ['확정하지 못했습니다']],
+];
+for (const [name, want, command, env, reasonHas] of PR_BASE_CASES) prBaseCase(name, want, command, env, reasonHas);
 
 // 최종 점검 통과 기록 (#612). 게이트가 열린 상태에서 `gh pr merge` 가 통과 기록으로 갈리는지 본다.
 // 임시 HOME 에 통과 기록을 만들고 임시 레포의 origin 추적 브랜치와 대조한다. 사용자의 통과 기록·
@@ -936,5 +1009,41 @@ for (const [name, want, command, env = {}] of ASSIGN_CASES) {
 }
 rmSync(assignHome, { recursive: true, force: true });
 
-console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length}건 전부 통과`);
+// 인증 URL 출력 차단 (#1359). 인증(-u · --user · URL userinfo)을 붙인 curl 이 -w 형식에서 %{redirect_url} · %{url_effective} 를
+// 출력하면 막고 상태 코드만 출력하는 형식을 안내한다. 인증 없는 curl 의 같은 형식은 통과한다.
+const CRED_URL_DENY = '[ops-agent 인증 URL 출력 · 차단]';
+const CRED_URL_CASES = [
+  ['-u 와 redirect_url', 'deny', "curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x"],
+  ['--user 와 url_effective', 'deny', "curl --user user:token -w '%{url_effective}\\n' https://example.com/x"],
+  ['--user= 와 --write-out', 'deny', "curl --user=user:token --write-out '%{redirect_url}' https://example.com/x"],
+  ['짧은 옵션 묶음 -su', 'deny', "curl -su user:token -o /dev/null -w '%{redirect_url}' https://example.com/x"],
+  ['URL userinfo 와 redirect_url', 'deny', "curl -s -o /dev/null -w '%{redirect_url}' https://user:token@example.com/x"],
+  ['cd 뒤 체인', 'deny', "cd /tmp && curl -u user:token -w '%{url_effective}' https://example.com/x"],
+  ['명령 대체 안', 'deny', "loc=$(curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x)"],
+  ['인증 없는 같은 형식은 통과', 'pass', "curl -s -o /dev/null -w '%{redirect_url} %{url_effective}' https://example.com/x"],
+  ['인증 curl 의 상태 코드 출력은 통과', 'pass', "curl -s -u user:token -o /dev/null -w '%{http_code}\\n' https://example.com/x"],
+  ['세션 환경에서 끄면 통과', 'pass', "curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x", { OPS_AGENT_CRED_URL_GUARD_DISABLE: '1' }],
+];
+const credHome = mkdtempSync(join(tmpdir(), 'cred-url-selftest-'));
+for (const [name, want, command, env = {}] of CRED_URL_CASES) {
+  const res = spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: credHome, session_id: 'selftest', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: credHome, OPS_AGENT_CRED_URL_GUARD_DISABLE: '', ...env },
+  });
+  let got = 'pass';
+  let reason = '';
+  try {
+    const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput;
+    if (hs && hs.permissionDecision === 'deny') { got = 'deny'; reason = hs.permissionDecisionReason; }
+  } catch { /* 출력 없음 = 통과 */ }
+  const ok = got === want && (want === 'pass' || (reason.startsWith(CRED_URL_DENY) && reason.includes('%{http_code}')));
+  if (!ok) failed++;
+  console.log(`${ok ? '  OK' : '  XX'}  인증 URL 출력: ${name} — want ${want}, got ${got}${reason ? ` · ${reason.split('\n')[0]}` : ''}`);
+}
+rmSync(credHome, { recursive: true, force: true });
+
+rmSync(fakeGhDir, { recursive: true, force: true });
+
+console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + PR_BASE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length + CRED_URL_CASES.length}건 전부 통과`);
 process.exit(failed ? 1 : 0);
