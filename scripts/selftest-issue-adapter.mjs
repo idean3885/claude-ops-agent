@@ -47,6 +47,9 @@ const BODY_CASES = [
   // #1067: 팀 템플릿 절 이름(Why? · What?) · 중첩 불릿 · 점검 기록 · 버전 표기
   ['ISS5 팀 템플릿 절 이름 (Why? · What?)', 'iss5', '# Spec Review\n\n## Why?\n* 사실 1\n* 사실 2\n* 기존 기록: 없음 · x\n\n## What?\n한 줄\n\n## Todo\n- [ ] 할 일\n', []],
   ['ISS5 Why 하위 불릿', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 사실 2\n    - 하위\n'), ['why-nested']],
+  // #1379: 링크 하나만 있는 하위 불릿은 한 단계 검사에서 제외한다. 링크에 글자가 붙으면 그대로 잡는다
+  ['ISS5 Why 링크만 있는 하위 불릿은 통과', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 사실 2\n    - [원천 이슈](https://github.com/o/r/issues/1 "closed")\n'), []],
+  ['ISS5 Why 링크에 글자가 붙은 하위 불릿', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 사실 2\n    - 근거: [원천 이슈](https://github.com/o/r/issues/1)\n'), ['why-nested']],
   ['ISS5 점검 기록 (날짜 + 실측)', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 알파 실측 (2026-11-17) 결과 3초 지연\n'), ['inspection-record']],
   ['ISS5 날짜만 있는 사실은 통과', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 2026-10-02 정리에서 가드가 지워졌다\n'), []],
   ['ISS5 Why 버전 표기', 'iss5', ISS5_OK.replace('- 사실 2\n', '- 에이전트 2.29.0 을 쓴다\n'), ['version']],
