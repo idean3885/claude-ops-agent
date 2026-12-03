@@ -231,7 +231,7 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 | `repo-merge` | `Bash(gh pr merge *)` · `Bash(./scripts/pre-merge-check.sh *)` |
 | `repo-release` | `Bash(gh release *)` |
 | `git-force` | `Bash(git push origin --delete *)` · `Bash(git push --force-with-lease *)` · `Bash(git push --force-with-lease=*)` |
-| `worktree-destructive` | `Bash(git branch -D *)` · `Bash(git reset --hard *)` · `Bash(git clean *)` · `Bash(git restore *)` |
+| `worktree-destructive` | `Bash(git branch -D *)` · `Bash(git update-ref -d *)` · `Bash(git reset --hard *)` · `Bash(git clean *)` · `Bash(git restore *)` |
 
 `--force-with-lease=*` 는 PR 가이드 「커밋 합치기」와 최종 점검 안내가 시키는 기대값 고정 형태(`--force-with-lease=<브랜치>:<sha>`)다. 기대값은 `=` 없이 줄 수 없어 공백 규칙만으로는 그 형태가 영영 맞지 않는다 (#875). 게이트가 git-force 갈래로 잡으므로 갈래가 닫혀 있으면 여전히 막힌다.
 
@@ -274,7 +274,7 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 | `repo-delete` | `gh repo delete/archive` |
 | `git-force` | force push · 원격 브랜치 삭제 |
 | `git-default-push` | 기본 브랜치 직접 push. 저장소 유형 레포는 일반 push 를 판정하지 않는다. 강제 push 는 `git-force` 로 계속 막힌다 ([ADR-0049](adr/0049-default-branch-push-gate-follows-rollback.md)). |
-| `worktree-destructive` | `git reset --hard` · `clean`(`-n` · `--dry-run` 제외) · `branch -D` · `restore` |
+| `worktree-destructive` | `git reset --hard` · `clean`(`-n` · `--dry-run` 제외) · `branch -D` · `update-ref -d` · `restore` |
 | `access-emergency` | 접근 대상 허용 목록의 미등록 · 범위 밖 · 범위 미지정 조회. `all` 에 포함되지 않고, 이 갈래만 열면 기본 개방 시간이 15분입니다. 아래 「접근 대상 허용 목록」 |
 | `all` | 전부 (`access-emergency` 제외) |
 
