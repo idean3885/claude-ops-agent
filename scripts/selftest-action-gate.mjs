@@ -996,7 +996,41 @@ for (const [name, want, command, env = {}] of ASSIGN_CASES) {
 }
 rmSync(assignHome, { recursive: true, force: true });
 
+// 인증 URL 출력 차단 (#1359). 인증(-u · --user · URL userinfo)을 붙인 curl 이 -w 형식에서 %{redirect_url} · %{url_effective} 를
+// 출력하면 막고 상태 코드만 출력하는 형식을 안내한다. 인증 없는 curl 의 같은 형식은 통과한다.
+const CRED_URL_DENY = '[ops-agent 인증 URL 출력 · 차단]';
+const CRED_URL_CASES = [
+  ['-u 와 redirect_url', 'deny', "curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x"],
+  ['--user 와 url_effective', 'deny', "curl --user user:token -w '%{url_effective}\\n' https://example.com/x"],
+  ['--user= 와 --write-out', 'deny', "curl --user=user:token --write-out '%{redirect_url}' https://example.com/x"],
+  ['짧은 옵션 묶음 -su', 'deny', "curl -su user:token -o /dev/null -w '%{redirect_url}' https://example.com/x"],
+  ['URL userinfo 와 redirect_url', 'deny', "curl -s -o /dev/null -w '%{redirect_url}' https://user:token@example.com/x"],
+  ['cd 뒤 체인', 'deny', "cd /tmp && curl -u user:token -w '%{url_effective}' https://example.com/x"],
+  ['명령 대체 안', 'deny', "loc=$(curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x)"],
+  ['인증 없는 같은 형식은 통과', 'pass', "curl -s -o /dev/null -w '%{redirect_url} %{url_effective}' https://example.com/x"],
+  ['인증 curl 의 상태 코드 출력은 통과', 'pass', "curl -s -u user:token -o /dev/null -w '%{http_code}\\n' https://example.com/x"],
+  ['세션 환경에서 끄면 통과', 'pass', "curl -s -u user:token -o /dev/null -w '%{redirect_url}' https://example.com/x", { OPS_AGENT_CRED_URL_GUARD_DISABLE: '1' }],
+];
+const credHome = mkdtempSync(join(tmpdir(), 'cred-url-selftest-'));
+for (const [name, want, command, env = {}] of CRED_URL_CASES) {
+  const res = spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: credHome, session_id: 'selftest', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: credHome, OPS_AGENT_CRED_URL_GUARD_DISABLE: '', ...env },
+  });
+  let got = 'pass';
+  let reason = '';
+  try {
+    const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput;
+    if (hs && hs.permissionDecision === 'deny') { got = 'deny'; reason = hs.permissionDecisionReason; }
+  } catch { /* 출력 없음 = 통과 */ }
+  const ok = got === want && (want === 'pass' || (reason.startsWith(CRED_URL_DENY) && reason.includes('%{http_code}')));
+  if (!ok) failed++;
+  console.log(`${ok ? '  OK' : '  XX'}  인증 URL 출력: ${name} — want ${want}, got ${got}${reason ? ` · ${reason.split('\n')[0]}` : ''}`);
+}
+rmSync(credHome, { recursive: true, force: true });
+
 rmSync(fakeGhDir, { recursive: true, force: true });
 
-console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + PR_BASE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length}건 전부 통과`);
+console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + PR_BASE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length + CRED_URL_CASES.length}건 전부 통과`);
 process.exit(failed ? 1 : 0);

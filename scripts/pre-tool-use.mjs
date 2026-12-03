@@ -49,6 +49,8 @@
  *    통과할 때 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 경유 · 누락 · 판정 불가로 남긴다. 막지 않는다.
  *    경유는 전문가 호출 결과의 첫 줄 판정 표식뿐이다. 메인 텍스트의 표식 · 전문가 파일 직접 읽기는 경유가 아니다.
  *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1.
+ * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
+ *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
  *
  * 키워드 소스: ~/.claude/ops-agent/confidential-keywords.local.json
  * 드라이런: OPS_AGENT_CONFIDENTIAL_DRYRUN=1 설정 시 차단 대신 경고만 출력
@@ -365,6 +367,14 @@ const ISSUE_ADAPTER_CREATE_RE = /\bgh-issue\.sh\s+create\b/;
 // 스스로 읽는 해제 변수는 `X_DISABLE=1 bash …` 로 꺼진다. 해제는 사람이 세션 환경에서 한다.
 // 다른 가드의 비활성 플래그 · 시간 예산과 무관하게 맨 앞에서 돈다. 판정 범위는 docs/action-gate.md 「가드 해제 대입 차단」.
 const DISABLE_ASSIGN_GUARD_DISABLE = process.env.OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE === '1';
+// 인증 URL 출력 차단 (#1359). 인증을 붙인 curl 이 리다이렉트를 받으면 %{redirect_url} 출력에 `https://사용자:토큰@호스트/…` 가
+// 그대로 실려 대화 기록에 남는다. 상태 코드만 보려는 명령에 URL 출력이 섞이기 쉬워 사람의 주의로는 막히지 않는다.
+const CRED_URL_GUARD_DISABLE = process.env.OPS_AGENT_CRED_URL_GUARD_DISABLE === '1';
+const CURL_WORD_RE = /(?:^|[\s(`])(?:[\w./-]*\/)?curl(?=\s)/;
+const CURL_USER_OPT_RE = /^(?:--user(?:=|$)|-[A-Za-z]*u)/;
+const CURL_URL_USERINFO_RE = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s\/?#@'"]+@/;
+const CURL_WRITE_OUT_OPT_RE = /^(?:--write-out(?:=|$)|-[A-Za-z]*w)/;
+const CURL_URL_VAR_RE = /%\{(?:redirect_url|url_effective)\}/;
 const ASSIGN_WORD_RE = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const DISABLE_ASSIGN_WORD_RE = /^([A-Za-z_][A-Za-z0-9_]*_DISABLE)\+?=/;
 // 뒤에 오는 낱말이 다시 명령 머리가 되는 예약어
@@ -383,6 +393,27 @@ const ENV_VALUE_OPTS = new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
         permissionDecisionReason: `[ops-agent 가드 해제 대입 · 차단] 가드 해제는 사람만 한다. 필요하면 사람이 세션 환경에서 켠다 (대입: ${name}). 해제를 한시 권한으로 넘기는 일은 #1144.` },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 인증 URL 출력 차단 (#1359) ───
+// 다른 가드의 비활성 플래그와 무관하게 돈다. 판정은 정규식 수준이라 예산을 쓰지 않는다.
+if (!CRED_URL_GUARD_DISABLE) {
+  let hit = false;
+  try {
+    const hookInput = JSON.parse(input);
+    if ((hookInput.tool_name || '') === 'Bash') hit = curlPrintsCredentialUrl(String((hookInput.tool_input || {}).command || ''));
+  } catch { /* 입력을 읽지 못하면 판정할 명령이 없다 */ }
+  if (hit) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+        permissionDecisionReason: '[ops-agent 인증 URL 출력 · 차단] 인증 정보를 붙인 curl 이 응답 URL 을 출력합니다.\n'
+          + '-u · --user 또는 URL userinfo 가 있는 요청의 %{redirect_url} · %{url_effective} 출력에는 `https://사용자:토큰@호스트/…` 형태로 자격이 그대로 들어가 대화 기록에 남습니다.\n\n'
+          + '상태 코드만 출력합니다:\n'
+          + "  curl -s -o /dev/null -w '%{http_code}\\n' -u <자격> <URL>\n"
+          + '비활성: 사람이 세션 환경에서 OPS_AGENT_CRED_URL_GUARD_DISABLE=1 (명령 앞 대입은 차단)' },
     }));
     process.exit(0);
   }
@@ -2030,6 +2061,22 @@ function gateSegments(command) {
     .trim()
     .replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)*/, '')
     .replace(/^sudo\s+/, ''));
+}
+
+// curl 이 인증(-u · --user · URL userinfo)을 붙이고 -w 형식에서 응답 URL 을 출력하는가 (#1359).
+// 명령 대체(`$(curl …)`) 안의 curl 도 본다. -w 형식을 파일에서 읽는 `-w @파일` 은 보지 않는다.
+function curlPrintsCredentialUrl(command) {
+  const segs = splitOutsideQuotes(command) ?? command.split(/&&|\|\||;|\n|\|/);
+  for (const seg of segs) {
+    const m = seg.match(CURL_WORD_RE);
+    if (!m) continue;
+    const rest = seg.slice(m.index + m[0].length);
+    const tokens = rest.trim().split(/\s+/);
+    const auth = tokens.some(t => CURL_USER_OPT_RE.test(t)) || CURL_URL_USERINFO_RE.test(rest);
+    const writeOut = tokens.some(t => CURL_WRITE_OUT_OPT_RE.test(t));
+    if (auth && writeOut && CURL_URL_VAR_RE.test(rest)) return true;
+  }
+  return false;
 }
 
 // 셸 인용 규칙만 본다: 작은따옴표 안은 그대로, 큰따옴표 안은 백슬래시 이스케이프,
