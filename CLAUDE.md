@@ -273,6 +273,10 @@ main ────────────────●─────
   ```bash
   bash scripts/selftest-lab-repo-create.sh
   ```
+- [ ] **`skills/whiteboard/open.sh` 를 고쳤으면 자체 점검을 실행한다.** Orca 분기는 Orca 안에서만 돌아, 무너지면 판이 두 브라우저에 열리거나 탭이 쌓여도 신호가 없다.
+  ```bash
+  bash scripts/selftest-whiteboard-open.sh
+  ```
 - [ ] **`scripts/devtools-allow.py` 를 고쳤으면 자체 점검을 실행한다.** 등록을 지웠다 다시 넣으므로, 다시 넣기가 실패했을 때 복원이 무너지면 DevTools MCP 등록이 사라진다.
   ```bash
   python3 scripts/selftest-devtools-allow.py
