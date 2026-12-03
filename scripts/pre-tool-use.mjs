@@ -26,6 +26,7 @@
  *    (레거시 OPS_AGENT_CLUSTER_WRITE_ALLOW / _GUARD_* · cluster-write-allow.json 도 계속 인식)
  *    레포 유형 (ADR-0028): `.ops-agent/repo-type.json` 선언을 AI 가 쓰지 못하게 막고,
  *    업무 · 사상 유형(기본값 work) 레포의 `gh pr merge` 는 갈래가 열려 있어도 거부한다.
+ *    강제 push 대상 브랜치를 base 로 둔 열린 PR 이 있거나 PR 조회가 실패하면 git-force 갈래가 열려 있어도 거부한다 (#1358).
  * 4. 최종 점검 통과 기록 (#612): `gh pr merge` 는 게이트 개방과 별개로 scripts/final-check.sh 가 남긴
  *    통과 기록이 있어야 통과한다. 판정은 로컬만이다. 통과 기록 head 와 origin 추적 브랜치를 비교한다.
  *    비활성 OPS_AGENT_FINAL_CHECK_DISABLE=1.
@@ -63,7 +64,7 @@ import { homedir, tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { scanWhatViolations, snippet } from './what-guard-rules.mjs';
 import { findIntrusions } from './han-intrusion.mjs';
-import { detectGitRiskActions, stripGitGlobalOptions } from './git-guard-rules.mjs';
+import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { analyzeCommits, broadScopes } from './commit-scope.mjs';
@@ -877,6 +878,33 @@ if (!DISABLE) {
                   permissionDecision: 'deny',
                   permissionDecisionReason: msg,
                 },
+              }));
+              process.exit(0);
+            }
+          }
+        }
+        // 열린 PR 의 base 브랜치 강제 push (#1358). git-force 갈래는 「이 브랜치를 덮어써도 된다」의 승인이고
+        // 「그 브랜치를 base 로 둔 열린 PR 을 닫아도 된다」의 승인이 아니다. 조회하지 못하면 「PR 없음」으로 보지 않고 막는다.
+        if (!gateResult.blocked && (gateResult.detected || []).some(o => o.scope === 'git-force' && o.verb === 'force')) {
+          const hit = findOpenPrsOnForceBase(command, hookInput.cwd);
+          if (hit) {
+            const header = GATE_DRYRUN
+              ? '[ops-agent 한시 권한 · 드라이런]'
+              : '[ops-agent 한시 권한 · 차단]';
+            const msg = hit.failed
+              ? `${header} 강제 push 대상 브랜치${hit.target ? `(${hit.target})` : ''}를 base 로 둔 열린 PR 을 조회하지 못했습니다: ${hit.failed}\n\n` +
+                `조회하지 못한 상태를 「열린 PR 없음」으로 보지 않습니다. 조회가 되는 위치에서 다시 실행하세요.\n` +
+                `git-force 갈래가 열려 있어도 이 판정은 따로 합니다.`
+              : `${header} 강제 push 대상 브랜치(${hit.target})를 base 로 둔 열린 PR 이 있습니다:\n` +
+                `${hit.prs.map(p => `  - #${p.number} ${p.title}`).join('\n')}\n\n` +
+                `base 브랜치 이력을 갈아엎으면 위 PR 은 「공통 이력 없음」으로 닫히고, 닫힌 PR 은 다시 열 수 없습니다.\n` +
+                `git-force 갈래는 이 브랜치의 강제 push 를 연 것이고 열린 PR 을 닫는 것까지 연 것이 아닙니다.\n` +
+                `상황을 사람에게 보고하고 멈춥니다.`;
+            if (GATE_DRYRUN) {
+              process.stderr.write(msg + '\n');
+            } else {
+              process.stdout.write(JSON.stringify({
+                hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
               }));
               process.exit(0);
             }
@@ -1895,6 +1923,44 @@ function detectGateCohabitation(command, hookCwd) {
     if (preceding.length) {
       return { op: ops[0], preceding };
     }
+  }
+  return null;
+}
+
+// 강제 push 대상 브랜치를 base 로 둔 열린 PR 을 찾는다 (#1358).
+// 열린 PR 이 있으면 { target, prs }, 조회하지 못하면 { target, failed }, 없으면 null.
+// 대상 브랜치를 확정하지 못한 것도 조회 실패다. 대상이 `HEAD` 면 현재 브랜치로 읽는다.
+// 조회는 명령이 향한 디렉토리에서 gh 가 고르는 레포로 한다.
+function findOpenPrsOnForceBase(command, hookCwd) {
+  const dir = extractCwdFromCommand(command, hookCwd);
+  const runGit = args => {
+    try {
+      return execSync(`git ${args}`, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: budgeted(800) });
+    } catch {
+      return null;
+    }
+  };
+  for (const raw of gateSegments(command)) {
+    if (!detectRepoActions(raw).some(o => o.verb === 'force')) continue;
+    const seg = stripGitGlobalOptions(raw);
+    let target = pushTargetBranch(seg, runGit);
+    if (target === 'HEAD') {
+      const cur = runGit('rev-parse --abbrev-ref HEAD');
+      target = cur && cur.trim() && cur.trim() !== 'HEAD' ? cur.trim() : null;
+    }
+    if (!target) return { target: null, failed: '대상 브랜치를 확정하지 못했습니다' };
+    let prs;
+    try {
+      const out = execFileSync('gh', ['pr', 'list', '--base', target, '--state', 'open', '--json', 'number,title'], {
+        cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: budgeted(1200),
+      });
+      prs = JSON.parse(out);
+      if (!Array.isArray(prs)) throw new Error('응답이 목록이 아닙니다');
+    } catch (e) {
+      const why = (e && e.stderr && String(e.stderr).trim().split('\n')[0]) || (e && e.message) || String(e);
+      return { target, failed: `gh pr list — ${why}` };
+    }
+    if (prs.length) return { target, prs };
   }
   return null;
 }
