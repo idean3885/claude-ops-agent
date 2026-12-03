@@ -68,7 +68,7 @@ node ~/.claude/ops-agent/current/scripts/resolve-manifest.mjs
 | `inheritMode` | `"live"` \| `"seed"` | 아래 "상속과 시딩" 참조. 기본 `live` |
 | `commitTypes` | string[] | 이 레포·org 가 쓰는 커밋 타입 어휘. 레포에 존재하지 않는 단계는 넣지 않는다 |
 | `subjectFormat` | string | 제목 형식. `{type}` · `{scope}` · `{ticket}` · `{subject}` 치환. 트래커가 번호 접두를 요구하면 여기서 표현한다 |
-| `changelogSections` | object | 6종 분류의 표시 이름. 한국어 섹션명을 쓰는 레포는 값만 바꾼다. 키는 바꾸지 않는다: 사슬이 키를 기준으로 동작한다 |
+| `changelogSections` | object | 체인지로그 분류(Added · Changed · Deprecated · Removed · Fixed · Security)의 표시 이름. 한국어 섹션명을 쓰는 레포는 값만 바꾼다. 키는 바꾸지 않는다: 사슬이 키를 기준으로 동작한다 |
 
 모든 키는 선택이다. 없는 키는 상위 계층에서 채워진다.
 

@@ -34,7 +34,7 @@ Weaver 는 예술에서는 효과 판단에 미적 기준이 들어간다고 적
 |------|------|---------------|
 | TC1 | 생각이 먼저 | 말하려는 것을 한 문장으로 말할 수 있는가. 못 하면 고칠 것은 글이 아니라 생각이다. |
 | TC2 | 받는 사람이 할 일을 먼저 | 판단 · 행동할 사람에게는 결론 · 요청이 첫 줄에 있는가. 검증할 사람에게는 질문 · 가설이 먼저 오고 결론이 뒤에 오는가(ADR-0020). 메시지 종류(공유 · 결정 요청 · 확인 요청)가 드러나는가. 실행을 요청하는 글은 요청 전에 블로킹(실행을 막는 항목, 없으면 「없음」)을 첫 항목으로 두는가. |
-| TC3 | 항목 간 연계 | 위 문장이 아래 묶음의 요약인가. 묶음을 이름 하나(「이유 셋」 · 「단계 넷」)로 부를 수 있는가. 순서를 바꾸면 뜻이 달라지는가. 위 문장을 받치지 않는 항목(묻지 않은 보완 · 정당화)은 덜어 낸다. |
+| TC3 | 항목 간 연계 | 위 문장이 아래 묶음의 요약인가. 묶음을 이름 하나(「이유」 · 「단계」)로 부를 수 있는가. 순서를 바꾸면 뜻이 달라지는가. 위 문장을 받치지 않는 항목(묻지 않은 보완 · 정당화)은 덜어 낸다. |
 | TC4 | 흐름 | 문장 앞은 이미 나온 정보이고 끝은 새 정보인가. 주어만 뽑아 늘어놓으면 같은 대상인가. 낱말은 아래 TC4-1~TC4-5 로 본다. |
 | TC4-1 | 원천의 말과 필요성 | 작업 원천(이슈 본문 · 코드 · 사용자가 쓴 말)에 그 개념을 부르는 말이 있으면 그 말을 썼는가. 라벨 없이 문장으로 전달되는 자리에 용어를 새로 두지 않았는가 (tone T5 0단계). TC4-2~TC4-5 와 영어 원천 탐색은 이 뒤다. |
 | TC4-2 | 낱말이 가리키는 것 | 낱말 하나를 이 글에서 실제로 한 일 하나로 바꿔 말할 수 있는가. 바꿔 말한 쪽이 더 정확하면 그 말을 쓴다. |
@@ -77,7 +77,7 @@ Weaver 는 예술에서는 효과 판단에 미적 기준이 들어간다고 적
 | TC2 | readability V3 · P3, purpose 「짧은 글」, issue ISS5 · ISS7, deck D1 · D2, poc PC4, profiles 목적 분류, tone T18 |
 | TC3 | readability P1 · P5 · P12 · L2 · L3 · L7 · L9 · H4, purpose PU5, length LN1, info I2 · I3, ai-tells C-1 · C-2 · C-3 |
 | TC4 | readability P8 · P9 · P11, tone T2 · T5 · T8 · T9 · T17 · T20 · T23, terms, ai-tells A · F · H · I · K 계열 |
-| TC5 | readability P10 · SC1 · P6 · CJ3, tone T6 · T21 · T22 · T24 · T25, ai-tells B-3 · I-7, info I1, blog B4, architecture AR4 · AR5 |
+| TC5 | readability P10 · SC1 · P6 · CJ3, tone T6 · T21 · T22 · T24 · T25 · T26, ai-tells B-3 · I-7, info I1, blog B4, architecture AR4 · AR5 |
 | TC6 | purpose PU4 · PU6, readability L5, tone T11 · T14, ai-tells D · G 계열, poc PC3 · PC5 · PC7 · PC8, architecture AR9 · AR15 |
 | TC7 | purpose 「짧은 글」, issue ISS1 · ISS4, poc PC2 · PC6 |
 | TC8 | readability P11, tone T5, terms 등재 조건(말 예문) |

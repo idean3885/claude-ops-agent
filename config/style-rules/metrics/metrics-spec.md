@@ -37,7 +37,7 @@
 - **계열**: 번역 보편소 셋. simplification(단순화·반복), normalisation(정규화·표준 종결 집중), interference(원문 통사 간섭). 괄호 안 `T*`는 im-not-ai 보고서의 번역투 유형 번호.
 - **ai-tells 연계**: 우리 `base/ai-tells.md` 카테고리 번호. `deul_overuse_rate`는 아직 전용 카테고리를 두지 않고 관찰만 한다.
 - **tells_count.py 구현**: `구현`은 `tells_count.py` 에 실제 함수가 있는 지표(8·9·12·13번 + 부가 지표 `change_rate`·`antithesis_count`·`em_dash_count`·`physical_verb_count`·`absolutist_count`·`action_noun_agent_count`). 나머지는 정의만 두고 구현을 유보한다.
-- **speculative**: `true`는 우리가 아직 채택하지 않은 지표. baseline 코퍼스가 있어야 값을 해석할 수 있는 분포형 비율(simplification 3종 + `normalisation_score`)이 해당한다. `false`는 표층 매칭 절대 카운트로, baseline 없이도 존재만으로 판정 가능한 지표다.
+- **speculative**: `true`는 우리가 아직 채택하지 않은 지표. baseline 코퍼스가 있어야 값을 해석할 수 있는 분포형 비율(simplification 계열 지표 `lexical_diversity_ttr` · `lexical_density` · `ending_diversity` 와 `normalisation_score`)이 해당한다. `false`는 표층 매칭 절대 카운트로, baseline 없이도 존재만으로 판정 가능한 지표다.
 
 ---
 
