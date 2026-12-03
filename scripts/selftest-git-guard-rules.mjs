@@ -41,7 +41,7 @@ const runGit = args => {
     return null;
   }
 };
-const blocked = cmd => detectGitRiskActions([cmd], { runGit }).some(op => op.verb === 'branch -D');
+const blocked = cmd => detectGitRiskActions([cmd], { runGit }).some(op => op.verb === 'branch -D' || op.verb === 'update-ref -d');
 
 const CASES = [
   ['원격 기본 브랜치에 머지된 브랜치', 'git branch -D merged', false],
@@ -51,6 +51,12 @@ const CASES = [
   ['없는 브랜치', 'git branch -D nothing', true],
   ['원격 브랜치 삭제', 'git branch -D -r origin/merged', true],
   ['--delete --force 형태 · 머지됨', 'git branch --delete --force merged', false],
+  // 브랜치 참조를 저수준 명령으로 지워도 같은 판정 (#1357)
+  ['update-ref -d · 머지되지 않은 브랜치', 'git update-ref -d refs/heads/unmerged', true],
+  ['update-ref --delete · 머지되지 않은 브랜치', 'git update-ref --delete refs/heads/unmerged', true],
+  ['update-ref -d · 원격에 머지된 브랜치', 'git update-ref -d refs/heads/merged', false],
+  ['update-ref -d · 브랜치 밖 참조', 'git update-ref -d refs/tags/v1', true],
+  ['update-ref 갱신(삭제 아님)', 'git update-ref refs/heads/x HEAD', false],
 ];
 
 let fail = 0;

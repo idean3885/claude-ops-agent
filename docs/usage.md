@@ -43,7 +43,7 @@ claude plugin update ops-agent@ops-agent
 | PreToolUse | 이슈 · PR 본문 · 코멘트의 불릿 안 머리말 · 물결표 취소선 (글 판정 가드) | **실행 전 차단** |
 | PreToolUse | 어댑터(`scripts/gh-issue.sh`)를 거치지 않은 이슈 생성 (`gh issue create` · `gh api …/issues`) | **실행 전 차단** |
 | PreToolUse | 머지·릴리즈·force push·클러스터 변경·리소스 삭제 | **사용자가 세션 허용을 켤 때까지 차단** |
-| PreToolUse | 기본 브랜치 직접 push, `reset --hard`·`clean -f`·`branch -D`·`restore` | **사용자가 세션 허용을 켤 때까지 차단** |
+| PreToolUse | 기본 브랜치 직접 push, `reset --hard`·`clean -f`·`branch -D`·`update-ref -d`·`restore` | **사용자가 세션 허용을 켤 때까지 차단** |
 | PreToolUse | 커밋·push·PR 생성 직전, 그 세션이 플로우 가이드를 읽었는지 | 기록 (`metrics/flow-entry.jsonl`). 읽지 않은 세션의 PR 생성은 **차단** |
 | PreToolUse | 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, `gh api` 댓글 · 리뷰, 범위 안 md 를 담은 커밋, 오버레이 문서 도구) 직전, 그 세션이 기술 커뮤니케이션 전문가 판정을 거쳤는지 ([hooks-config](hooks-config.md#전문가-경유-지표)) | 기록 (`metrics/expert-route-YYYY-MM.jsonl`). 막지 않음 |
 | PostToolUse | 문서 편집 후 표현·구조 위반 위치와 수치 | 알림 (마커 파일 있을 때만) |

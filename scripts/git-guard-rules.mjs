@@ -10,7 +10,7 @@
  * 1. 기본 브랜치 직접 push: 원격에 올라간 뒤에는 되돌리기가 force push 를 요구한다.
  *    브랜치 이름을 `main` 으로 하드코딩하지 않는다. 레포마다 기본 브랜치가 다르고,
  *    하드코딩하면 `master`·`develop` 레포에서 가드가 조용히 통과한다.
- * 2. 작업 손실 명령: `reset --hard` · `clean -fd` · `branch -D` · `restore`/`checkout --`.
+ * 2. 작업 손실 명령: `reset --hard` · `clean -fd` · `branch -D` · `update-ref -d` · `restore`/`checkout --`.
  *    외부로 전송되지 않지만 커밋되지 않은 작업을 복구 경로 없이 지운다.
  *
  * 사용:
@@ -41,6 +41,14 @@ const DESTRUCTIVE = [
     test: seg => /^(?:\S*\/)?git\s+(?:-\S+\s+|--\S+(?:=\S+|\s+\S+)\s+)*branch\b/.test(seg)
       && /(?:^|\s)(?:-D|--delete\s+--force|-\w*D\w*)\b/.test(seg),
     why: '머지되지 않은 브랜치를 확인 없이 지웁니다',
+    alt: 'git branch -d 로 머지 여부를 확인하게 둡니다',
+  },
+  {
+    // branch -D 를 막으면 같은 결과를 내는 저수준 명령으로 넘어갈 수 있다 (#1357). --stdin 일괄 입력은 보지 않는다
+    verb: 'update-ref -d',
+    test: seg => /^(?:\S*\/)?git\s+(?:-\S+\s+|--\S+(?:=\S+|\s+\S+)\s+)*update-ref\b/.test(seg)
+      && /(?:^|\s)(?:-d|--delete)(?=\s|$)/.test(seg),
+    why: '참조를 확인 없이 지웁니다. 브랜치 참조면 branch -D 와 같은 결과입니다',
     alt: 'git branch -d 로 머지 여부를 확인하게 둡니다',
   },
   {
@@ -127,12 +135,28 @@ export function branchesOnRemote(seg, runGit) {
   if (args.some(t => /^(?:-r|--remotes|-a|--all)$/.test(t) || /^-\w*r\w*$/.test(t))) return false;
   const names = args.filter(t => !t.startsWith('-'));
   if (!names.length) return false;
-  return names.every(name => {
-    if (!/^[\w./-]+$/.test(name)) return false;
-    if (runGit(`rev-parse --verify --quiet refs/heads/${name}`) === null) return false;
-    const refs = runGit(`for-each-ref --contains refs/heads/${name} --format='%(refname)' refs/remotes/`);
-    return !!refs && refs.split('\n').some(r => r.trim() && !r.trim().endsWith('/HEAD'));
-  });
+  return names.every(name => branchOnRemote(name, runGit));
+}
+
+// 브랜치 끝 커밋이 원격 브랜치 어딘가에 들어 있는가. branch -D · update-ref -d 가 같이 쓴다
+function branchOnRemote(name, runGit) {
+  if (!/^[\w./-]+$/.test(name)) return false;
+  if (runGit(`rev-parse --verify --quiet refs/heads/${name}`) === null) return false;
+  const refs = runGit(`for-each-ref --contains refs/heads/${name} --format='%(refname)' refs/remotes/`);
+  return !!refs && refs.split('\n').some(r => r.trim() && !r.trim().endsWith('/HEAD'));
+}
+
+/**
+ * `git update-ref -d refs/heads/<이름>` 의 브랜치가 원격 브랜치에 이미 들어 있는지 본다 (#1357).
+ * 브랜치 밖 참조(태그 등)와 이름을 확정하지 못한 경우는 그대로 막는다.
+ */
+export function updateRefOnRemote(seg, runGit) {
+  const tokens = seg.trim().split(/\s+/);
+  const at = tokens.indexOf('update-ref');
+  if (at < 0) return false;
+  const ref = tokens.slice(at + 1).find(t => !t.startsWith('-'));
+  if (!ref || !ref.startsWith('refs/heads/')) return false;
+  return branchOnRemote(ref.slice('refs/heads/'.length), runGit);
 }
 
 /**
@@ -173,6 +197,7 @@ export function detectGitRiskActions(segments, ctx) {
         if (rule.verb === 'branch -D') {
           if (branchesOnRemote(seg, runGit)) break;
         }
+        if (rule.verb === 'update-ref -d' && updateRefOnRemote(seg, runGit)) break;
         ops.push({ category: 'worktree', scope: 'worktree-destructive', tool: 'git', verb: rule.verb, why: rule.why, alt: rule.alt });
         break;
       }
