@@ -421,6 +421,61 @@ if (!CRED_URL_GUARD_DISABLE) {
   }
 }
 
+// ─── 게이트 개방 요청 뒤 대기 (#1375) ───
+// 이번 턴 본문에 게이트 개방 명령을 제시했으면, 사용자의 다음 입력 전까지 도구 호출을 막는다.
+// 도구 호출 사이의 본문은 대화 화면에서 요약으로 접혀, 이어서 작업하면 사용자가 명령을 보지 못한다.
+// 막으면 개방 요청이 그 턴의 마지막 내용이 된다. 서브에이전트 호출은 상위 본문을 보지 않으므로 판정하지 않는다.
+const GATE_WAIT_DISABLE = process.env.OPS_AGENT_GATE_WAIT_DISABLE === '1';
+const GATE_OPEN_TEXT_RE = /action-gate-allow\.sh\s+on\b/;
+const GATE_WAIT_TAIL_BYTES = 512 * 1024;
+if (!GATE_WAIT_DISABLE) {
+  let hit = false;
+  try {
+    const hookInput = JSON.parse(input);
+    if (!hookInput.agent_id && hookInput.transcript_path) hit = gateRequestPending(hookInput.transcript_path);
+  } catch { /* 기록을 읽지 못하면 판정하지 않는다 */ }
+  if (hit) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+        permissionDecisionReason: '[ops-agent 게이트 요청 대기 · 차단] 이번 턴 본문에 게이트 개방 명령을 제시했습니다. 사용자가 열 때까지 도구를 부르지 않고 턴을 끝냅니다.\n'
+          + '개방 명령은 응답 마지막에 단독으로 둡니다. 도구 호출 사이의 본문은 화면에서 접혀 사용자에게 닿지 않습니다.\n'
+          + '비활성: 사람이 세션 환경에서 OPS_AGENT_GATE_WAIT_DISABLE=1 (명령 앞 대입은 차단)' },
+    }));
+    process.exit(0);
+  }
+}
+
+// 대화 기록 끝에서 거꾸로 읽어, 마지막 사람 입력 뒤의 어시스턴트 본문에 개방 명령이 있는지 본다.
+// 사람 입력은 도구 결과만 담지 않은 user 줄이다(메타 줄 제외). `!` 로 실행한 개방도 사람 입력 줄로 남는다.
+function gateRequestPending(transcriptPath) {
+  if (!existsSync(transcriptPath)) return false;
+  const size = statSync(transcriptPath).size;
+  const start = Math.max(0, size - GATE_WAIT_TAIL_BYTES);
+  const fd = openSync(transcriptPath, 'r');
+  let text;
+  try {
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, size - start, start);
+    text = buf.toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= (start > 0 ? 1 : 0); i--) {
+    let row;
+    try { row = JSON.parse(lines[i]); } catch { continue; }
+    const content = row && row.message && row.message.content;
+    if (row.type === 'user' && !row.isMeta) {
+      const human = typeof content === 'string'
+        || (Array.isArray(content) && content.some(b => b && b.type !== 'tool_result'));
+      if (human) return false;
+    } else if (row.type === 'assistant' && Array.isArray(content)) {
+      if (content.some(b => b && b.type === 'text' && GATE_OPEN_TEXT_RE.test(String(b.text || '')))) return true;
+    }
+  }
+  return false;
+}
+
 // ─── 레포 허용 목록 (#969) ───
 // 다른 가드의 비활성 플래그와 무관하게 돈다. 판정하지 못하면(목록 파일 깨짐 등) 통과시키되 사실을 알린다.
 {
