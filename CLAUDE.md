@@ -269,9 +269,9 @@ main ────────────────●─────
   ```bash
   bash scripts/selftest-worktree-cleanup.sh
   ```
-- [ ] **`scripts/lab-repo-create.sh` 를 고쳤으면 자체 점검을 실행한다.** 머지 뒤 head 브랜치 자동 삭제가 빠져도 레포는 만들어져, 머지된 브랜치가 쌓이기 전까지 신호가 없다.
+- [ ] **`scripts/experiment-repo-create.sh` 를 고쳤으면 자체 점검을 실행한다.** 머지 뒤 head 브랜치 자동 삭제가 빠져도 레포는 만들어져, 머지된 브랜치가 쌓이기 전까지 신호가 없다.
   ```bash
-  bash scripts/selftest-lab-repo-create.sh
+  bash scripts/selftest-experiment-repo-create.sh
   ```
 - [ ] **`skills/whiteboard/open.sh` 를 고쳤으면 자체 점검을 실행한다.** Orca 분기는 Orca 안에서만 돌아, 무너지면 판이 두 브라우저에 열리거나 탭이 쌓여도 신호가 없다.
   ```bash
@@ -366,7 +366,7 @@ main ────────────────●─────
 
 위임할 때는 결과 요약만 메인 컨텍스트에 반영한다.
 
-`agents/infra-lab-operator.md` 의 "결과가 사용자에게 보이지 않으니 호출자가 즉시 전달한다" 안내는 하네스 동작 사실이므로 유지한다.
+`agents/infra-experiment-operator.md` 의 "결과가 사용자에게 보이지 않으니 호출자가 즉시 전달한다" 안내는 하네스 동작 사실이므로 유지한다.
 
 ### 스킬 변경 규칙
 
