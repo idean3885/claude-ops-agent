@@ -5,7 +5,8 @@ import PasswordsKeychain
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store: CredentialStore = KeychainCredentialStore()
+    private let keychainStore = KeychainCredentialStore()
+    private var store: CredentialStore { keychainStore }
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var outsideClickMonitor: Any?
@@ -29,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 목록에 올리고 macOS 의 안내 대화상자를 띄운다. 이미 켜져 있으면 아무것도 띄우지 않는다.
         _ = Accessibility.isTrusted(prompt: true)
 
+        // 다른 프로그램에 「항상 허용」 등으로 넓어진 항목은 시작할 때 이 앱 하나 · 암호 요구로 되돌린다 (ADR-0051).
+        repairWidenedAccess()
         picker = PickerController(store: store)
         let status = hotKey.register { [weak self] in self?.picker?.open() }
         AppLog.result("hotkey-register", host: nil, code: LogCode(status: status))
@@ -77,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 팝오버를 열 때마다 목록 · 권한 상태 · 플러그인 설치본의 버전을 새로 읽는다. 등록 윈도우의 저장 · 삭제는 다음 열기에 보인다.
     private func refreshPopoverModel() {
+        repairWidenedAccess()
         popoverModel.accessibilityTrusted = Accessibility.isTrusted(prompt: false)
         popoverModel.update = updateState == .idle ? AppUpdater.check() : nil
         do {
@@ -84,6 +88,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             AppLog.result("list", host: nil, code: LogCode(error: error))
             popoverModel.hosts = .unreadable
+        }
+    }
+
+    /// 접근 목록이 넓어진 항목을 되돌리고, 되돌린 것이 있으면 팝오버에 남긴다. 다음 되돌림이 없으면 문구를 그대로 둔다.
+    private func repairWidenedAccess() {
+        do {
+            let repaired = try keychainStore.repairWidenedAccess()
+            for host in repaired { AppLog.result("access-repair", host: host, code: "repaired") }
+            if !repaired.isEmpty {
+                let names = repaired.map(\.value).joined(separator: ", ")
+                popoverModel.accessNotice = "다른 프로그램의 접근을 막고 되돌림: \(names)"
+            }
+        } catch {
+            AppLog.result("access-repair", host: nil, code: LogCode(error: error))
+            popoverModel.accessNotice = "접근 목록을 점검하지 못함"
         }
     }
 

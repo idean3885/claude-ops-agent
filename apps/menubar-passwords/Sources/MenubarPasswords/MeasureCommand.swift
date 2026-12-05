@@ -14,6 +14,8 @@ enum MeasureCommand {
         case "--measure-put": return withHost(arguments, run: put)
         case "--measure-get": return withHost(arguments, run: get)
         case "--measure-delete": return withHost(arguments, run: delete)
+        case "--measure-acl": return withHost(arguments, run: acl)
+        case "--measure-watch-dialog": return watchDialog(arguments)
         case "--measure-hotkey": return hotkey()
         case "--check-accessibility": return checkAccessibility()
         default: return nil
@@ -63,6 +65,50 @@ enum MeasureCommand {
             print("delete host=\(host.value) result=\(LogCode(error: error).text)")
             return 1
         }
+    }
+
+    private static func acl(_ host: HostName) -> Int32 {
+        do {
+            guard let state = try KeychainCredentialStore().accessState(host: host) else {
+                print("acl host=\(host.value) decrypt-apps=none passphrase=none result=not-found")
+                return 2
+            }
+            print("acl host=\(host.value) decrypt-apps=\(state.trustedApplications) passphrase=\(state.requiresPassphrase) result=ok")
+            return 0
+        } catch {
+            print("acl host=\(host.value) decrypt-apps=none passphrase=none result=\(LogCode(error: error).text)")
+            return 1
+        }
+    }
+
+    /// 실측용. 지정한 프로세스가 끝날 때까지(최대 120초) 0.25초마다 화면의 윈도우 목록을 보고,
+    /// 키체인 확인 대화상자를 그리는 프로세스(SecurityAgent)의 윈도우가 있었는지 낸다.
+    /// 윈도우 소유자 이름과 크기만 읽는다(제목 · 내용은 읽지 않아 화면 기록 권한이 필요 없다).
+    private static func watchDialog(_ arguments: [String]) -> Int32 {
+        guard arguments.count == 3, let pid = Int32(arguments[2]), pid > 0 else {
+            print("usage: \(arguments[0]) --measure-watch-dialog <pid>")
+            return 64
+        }
+        let started = Date()
+        var seenSamples = 0
+        var firstSeen: Double?
+        var maxHeight = 0.0
+        while kill(pid, 0) == 0, Date().timeIntervalSince(started) < 120 {
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            let dialogs = windows.filter { ($0[kCGWindowOwnerName as String] as? String) == "SecurityAgent" }
+            if !dialogs.isEmpty {
+                seenSamples += 1
+                if firstSeen == nil { firstSeen = Date().timeIntervalSince(started) }
+                for dialog in dialogs {
+                    let bounds = dialog[kCGWindowBounds as String] as? [String: Any]
+                    maxHeight = max(maxHeight, (bounds?["Height"] as? Double) ?? 0)
+                }
+            }
+            usleep(250_000)
+        }
+        let first = firstSeen.map { String(format: "%.1f", $0) } ?? "-"
+        print("dialog seen=\(seenSamples > 0) samples=\(seenSamples) first=\(first) max-height=\(Int(maxHeight))")
+        return 0
     }
 
     /// 권한 요청 윈도우를 띄우지 않고 현재 상태만 낸다. 켜져 있으면 0, 아니면 1.
