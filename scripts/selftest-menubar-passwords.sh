@@ -95,6 +95,34 @@ else
   fail "버전 불일치: VERSION=$VER CHANGELOG=$TOP 번들=$BUNDLE_VER"
 fi
 
+# 7. 스크립트 문법과 업데이트 명령의 실행 권한. 업데이트 버튼은 update.command 를 터미널 창으로 연다.
+SYNTAX_ERRORS=""
+for script in "$PKG"/scripts/*.sh "$PKG"/scripts/*.command; do
+  bash -n "$script" 2>/dev/null || SYNTAX_ERRORS="$SYNTAX_ERRORS $(basename "$script")"
+done
+if [ -z "$SYNTAX_ERRORS" ] && [ -x "$PKG/scripts/update.command" ]; then
+  ok "스크립트 문법 · update.command 실행 권한"
+else
+  fail "스크립트 문법 오류:${SYNTAX_ERRORS:- 없음} · update.command 실행 권한 $( [ -x "$PKG/scripts/update.command" ] && echo 있음 || echo 없음)"
+fi
+
+# 8. 앱은 자식 프로세스를 띄우지 않는다. 자식은 앱의 손쉬운 사용 권한을 물려받으므로 업데이트 명령도 터미널(launchd)로 연다.
+SPAWN="$(grep -rnE --include='*.swift' '\bposix_spawn|\bProcess[[:space:]]*(\(|\.[[:space:]]*(run|launchedProcess)\b)|\bNSTask\b|\bfork[[:space:]]*\(|\bexec[lv]p?e?[[:space:]]*\(|(^|[^.A-Za-z_])system[[:space:]]*\(' "$SOURCES" || true)"
+if [ -z "$SPAWN" ]; then
+  ok "앱이 자식 프로세스를 띄우지 않음"
+else
+  fail "자식 프로세스 생성:"; echo "$SPAWN"
+fi
+
+# 9. 빌드 산출물(번들 · 컴파일 캐시)의 기본 자리는 플러그인 설치본 밖이다. 업데이트의 출처 대조가 설치본 안 산출물을 보지 않기 때문이다.
+BUILD_SH="$ROOT/apps/menubar-passwords/scripts/build.sh"
+if grep -qF 'DIST="${MENUBAR_APP_DIST:-$HOME/Library/Caches/MenubarPasswords/dist}"' "$BUILD_SH" \
+  && [ "$(grep -c -- '--scratch-path "$SCRATCH"' "$BUILD_SH")" -eq 2 ]; then
+  ok "빌드 산출물 기본 자리가 설치본 밖"
+else
+  fail "build.sh 의 번들 · 컴파일 캐시 기본 자리가 설치본 밖이 아니다"
+fi
+
 echo "---"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
