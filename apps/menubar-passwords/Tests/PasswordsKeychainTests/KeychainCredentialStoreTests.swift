@@ -115,19 +115,39 @@ final class KeychainCredentialStoreTests: XCTestCase {
         try addWideItem(wide, password: fixtureValue(9))
         XCTAssertEqual(try store.accessState(host: wide)?.trustedApplications, 2)
 
-        XCTAssertEqual(try store.repairWidenedAccess(), [wide])
+        XCTAssertEqual(try store.repairWidenedAccess(), .init(widened: [wide], upgraded: []))
         XCTAssertEqual(try store.accessState(host: wide), .init(trustedApplications: 1, requiresPassphrase: true))
         XCTAssertEqual(try store.get(host: wide)?.password, fixtureValue(9))
-        XCTAssertEqual(try store.repairWidenedAccess(), [])
+        XCTAssertEqual(try store.list(), [intact, wide].sorted())
+        XCTAssertEqual(try store.repairWidenedAccess(), .init())
+    }
+
+    // 이전 버전(0.2.0)이 만든 항목은 이 앱 하나만 신뢰하지만 암호 요구가 없다. 경고 없이 암호 요구로 올린다.
+    func test_암호_요구만_빠진_이전_항목은_경고_없이_올린다() throws {
+        let key = try host("login.dev.example.com")
+        try addItem(key, password: fixtureValue(11), extraTrusted: nil)
+        XCTAssertEqual(try store.accessState(host: key), .init(trustedApplications: 1, requiresPassphrase: false))
+        XCTAssertEqual(try store.repairWidenedAccess(), .init(widened: [], upgraded: [key]))
+        XCTAssertEqual(try store.accessState(host: key), .init(trustedApplications: 1, requiresPassphrase: true))
+        XCTAssertEqual(try store.get(host: key)?.password, fixtureValue(11))
     }
 
     private func addWideItem(_ key: HostName, password: String) throws {
+        try addItem(key, password: password, extraTrusted: "/usr/bin/security")
+    }
+
+    /// 암호 요구 없이 신뢰 앱 목록만 정한 항목을 직접 넣는다(이전 버전 · 넓어진 항목 재현용).
+    private func addItem(_ key: HostName, password: String, extraTrusted: String?) throws {
         var own: SecTrustedApplication?
-        var other: SecTrustedApplication?
         XCTAssertEqual(SecTrustedApplicationCreateFromPath(nil, &own), errSecSuccess)
-        XCTAssertEqual(SecTrustedApplicationCreateFromPath("/usr/bin/security", &other), errSecSuccess)
+        var applications = [try XCTUnwrap(own)]
+        if let extraTrusted {
+            var other: SecTrustedApplication?
+            XCTAssertEqual(SecTrustedApplicationCreateFromPath(extraTrusted, &other), errSecSuccess)
+            applications.append(try XCTUnwrap(other))
+        }
         var wideAccess: SecAccess?
-        XCTAssertEqual(SecAccessCreate("wide" as CFString, [try XCTUnwrap(own), try XCTUnwrap(other)] as CFArray, &wideAccess), errSecSuccess)
+        XCTAssertEqual(SecAccessCreate("wide" as CFString, applications as CFArray, &wideAccess), errSecSuccess)
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: testService,

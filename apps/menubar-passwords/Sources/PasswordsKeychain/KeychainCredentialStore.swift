@@ -75,8 +75,18 @@ public final class KeychainCredentialStore: CredentialStore {
     public struct AccessState: Equatable {
         public let trustedApplications: Int
         public let requiresPassphrase: Bool
+        /// 신뢰 앱이 모두 이 앱 자신인가. 다른 프로그램이 들어갔으면 false.
+        public var trustsOnlySelf = true
         /// 이 앱 하나만 신뢰하고 암호를 요구하는 상태. 아니면 되돌릴 대상이다.
-        public var isSelfOnly: Bool { trustedApplications == 1 && requiresPassphrase }
+        public var isSelfOnly: Bool { trustedApplications == 1 && requiresPassphrase && trustsOnlySelf }
+        /// 다른 프로그램이 신뢰 목록에 들어간 상태(「항상 허용」 등). 암호 요구만 빠진 이전 버전 항목과 구분한다.
+        public var trustsOthers: Bool { trustedApplications != 1 || !trustsOnlySelf }
+    }
+
+    /// 되돌림 결과. widened 는 다른 프로그램이 들어가 있던 항목, upgraded 는 암호 요구만 빠져 있던 이전 버전 항목이다.
+    public struct RepairResult: Equatable {
+        public var widened: [HostName] = []
+        public var upgraded: [HostName] = []
     }
 
     /// 값을 복호화하지 않고 접근 목록만 읽는다. 항목이 없으면 nil.
@@ -93,7 +103,12 @@ public final class KeychainCredentialStore: CredentialStore {
         var access: SecAccess?
         try check(SecKeychainItemCopyAccess(item as! SecKeychainItem, &access), "acl-access")
         guard let access else { throw KeychainError(operation: "acl-access", status: errSecParam) }
+        var ownApp: SecTrustedApplication?
+        try check(SecTrustedApplicationCreateFromPath(nil, &ownApp), "trusted-app")
+        var ownData: CFData?
+        if let ownApp { _ = SecTrustedApplicationCopyData(ownApp, &ownData) }
         var count = 0
+        var onlySelf = true
         var passphrase = true
         let acls = try decryptACLs(access)
         if acls.isEmpty { passphrase = false }
@@ -104,22 +119,46 @@ public final class KeychainCredentialStore: CredentialStore {
             try check(SecACLCopyContents(acl, &applications, &description, &selector), "acl-contents")
             guard let applications else { return AccessState(trustedApplications: -1, requiresPassphrase: false) }
             count += CFArrayGetCount(applications)
+            for case let application as SecTrustedApplication in (applications as [AnyObject]) {
+                var data: CFData?
+                _ = SecTrustedApplicationCopyData(application, &data)
+                if data == nil || ownData == nil || !CFEqual(data, ownData) { onlySelf = false }
+            }
             if !Self.requiresPassphrase(selector) { passphrase = false }
         }
-        return AccessState(trustedApplications: count, requiresPassphrase: passphrase)
+        return AccessState(trustedApplications: count, requiresPassphrase: passphrase, trustsOnlySelf: onlySelf)
     }
 
-    /// 접근 목록이 「이 앱 하나 · 암호 요구」가 아닌 항목을 같은 값으로 다시 만들어 되돌린다. 되돌린 호스트를 돌려준다.
-    /// 이 앱은 신뢰 목록에 있으므로 값을 읽을 때 확인을 묻지 않는다.
-    public func repairWidenedAccess() throws -> [HostName] {
-        var repaired: [HostName] = []
+    /// 접근 목록이 「이 앱 하나 · 암호 요구」가 아닌 항목을 같은 값으로 다시 만들어 되돌린다.
+    /// 값이 사라지지 않게, 새 접근 목록으로 임시 계정에 먼저 추가한 뒤 옛 항목을 지우고 계정 이름을 바꾼다.
+    /// 추가가 실패하면 옛 항목이 그대로 남는다.
+    public func repairWidenedAccess() throws -> RepairResult {
+        var result = RepairResult()
         for host in try list() {
             guard let state = try accessState(host: host), !state.isSelfOnly else { continue }
             guard let entry = try get(host: host) else { continue }
-            try put(entry)
-            repaired.append(host)
+            try replaceKeepingValue(entry)
+            if state.trustsOthers { result.widened.append(host) } else { result.upgraded.append(host) }
         }
-        return repaired
+        return result
+    }
+
+    private func replaceKeepingValue(_ entry: CredentialEntry) throws {
+        let temporary = entry.host.value + ".repair"
+        var attributes = baseAttributes()
+        attributes[kSecAttrAccount as String] = temporary
+        attributes[kSecAttrLabel as String] = "\(service) \(entry.host.value)"
+        attributes[kSecValueData as String] = try entry.payloadJSON()
+        attributes[kSecAttrAccess as String] = try selfOnlyAccess(label: "\(service) \(entry.host.value)")
+        if let keychain { attributes[kSecUseKeychain as String] = keychain }
+        var stale = baseQuery()
+        stale[kSecAttrAccount as String] = temporary
+        _ = SecItemDelete(stale as CFDictionary)
+        try check(SecItemAdd(attributes as CFDictionary, nil), "repair-add")
+        try delete(host: entry.host)
+        var renamed = baseQuery()
+        renamed[kSecAttrAccount as String] = temporary
+        try check(SecItemUpdate(renamed as CFDictionary, [kSecAttrAccount as String: entry.host.value] as CFDictionary), "repair-rename")
     }
 
     private func baseAttributes() -> [String: Any] {
