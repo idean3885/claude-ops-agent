@@ -91,20 +91,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 접근 목록이 넓어진 항목을 되돌리고, 되돌린 것이 있으면 팝오버에 남긴다. 다음 되돌림이 없으면 문구를 그대로 둔다.
+    /// 접근 목록을 점검해 되돌린다. 다른 프로그램이 들어가 있던 항목만 팝오버에 경고하고, 암호 요구만 빠진 이전 버전 항목은 로그만 남긴다.
+    /// 점검 실패 경고는 다음 점검이 성공하면 지운다. 되돌림 경고는 앱을 끌 때까지 남긴다.
     private func repairWidenedAccess() {
         do {
-            let repaired = try keychainStore.repairWidenedAccess()
-            for host in repaired { AppLog.result("access-repair", host: host, code: "repaired") }
-            if !repaired.isEmpty {
-                let names = repaired.map(\.value).joined(separator: ", ")
+            let result = try keychainStore.repairWidenedAccess()
+            for host in result.widened { AppLog.result("access-repair", host: host, code: "widened") }
+            for host in result.upgraded { AppLog.result("access-repair", host: host, code: "upgraded") }
+            if !result.widened.isEmpty {
+                let names = result.widened.map(\.value).joined(separator: ", ")
                 popoverModel.accessNotice = "다른 프로그램의 접근을 막고 되돌림: \(names)"
+            } else if popoverModel.accessNotice == Self.repairFailedNotice {
+                popoverModel.accessNotice = nil
             }
         } catch {
             AppLog.result("access-repair", host: nil, code: LogCode(error: error))
-            popoverModel.accessNotice = "접근 목록을 점검하지 못함"
+            popoverModel.accessNotice = Self.repairFailedNotice
         }
     }
+
+    private static let repairFailedNotice = "접근 목록을 점검하지 못함"
 
     private func openRegister() {
         closePanel()

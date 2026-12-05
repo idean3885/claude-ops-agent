@@ -157,7 +157,7 @@ check "모두 커밋됐으면 잔여 줄을 내지 않는다" test -z "$(grep '�
 rm -rf "$(dirname "$WC")" "$TR" "$HOME/.claude/ops-agent/wrap-repos.local.json"
 
 OUT=$(run_hook "세션 마무리")
-check "판결 전 열림 상태 조회 단계를 주입한다 (#1390)" grep -q '열림 상태와 본문(기다리는 조건 · 푸는 사람)을 트래커에서 조회' <<<"$OUT"
+check "판결 전 열림 상태 · 본문 조회 단계를 주입한다 (#1390 · #1393)" grep -q '열림 상태와 본문(기다리는 조건 · 푸는 사람)을 트래커에서 조회' <<<"$OUT"
 check "판결 값에 대기 종결이 있다 (#1393)" grep -q '「종결」 · 「대기 종결」 · 「미종결」' <<<"$OUT"
 
 echo "$PASS/$((PASS+FAIL)) 통과"
