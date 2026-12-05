@@ -32,3 +32,7 @@ Thumbs.db
 # Python 캐시 (metrics 카운터 실행 시 생성)
 __pycache__/
 *.pyc
+
+# 상단 바 암호 앱 빌드 산출물 (SwiftPM 빌드 · 조립한 .app 번들)
+apps/menubar-passwords/.build/
+apps/menubar-passwords/dist/

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# apps/menubar-passwords 셀프테스트 (ADR-0051).
+#
+# 테스트 · 하드닝 런타임 서명 · 값 로그 금지 · 클립보드 금지를 한 번에 본다.
+# 서명이 runtime 을 잃거나 값이 로그 호출에 들어가도 앱은 그대로 동작해 신호가 없다.
+#   bash scripts/selftest-menubar-passwords.sh
+#   MENUBAR_APP_PKG=<패키지 경로>  다른 사본을 검사할 때(검출력 확인용)
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PKG="${MENUBAR_APP_PKG:-$ROOT/apps/menubar-passwords}"
+SOURCES="$PKG/Sources"
+DIST="$(mktemp -d)"
+trap 'rm -rf "$DIST"' EXIT
+
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); echo "OK   $1"; }
+fail() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
+
+# 1. 단위 테스트 (정규화 · 정확 일치 · 앞 앱 대조 · 마스킹 · 임시 키체인 왕복)
+TEST_LOG="$DIST/swift-test.log"
+if (cd "$PKG" && swift test >"$TEST_LOG" 2>&1); then ok "swift test"; else fail "swift test"; fi
+grep -E "Executed [0-9]+ tests|error:|failed" "$TEST_LOG" | tail -3
+
+# 2. 애드혹 서명으로 번들 빌드 (build.sh 의 서명 검증 포함)
+APP="$DIST/MenubarPasswords.app"
+if MENUBAR_APP_SIGN_ID=- MENUBAR_APP_DIST="$DIST" bash "$PKG/scripts/build.sh" >/dev/null 2>&1; then
+  ok "build.sh (애드혹)"
+else
+  fail "build.sh (애드혹)"
+fi
+
+# 3. 하드닝 런타임 플래그 (build.sh 와 따로 본다)
+# 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 codesign 이 SIGPIPE 로 끝나 pipefail 에 걸린다
+SIGN_DETAILS="$( [ -d "$APP" ] && codesign -d --verbose=4 "$APP" 2>&1 )"
+if printf '%s\n' "$SIGN_DETAILS" | grep -Eq '^CodeDirectory .*flags=.*runtime'; then
+  ok "서명 runtime 플래그"
+else
+  fail "서명 runtime 플래그"
+fi
+
+# 4. 아이디 · 암호 변수가 로그 호출 인자에 들어가지 않는다 (한 줄 단위 검사)
+LOG_CALL='(\b(print|debugPrint|dump|NSLog|os_log)|\b[A-Za-z_]*(logger|Logger|log|Log)(\([^)]*\))?\.[a-z]+)[[:space:]]*\('
+VIOLATIONS="$(grep -rnE --include='*.swift' "$LOG_CALL" "$SOURCES" | grep -iE "$LOG_CALL.*\b[A-Za-z_.]*(password|username)" || true)"
+if [ -z "$VIOLATIONS" ]; then
+  ok "로그 호출에 아이디 · 암호 없음"
+else
+  fail "로그 호출에 아이디 · 암호:"; echo "$VIOLATIONS"
+fi
+
+# 4b. 앱 로그 통로를 허용 목록으로 고정한다. 문자열 값을 받는 통로가 하나라도 더해지면
+#     아이디 · 암호를 넘겨도 컴파일이 통과하므로, 통로의 모양을 센다.
+#     - AppLog.swift 의 func 는 result 하나(static · 자유 함수 · 접근 수식어 무관)이고 인자는 StaticString · HostName? · LogCode 다
+#     - LogCode 의 생성자는 정해진 넷(접근 수식어 포함해 그대로)이고 text 는 let 이다
+#     - Sources 어디에도 AppLog · LogCode 의 extension 이 없다
+#     - Logger 는 AppLog.swift 에 한 번, os_log · NSLog 는 0번이고 AppLog.swift 밖에서는 셋 다 쓰지 않는다
+#     - AppLog.result 호출의 host 인자는 nil 이나 이미 정규화된 변수 host 뿐이다(여러 줄 호출 포함)
+APPLOG="$SOURCES/MenubarPasswords/AppLog.swift"
+FUNCS="$(grep -cE '(^|[^A-Za-z_])func[[:space:]]' "$APPLOG" || true)"
+INITS="$(grep -E '^[[:space:]]*([a-z]+[[:space:]]+)*init[?!]?[[:space:]]*\(' "$APPLOG" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ \{.*$//' | sort | tr '\n' '|')"
+EXPECTED_INITS='init(_ outcome: KeyTyper.Outcome)|init(error: Error)|init(status: OSStatus)|init(stringLiteral value: StaticString)|'
+EXTENSIONS="$(grep -rnE --include='*.swift' 'extension[[:space:]]+(AppLog|LogCode)\b' "$SOURCES" || true)"
+LOGGER_IN="$(grep -cE '\bLogger[[:space:]]*\(' "$APPLOG" || true)"
+RAW_IN="$(grep -cE '\b(os_log|NSLog)[[:space:]]*\(' "$APPLOG" || true)"
+OUTSIDE="$(grep -rnE --include='*.swift' '\bLogger[[:space:]]*\(|\bos_log[[:space:]]*\(|\bNSLog[[:space:]]*\(' "$SOURCES" | grep -v '/AppLog.swift:' || true)"
+CALLS_TOTAL="$(cat "$SOURCES"/MenubarPasswords/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(/g; print $n')"
+CALLS_OK="$(cat "$SOURCES"/MenubarPasswords/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(\s*"[^"]*"\s*,\s*host:\s*(?:nil|host)\s*,/g; print $n')"
+if [ "$FUNCS" = "1" ] \
+  && grep -Eq 'static func result\(_ action: StaticString, host: HostName\?, code: LogCode\)' "$APPLOG" \
+  && [ "$INITS" = "$EXPECTED_INITS" ] \
+  && grep -Eq '^[[:space:]]*let text: String' "$APPLOG" && ! grep -Eq '\bvar text\b' "$APPLOG" \
+  && ! grep -q 'ExpressibleByStringInterpolation' "$APPLOG" \
+  && [ -z "$EXTENSIONS" ] && [ "$LOGGER_IN" = "1" ] && [ "$RAW_IN" = "0" ] && [ -z "$OUTSIDE" ] \
+  && [ "$CALLS_TOTAL" -gt 0 ] && [ "$CALLS_TOTAL" = "$CALLS_OK" ]; then
+  ok "앱 로그 통로가 허용 목록과 같음"
+else
+  fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL"; echo "$EXTENSIONS$OUTSIDE"
+fi
+
+# 5. 클립보드를 쓰지 않는다
+PASTEBOARD="$(grep -rn --include='*.swift' 'NSPasteboard' "$SOURCES" || true)"
+if [ -z "$PASTEBOARD" ]; then
+  ok "NSPasteboard 0건"
+else
+  fail "NSPasteboard 사용:"; echo "$PASTEBOARD"
+fi
+
+echo "---"
+echo "PASS=$PASS FAIL=$FAIL"
+[ "$FAIL" -eq 0 ]
