@@ -99,6 +99,47 @@ final class KeychainCredentialStoreTests: XCTestCase {
         try assertOnlyOwnTrusted(key)
     }
 
+    // 다른 프로그램의 대화상자는 키체인 암호를 요구해야 한다. 클릭 한 번(화면을 조작하는 에이전트 포함)으로 허용되지 않게 한다.
+    func test_새_항목은_이_앱만_신뢰하고_다른_프로그램에는_암호를_요구한다() throws {
+        let key = try host("login.dev.example.com")
+        XCTAssertNil(try store.accessState(host: key))
+        try store.put(CredentialEntry(host: key, username: "u", password: fixtureValue(8)))
+        XCTAssertEqual(try store.accessState(host: key), .init(trustedApplications: 1, requiresPassphrase: true))
+    }
+
+    // 「항상 허용」으로 다른 프로그램이 신뢰 목록에 들어간 항목은 앱이 같은 값으로 다시 만들어 이 앱 하나로 되돌린다.
+    func test_넓어진_접근_목록은_되돌리고_값은_그대로다() throws {
+        let wide = try host("login.dev.example.com")
+        let intact = try host("auth.dev.example.com")
+        try store.put(CredentialEntry(host: intact, username: "u", password: fixtureValue(10)))
+        try addWideItem(wide, password: fixtureValue(9))
+        XCTAssertEqual(try store.accessState(host: wide)?.trustedApplications, 2)
+
+        XCTAssertEqual(try store.repairWidenedAccess(), [wide])
+        XCTAssertEqual(try store.accessState(host: wide), .init(trustedApplications: 1, requiresPassphrase: true))
+        XCTAssertEqual(try store.get(host: wide)?.password, fixtureValue(9))
+        XCTAssertEqual(try store.repairWidenedAccess(), [])
+    }
+
+    private func addWideItem(_ key: HostName, password: String) throws {
+        var own: SecTrustedApplication?
+        var other: SecTrustedApplication?
+        XCTAssertEqual(SecTrustedApplicationCreateFromPath(nil, &own), errSecSuccess)
+        XCTAssertEqual(SecTrustedApplicationCreateFromPath("/usr/bin/security", &other), errSecSuccess)
+        var wideAccess: SecAccess?
+        XCTAssertEqual(SecAccessCreate("wide" as CFString, [try XCTUnwrap(own), try XCTUnwrap(other)] as CFArray, &wideAccess), errSecSuccess)
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: testService,
+            kSecAttrAccount as String: key.value,
+            kSecValueData as String: try CredentialEntry(host: key, username: "u", password: password).payloadJSON(),
+            kSecAttrAccess as String: try XCTUnwrap(wideAccess),
+            kSecUseKeychain as String: keychain!,
+            kSecUseDataProtectionKeychain as String: false,
+        ]
+        XCTAssertEqual(SecItemAdd(attributes as CFDictionary, nil), errSecSuccess)
+    }
+
     private func assertOnlyOwnTrusted(_ key: HostName, file: StaticString = #filePath, line: UInt = #line) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
