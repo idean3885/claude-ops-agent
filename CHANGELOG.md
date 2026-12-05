@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Changed
+* **BREAKING** 「랩」을 「실험」으로 바꾼다. 스킬 infra-lab → infra-experiment, 에이전트 infra-lab-operator → infra-experiment-operator, 스크립트 lab-repo-create.sh → experiment-repo-create.sh 로 이름을 바꾸고 옛 이름은 별칭 없이 제거한다. 표준 용어에 「실험」을 등재한다 (#1384)
+
 ## [9.101.1] - 2026-12-04
 
 ### Changed

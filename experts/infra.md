@@ -30,4 +30,4 @@
 | 실험이 질문에 답하도록 설계됐는가 (손실 · 가설 · 비교군 · 측정 방법) | [실험](experiment.md) |
 | 접근 범위·자격·노출 경계 | 보안 |
 | 인덱스·제약·DDL 적용 비용 | DBA |
-| 구성을 만들고 부하를 올리는 실행 | [`infra-lab`](../skills/infra-lab/SKILL.md) 과 `infra-lab-operator` |
+| 구성을 만들고 부하를 올리는 실행 | [`infra-experiment`](../skills/infra-experiment/SKILL.md) 와 `infra-experiment-operator` |
