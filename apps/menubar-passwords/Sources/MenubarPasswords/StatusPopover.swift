@@ -1,0 +1,199 @@
+import AppKit
+import PasswordsCore
+import SwiftUI
+
+/// 상단 바 팝오버가 보여 주는 상태. 값(아이디 · 암호)은 담지 않고 호스트 이름과 권한 상태만 담는다.
+final class StatusPopoverModel: ObservableObject {
+    enum HostList {
+        case loaded([HostName])
+        case unreadable
+    }
+
+    @Published var hosts: HostList = .loaded([])
+    @Published var accessibilityTrusted = false
+}
+
+/// 팝오버의 버튼이 부르는 동작. 실제 처리는 AppDelegate 가 맡는다.
+struct StatusPopoverActions {
+    let openRegister: () -> Void
+    let delete: (HostName) -> Void
+    let openAccessibilitySettings: () -> Void
+    let quit: () -> Void
+}
+
+struct StatusPopoverView: View {
+    @ObservedObject var model: StatusPopoverModel
+    let actions: StatusPopoverActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            hotKeyCard
+            hostsCard
+            accessibilityCard
+            footer
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.6)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "key.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("MenubarPasswords")
+                    .font(.headline)
+                Text("서브도메인별 웹 로그인 암호를 단축키로 입력")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var hotKeyCard: some View {
+        GlassCard {
+            HStack {
+                Text("입력")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("⌃⌥⌘L")
+                    .font(.system(.body, design: .rounded).weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.quaternary))
+            }
+            Text("Return 암호 · Shift-Return 아이디+Tab+암호")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private var hostsCard: some View {
+        GlassCard {
+            Text(hostsTitle)
+                .font(.subheadline.weight(.semibold))
+            hostsBody
+        }
+    }
+
+    private var hostsTitle: String {
+        switch model.hosts {
+        case .loaded(let hosts): return "등록된 호스트 \(hosts.count)개"
+        case .unreadable: return "등록된 호스트"
+        }
+    }
+
+    @ViewBuilder
+    private var hostsBody: some View {
+        switch model.hosts {
+        case .unreadable:
+            Text("목록을 읽지 못했습니다")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        case .loaded(let hosts) where hosts.isEmpty:
+            Text("아직 없습니다")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        case .loaded(let hosts):
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(hosts, id: \.self) { host in
+                        HostRow(host: host, delete: actions.delete)
+                    }
+                }
+            }
+            .frame(maxHeight: 160)
+            .fixedSize(horizontal: false, vertical: hosts.count <= 6)
+        }
+    }
+
+    private var accessibilityCard: some View {
+        GlassCard {
+            HStack {
+                Circle()
+                    .fill(model.accessibilityTrusted ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text("손쉬운 사용")
+                    .font(.subheadline.weight(.semibold))
+                Text(model.accessibilityTrusted ? "켜짐" : "꺼짐")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                if !model.accessibilityTrusted {
+                    Button("설정 열기", action: actions.openAccessibilitySettings)
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Button("항목 등록…", action: actions.openRegister)
+                Spacer()
+                Button("종료", action: actions.quit)
+                    .keyboardShortcut("q", modifiers: .command)
+            }
+            // 버전 줄. 새 버전 안내 · 업데이트 버튼은 이 자리에 더한다(후속 이슈).
+            Text("버전 \(Self.appVersion)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+    }
+}
+
+private struct HostRow: View {
+    let host: HostName
+    let delete: (HostName) -> Void
+
+    var body: some View {
+        HStack {
+            Text(host.value)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Button {
+                delete(host)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("삭제")
+        }
+    }
+}
+
+/// 반투명 재질 카드. 모서리 12, 안쪽 여백 12, 옅은 테두리.
+private struct GlassCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            content
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+}
