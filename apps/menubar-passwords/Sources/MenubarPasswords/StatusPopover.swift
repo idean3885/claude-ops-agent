@@ -11,6 +11,10 @@ final class StatusPopoverModel: ObservableObject {
 
     @Published var hosts: HostList = .loaded([])
     @Published var accessibilityTrusted = false
+    /// 플러그인 설치본이 더 높을 때만 있다. 있으면 버전 줄이 업데이트 버튼이 된다.
+    @Published var update: AppUpdate?
+    /// 업데이트 버튼을 누른 뒤의 결과(대조 중 · 시작함 · 하지 않음과 사유). 있으면 버전 줄 자리에 보인다.
+    @Published var updateNotice: String?
 }
 
 /// 팝오버의 버튼이 부르는 동작. 실제 처리는 AppDelegate 가 맡는다.
@@ -18,6 +22,7 @@ struct StatusPopoverActions {
     let openRegister: () -> Void
     let delete: (HostName) -> Void
     let openAccessibilitySettings: () -> Void
+    let update: () -> Void
     let quit: () -> Void
 }
 
@@ -144,17 +149,23 @@ struct StatusPopoverView: View {
                 Button("종료", action: actions.quit)
                     .keyboardShortcut("q", modifiers: .command)
             }
-            // 버전 줄. 새 버전 안내 · 업데이트 버튼은 이 자리에 더한다(후속 이슈).
-            Text("버전 \(Self.appVersion)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            versionLine
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 2)
     }
 
-    private static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+    /// 버전 줄 자리. 업데이트 결과가 있으면 그 문구, 없으면 「버전 X」. 설치본이 더 높으면 「X → Y 업데이트」 버튼을 함께 둔다.
+    private var versionLine: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(model.updateNotice ?? "버전 \(AppUpdater.installedVersion ?? "-")")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if let update = model.update {
+                Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
+                    .controlSize(.small)
+            }
+        }
     }
 }
 

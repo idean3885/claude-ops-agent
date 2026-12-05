@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var registerWindow: RegisterWindowController?
     private var picker: PickerController?
     private let hotKey = GlobalHotKey()
+    /// 업데이트 버튼의 진행. 대조 중 · 실행 뒤에는 버튼을 다시 내지 않는다.
+    private enum UpdateState { case idle, verifying, launched }
+    private var updateState = UpdateState.idle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -38,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openRegister: { [weak self] in self?.openRegister() },
             delete: { [weak self] host in self?.delete(host: host) },
             openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
+            update: { [weak self] in self?.launchUpdate() },
             quit: { NSApp.terminate(nil) }
         )
         let panel = StatusPanel(rootView: StatusPopoverView(model: popoverModel, actions: actions))
@@ -71,9 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 팝오버를 열 때마다 목록과 권한 상태를 새로 읽는다. 등록 윈도우의 저장 · 삭제는 다음 열기에 보인다.
+    /// 팝오버를 열 때마다 목록 · 권한 상태 · 플러그인 설치본의 버전을 새로 읽는다. 등록 윈도우의 저장 · 삭제는 다음 열기에 보인다.
     private func refreshPopoverModel() {
         popoverModel.accessibilityTrusted = Accessibility.isTrusted(prompt: false)
+        popoverModel.update = updateState == .idle ? AppUpdater.check() : nil
         do {
             popoverModel.hosts = .loaded(try store.list())
         } catch {
@@ -99,6 +104,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         refreshPopoverModel()
     }
+
+    /// 출처를 릴리스와 대조한 뒤 맞을 때만 업데이트 명령을 터미널 창으로 연다. 결과는 버전 줄 자리에 보인다.
+    /// 업데이트 명령이 이 앱을 종료하고 새 앱을 띄우므로, 띄운 뒤에는 다시 띄우지 않는다.
+    private func launchUpdate() {
+        guard updateState == .idle else { return }
+        updateState = .verifying
+        popoverModel.update = nil
+        popoverModel.updateNotice = "릴리스와 출처를 대조하는 중"
+        AppUpdater.verifyAndLaunch { [weak self] outcome, code in
+            self?.finishUpdate(outcome)
+            AppLog.result("update", host: nil, code: code)
+        }
+    }
+
+    private func finishUpdate(_ outcome: AppUpdater.Outcome) {
+        switch outcome {
+        case .started(let date):
+            updateState = .launched
+            popoverModel.updateNotice = "업데이트 시작함 \(Self.clockFormatter.string(from: date)) · 결과는 터미널 창에 · 서명 확인 1회가 뜬다"
+        case .sourceDiffers:
+            updateState = .idle
+            popoverModel.updateNotice = "출처가 릴리스와 달라 업데이트하지 않음"
+        case .releaseUnverified:
+            updateState = .idle
+            popoverModel.updateNotice = "릴리스를 확인하지 못해 업데이트하지 않음"
+        case .terminalUnavailable:
+            updateState = .idle
+            popoverModel.updateNotice = "터미널을 열지 못해 업데이트하지 않음"
+        }
+        popoverModel.update = updateState == .idle ? AppUpdater.check() : nil
+    }
+
+    private static let clockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
 
     private func openAccessibilitySettings() {
         closePanel()

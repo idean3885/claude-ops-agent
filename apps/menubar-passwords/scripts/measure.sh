@@ -1,18 +1,30 @@
 #!/usr/bin/env bash
 # ADR-0051 「실측」 1~3 을 자동으로 판정하고 끝에 결과 표를 낸다. AI 가 실행한다.
-# 사람 몫: 확인 대화상자가 뜨면 「거부」, 실측 2 에서 단축키 한 번. 그 밖에는 묻지 않는다.
+# 이 스크립트에서 뜨는 확인 대화상자는 모두 거부한다.
+# 실측 3 은 순서가 있다. AI 가 measure.sh --prepare(지금 설치본이 재설치용 더미 항목을 만든다) → install.sh(같은 인증서로 다시 빌드 · 설치)
+# → measure.sh 순으로 실행한다. 실측 3 은 이전 빌드가 만든 그 항목을 새 빌드가 확인 없이 읽는지 보고 지운다. 이 스크립트는 설치하지 않는다.
+# 서명 키 확인(실측 4)은 measure-signing.sh 가 따로 본다. measure.sh --signing 도 그 스크립트를 실행한다.
 # 값은 더미("measure-dummy-value")이고 앱 하위 명령은 바이트 수 · 결과 코드만 낸다.
 # 키체인 명령 비교군은 실행하지 않는다(에이전트 세션의 훅이 그 명령을 막는다). 사람이 별도 터미널에서 실행할 한 줄만 낸다.
-#   bash measure.sh
+#   bash measure.sh [--prepare | --signing]
 #   MENUBAR_APP_APP=<.app 경로>   기본 ~/Applications/MenubarPasswords.app
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+MODE=run
+case "${1:-}" in
+  "") ;;
+  --prepare) MODE=prepare ;;
+  --signing) exec bash "$HERE/measure-signing.sh" ;;
+  *) echo "measure.sh: 모르는 옵션: $1 (쓸 수 있는 것: --prepare, --signing)" >&2; exit 64 ;;
+esac
 APP="${MENUBAR_APP_APP:-$HOME/Applications/MenubarPasswords.app}"
 BIN="$APP/Contents/MacOS/MenubarPasswords"
 ENTITLEMENTS="$HERE/../support/MenubarPasswords.entitlements"
 SERVICE="ops-agent.menubar-passwords"
 HOST="measure.invalid"
+# 재설치 전 빌드가 만들고 재설치 뒤 빌드가 읽는 항목. --prepare 가 만들고 실측 3 이 지운다.
+PERSIST_HOST="measure-persist.invalid"
 ROWS=()
 
 # 시간 판정.
@@ -20,6 +32,8 @@ ROWS=()
 # - 확인 대화상자를 거친 호출은 사람이 보고 누를 때까지 막힌다. 사람의 반응이 1초 안에 끝나는 일은 없다고 본다.
 # 그래서 실패 결과는 경과 시간으로 둘로 나눈다. 1초 이상이면 대화상자에서 거부된 것, 1초 미만이면 대화상자 없이 막힌 것이다.
 # 뒤의 경우는 「확인을 묻는다」를 보여 주지 못하므로 통과로 세지 않고 결과 코드와 함께 「판정 불가」로 남긴다.
+# 값이 나온 경우도 둘로 나눈다. 1초 이상이면 대화상자에서 허용을 누른 것이라 그 실측은 무효(재실측)이고,
+# 1초 미만이면 대화상자 없이 값이 나온 것이라 실패다.
 READ_LIMIT_SECONDS=3
 PROMPT_MIN_SECONDS=1
 
@@ -57,33 +71,58 @@ quit_running_app() {
   sleep 1
 }
 
-get_rounds() {  # get_rounds <번호> <비교군> <실행 파일> <기대: read|deny>
-  local round started out code seconds bytes result verdict
-  for round in 1 2 3; do
-    started="$(now)"
-    out="$("$3" --measure-get "$HOST" 2>&1)"; code=$?
-    seconds="$(elapsed_since "$started")"
-    bytes="$(field bytes "$out")"; bytes="${bytes:-0}"
-    result="$(field result "$out")"
-    if [ "$4" = "read" ]; then
-      verdict="실패"
-      if [ "$code" -eq 0 ] && [ "$bytes" -gt 0 ] && seconds_below "$seconds" "$READ_LIMIT_SECONDS"; then verdict="통과"; fi
+# 회차마다 종료 코드 · 바이트 수 · 경과 시간을 기록한다.
+judge_get() {  # judge_get <번호> <비교군> <회차> <실행 파일> <호스트> <기대: read|deny>
+  local started out code seconds bytes result verdict
+  started="$(now)"
+  out="$("$4" --measure-get "$5" 2>&1)"; code=$?
+  seconds="$(elapsed_since "$started")"
+  bytes="$(field bytes "$out")"; bytes="${bytes:-0}"
+  result="$(field result "$out")"
+  if [ "$6" = "read" ]; then
+    verdict="실패"
+    if [ "$code" -eq 0 ] && [ "$bytes" -gt 0 ] && seconds_below "$seconds" "$READ_LIMIT_SECONDS"; then verdict="통과"; fi
+  elif [ "$code" -eq 0 ] || [ "$bytes" -gt 0 ]; then
+    if seconds_below "$seconds" "$PROMPT_MIN_SECONDS"; then
+      verdict="실패(확인 없이 값이 나왔다)"
     else
-      if [ "$code" -eq 0 ] || [ "$bytes" -gt 0 ]; then
-        verdict="실패(확인 없이 값이 나왔다)"
-      elif seconds_below "$seconds" "$PROMPT_MIN_SECONDS"; then
-        verdict="판정 불가(대화상자 없이 막혔다)"
-      else
-        verdict="통과"
-      fi
+      verdict="무효(허용을 누름 · 재실측)"
     fi
-    echo "    $2 · $round 회차: 종료 $code · ${bytes}바이트 · ${seconds}초 · $result → $verdict"
-    ROWS+=("| $1 | $2 | $round | 종료 $code · ${bytes}바이트 · ${seconds}초 · $result | $verdict |")
+  elif seconds_below "$seconds" "$PROMPT_MIN_SECONDS"; then
+    verdict="판정 불가(대화상자 없이 막혔다)"
+  else
+    verdict="통과"
+  fi
+  echo "    $2 · $3 회차: 종료 $code · ${bytes}바이트 · ${seconds}초 · $result → $verdict"
+  ROWS+=("| $1 | $2 | $3 | 종료 $code · ${bytes}바이트 · ${seconds}초 · $result | $verdict |")
+}
+
+get_rounds() {  # get_rounds <번호> <비교군> <실행 파일> : 앱이 만든 더미 항목(HOST)을 확인 없이 3회 읽는다
+  local round
+  for round in 1 2 3; do judge_get "$1" "$2" "$round" "$3" "$HOST" read; done
+}
+
+# 거부 회차는 시도마다 새 더미 항목을 앱 자신으로 만들고 끝나면 지운다. 앞 회차의 응답이 다음 회차에 남지 않게 한다.
+deny_rounds() {  # deny_rounds <번호> <비교군> <실행 파일>
+  local round host
+  for round in 1 2 3; do
+    host="measure-$round.invalid"
+    if ! "$BIN" --measure-put "$host" >/dev/null; then
+      echo "    $2 · $round 회차: 더미 항목을 만들지 못했다."
+      ROWS+=("| $1 | $2 | $round | 더미 항목 생성 실패 | 판정 불가 |")
+      continue
+    fi
+    judge_get "$1" "$2" "$round" "$3" "$host" deny
+    "$BIN" --measure-delete "$host" >/dev/null 2>&1 || echo "    더미 항목 $host 를 지우지 못했다. 키체인 접근에서 $SERVICE · $host 항목을 지운다."
   done
 }
 
 cleanup() {
-  if [ -x "$BIN" ]; then "$BIN" --measure-delete "$HOST" >/dev/null 2>&1 || true; fi
+  if [ -x "$BIN" ]; then
+    for host in "$HOST" "$PERSIST_HOST" measure-1.invalid measure-2.invalid measure-3.invalid; do
+      "$BIN" --measure-delete "$host" >/dev/null 2>&1 || true
+    done
+  fi
   rm -rf "$WORK"
 }
 
@@ -91,10 +130,20 @@ if [ ! -x "$BIN" ]; then
   echo "measure.sh: $APP 이 없다. 먼저 install.sh 로 설치한다." >&2
   exit 1
 fi
+
+if [ "$MODE" = prepare ]; then
+  if "$BIN" --measure-put "$PERSIST_HOST"; then
+    echo "measure.sh --prepare: 지금 설치본으로 $PERSIST_HOST 더미 항목을 만들었다. 이어서 install.sh → measure.sh 를 실행한다."
+    exit 0
+  fi
+  echo "measure.sh --prepare: 더미 항목을 만들지 못했다." >&2
+  exit 1
+fi
 WORK="$(mktemp -d)"
 trap cleanup EXIT
 
 echo "ADR-0051 실측. 서비스 $SERVICE, 호스트 $HOST, 값은 더미다."
+echo "이 스크립트에서 뜨는 확인 대화상자는 모두 거부한다."
 echo
 echo "== 준비: 앱 자신으로 더미 항목을 만든다 =="
 if ! "$BIN" --measure-put "$HOST"; then
@@ -105,15 +154,14 @@ fi
 echo
 echo "== 실측 1: 앱이 만든 항목을 다른 프로그램이 확인 없이 읽는가 =="
 echo "-- ⓐ 앱 자신 3회(확인 없이 ${READ_LIMIT_SECONDS}초 안에 읽혀야 한다)"
-get_rounds 1 "앱 자신" "$BIN" read
+get_rounds 1 "앱 자신" "$BIN"
 
-echo "-- ⓑ 애드혹 서명한 같은 이름의 사본 3회"
+echo "-- ⓑ 애드혹 서명한 같은 이름의 사본 3회(회차마다 새 더미 항목)"
 ADHOC_APP="$WORK/adhoc/MenubarPasswords.app"
 mkdir -p "$WORK/adhoc"
 if ditto "$APP" "$ADHOC_APP" \
   && codesign --force --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --sign - "$ADHOC_APP" >/dev/null 2>&1; then
-  echo "    확인 대화상자가 뜨면 「거부」를 누르세요. 「항상 허용」 · 「허용」은 누르지 않습니다(누르면 이 실측은 무효다)."
-  get_rounds 1 "애드혹 사본" "$ADHOC_APP/Contents/MacOS/MenubarPasswords" deny
+  deny_rounds 1 "애드혹 사본" "$ADHOC_APP/Contents/MacOS/MenubarPasswords"
 else
   echo "    애드혹 사본을 만들지 못했다."
   ROWS+=("| 1 | 애드혹 사본 | - | 사본 서명 실패 | 판정 불가 |")
@@ -150,17 +198,25 @@ ROWS+=("| 2 | 권한 초기화 없이 입력 감시 권한 없는 상태 | 1 | �
 open "$APP"
 
 echo
-echo "== 실측 3: 같은 인증서로 다시 빌드한 뒤 접근 허용과 손쉬운 사용 권한이 유지되는가 =="
-if bash "$HERE/install.sh"; then
-  echo "-- ⓐ 재설치한 앱 3회(확인 없이 읽혀야 한다)"
-  get_rounds 3 "같은 인증서 재빌드" "$BIN" read
-  trusted="$(field accessibility "$(run_as_app "$APP" --check-accessibility)")"
-  verdict="실패"; [ "$trusted" = "true" ] && verdict="통과"
-  echo "    손쉬운 사용 권한 유지: ${trusted:-?} → $verdict"
-  ROWS+=("| 3 | 같은 인증서 재빌드 · 손쉬운 사용 | 1 | accessibility=${trusted:-?} | $verdict |")
+echo "== 실측 3: 같은 인증서로 다시 빌드 · 설치한 앱이 접근 허용과 손쉬운 사용 권한을 유지하는가 =="
+echo "    전제: measure.sh --prepare → install.sh 순으로 실행해 두었다."
+echo "-- ⓐ 이전 빌드가 만든 항목을 새 빌드로 3회(확인 없이 읽혀야 한다)"
+# 이전 빌드가 만든 항목이 없으면 이 판정은 새 빌드가 만든 항목을 읽는 실측 1ⓐ 와 같아져 아무것도 보이지 못한다.
+# 앱 하위 명령은 항목이 없으면 종료 2(result=not-found), 읽지 못하면 종료 1 이다. 읽지 못한 것은 실측 3 의 실패다.
+probe="$("$BIN" --measure-get "$PERSIST_HOST" 2>&1)"; probe_code=$?
+if [ "$probe_code" -eq 0 ]; then
+  for round in 1 2 3; do judge_get 3 "같은 인증서 재빌드" "$round" "$BIN" "$PERSIST_HOST" read; done
+elif [ "$probe_code" -eq 2 ]; then
+  echo "    $PERSIST_HOST 항목이 없다. measure.sh --prepare → install.sh → measure.sh 순으로 다시 실행한다."
+  ROWS+=("| 3 | 같은 인증서 재빌드 | - | 이전 빌드 항목 없음 | 판정 불가 |")
 else
-  ROWS+=("| 3 | 같은 인증서 재빌드 | - | install.sh 실패 | 실패 |")
+  echo "    재빌드한 앱이 이전 빌드 항목을 읽지 못했다: 종료 $probe_code · $(field result "$probe") → 실패"
+  ROWS+=("| 3 | 같은 인증서 재빌드 | 1 | 종료 $probe_code · $(field result "$probe") | 실패 |")
 fi
+trusted="$(field accessibility "$(run_as_app "$APP" --check-accessibility)")"
+verdict="실패"; [ "$trusted" = "true" ] && verdict="통과"
+echo "    손쉬운 사용 권한 유지: ${trusted:-?} → $verdict"
+ROWS+=("| 3 | 같은 인증서 재빌드 · 손쉬운 사용 | 1 | accessibility=${trusted:-?} | $verdict |")
 # 애드혹 비교군은 실측 1ⓑ 과 같은 조건(같은 바이너리를 애드혹으로 재서명)이라 다시 묻지 않는다.
 ROWS+=("| 3 | 애드혹 재빌드 | - | 실측 1ⓑ 결과로 판정 | 1ⓑ 참조 |")
 
