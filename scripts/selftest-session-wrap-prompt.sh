@@ -156,5 +156,8 @@ OUT=$(run_hook "세션 마무리" "sid-w" "$TR")
 check "모두 커밋됐으면 잔여 줄을 내지 않는다" test -z "$(grep '미커밋 잔여' <<<"$OUT")"
 rm -rf "$(dirname "$WC")" "$TR" "$HOME/.claude/ops-agent/wrap-repos.local.json"
 
+OUT=$(run_hook "세션 마무리")
+check "판결 전 열림 상태 조회 단계를 주입한다 (#1390)" grep -q '열림 상태를 트래커에서 조회' <<<"$OUT"
+
 echo "$PASS/$((PASS+FAIL)) 통과"
 [ "$FAIL" -eq 0 ]
