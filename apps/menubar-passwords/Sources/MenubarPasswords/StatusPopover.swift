@@ -10,6 +10,10 @@ final class StatusPopoverModel: ObservableObject {
     }
 
     @Published var hosts: HostList = .loaded([])
+    /// 회전을 시작해 새 암호가 보류 중인 호스트. 값은 담지 않는다 (#1422).
+    @Published var pending: Set<HostName> = []
+    /// 회전 동작의 결과 안내(복사함 · 확정함 · 실패). 호스트 이름만 담는다.
+    @Published var rotationNotice: String?
     @Published var accessibilityTrusted = false
     /// 플러그인 설치본이 더 높을 때만 있다. 있으면 버전 줄이 업데이트 버튼이 된다.
     @Published var update: AppUpdate?
@@ -23,6 +27,10 @@ final class StatusPopoverModel: ObservableObject {
 struct StatusPopoverActions {
     let openRegister: () -> Void
     let delete: (HostName) -> Void
+    let rotate: (HostName) -> Void
+    let copyPending: (HostName) -> Void
+    let confirm: (HostName) -> Void
+    let cancel: (HostName) -> Void
     let openAccessibilitySettings: () -> Void
     let update: () -> Void
     let quit: () -> Void
@@ -94,6 +102,12 @@ struct StatusPopoverView: View {
                     .foregroundColor(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let notice = model.rotationNotice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             hostsBody
         }
     }
@@ -120,7 +134,7 @@ struct StatusPopoverView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(hosts, id: \.self) { host in
-                        HostRow(host: host, delete: actions.delete)
+                        HostRow(host: host, isPending: model.pending.contains(host), actions: actions)
                     }
                 }
             }
@@ -177,25 +191,39 @@ struct StatusPopoverView: View {
     }
 }
 
+/// 호스트 한 줄. 보류 중이면 다시 복사 · 확정 · 취소, 아니면 회전 · 삭제를 보인다 (#1422).
 private struct HostRow: View {
     let host: HostName
-    let delete: (HostName) -> Void
+    let isPending: Bool
+    let actions: StatusPopoverActions
 
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(host.value)
                 .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer()
-            Button {
-                delete(host)
-            } label: {
-                Image(systemName: "trash")
+            if isPending {
+                Text("보류")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.orange)
             }
-            .buttonStyle(.borderless)
-            .help("삭제")
+            Spacer()
+            if isPending {
+                icon("doc.on.doc", help: "새 암호 다시 복사") { actions.copyPending(host) }
+                icon("checkmark.circle", help: "웹에서 바꿨으면 확정") { actions.confirm(host) }
+                icon("xmark.circle", help: "회전 취소 (지금 암호 유지)") { actions.cancel(host) }
+            } else {
+                icon("arrow.triangle.2.circlepath", help: "회전: 새 암호를 만들어 복사") { actions.rotate(host) }
+                icon("trash", help: "삭제") { actions.delete(host) }
+            }
         }
+    }
+
+    private func icon(_ name: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: name) }
+            .buttonStyle(.borderless)
+            .help(help)
     }
 }
 

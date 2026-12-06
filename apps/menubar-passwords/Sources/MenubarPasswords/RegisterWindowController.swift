@@ -4,12 +4,15 @@ import PasswordsCore
 /// 등록 윈도우. 값은 화면 입력으로만 받는다.
 final class RegisterWindowController: NSWindowController {
     private let store: CredentialStore
+    /// 저장한 뒤 부른다. 그 호스트의 회전 보류를 지운다 (#1422).
+    private let saved: (HostName) -> Void
     private let hostField = NSTextField()
     private let usernameField = NSTextField()
     private let secretField = NSSecureTextField()
 
-    init(store: CredentialStore) {
+    init(store: CredentialStore, saved: @escaping (HostName) -> Void) {
         self.store = store
+        self.saved = saved
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 170),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "항목 등록"
@@ -23,10 +26,14 @@ final class RegisterWindowController: NSWindowController {
 
     private func layout(in window: NSWindow) {
         hostField.placeholderString = "login.dev.example.com"
+        let generate = NSButton(title: "생성", target: self, action: #selector(generate))
+        generate.toolTip = "새 암호를 만들어 암호 칸과 클립보드에 넣는다 (60초 뒤 지움). 웹에서 바꾼 뒤 저장"
+        let secretRow = NSStackView(views: [secretField, generate])
+        secretRow.orientation = .horizontal
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "호스트"), hostField],
             [NSTextField(labelWithString: "아이디"), usernameField],
-            [NSTextField(labelWithString: "암호"), secretField],
+            [NSTextField(labelWithString: "암호"), secretRow],
         ])
         grid.column(at: 1).width = 260
         let save = NSButton(title: "저장", target: self, action: #selector(save))
@@ -36,6 +43,11 @@ final class RegisterWindowController: NSWindowController {
         stack.alignment = .trailing
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         window.contentView = stack
+    }
+
+    /// 처음 등록할 때도 새 암호를 앱이 만든다. 웹에서 바꾼 뒤 누르는 저장이 확정이다 (#1422).
+    @objc private func generate() {
+        secretField.stringValue = SecretClipboard.copyNewPassword()
     }
 
     @objc private func save() {
@@ -49,6 +61,7 @@ final class RegisterWindowController: NSWindowController {
         do {
             try store.put(CredentialEntry(host: host, username: usernameField.stringValue, password: secretField.stringValue))
             AppLog.result("put", host: host, code: "ok")
+            saved(host)
             hostField.stringValue = ""
             usernameField.stringValue = ""
             secretField.stringValue = ""

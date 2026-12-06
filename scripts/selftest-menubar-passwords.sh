@@ -77,12 +77,19 @@ else
   fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL"; echo "$EXTENSIONS$OUTSIDE"
 fi
 
-# 5. 클립보드를 쓰지 않는다
-PASTEBOARD="$(grep -rn --include='*.swift' 'NSPasteboard' "$SOURCES" || true)"
-if [ -z "$PASTEBOARD" ]; then
-  ok "NSPasteboard 0건"
+# 5. 클립보드는 앱이 생성한 새 암호를 넘기는 한 자리(SecretClipboard.swift)에서만 쓴다 (ADR-0051 예외, #1422).
+#    그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
+CLIP="$SOURCES/MenubarPasswords/SecretClipboard.swift"
+PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -v '/MenubarPasswords/SecretClipboard.swift$' || true)"
+CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CLIP" 2>/dev/null || true)"
+# 문자열을 받는 함수는 private 이어야 한다. 입구가 생성한 새 암호 · 보류 암호뿐이라, 입력한 암호를 넘길 길이 없다.
+CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
+if [ -z "$PASTEBOARD" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
+  && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
+  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ]; then
+  ok "클립보드는 생성한 새 암호 한 자리만 (숨김 표시 · 지움 · 읽기 없음)"
 else
-  fail "NSPasteboard 사용:"; echo "$PASTEBOARD"
+  fail "클립보드 사용이 예외 밖이다:"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN"
 fi
 
 # 6. 버전 원천은 VERSION 하나다. X.Y.Z 형식이고, CHANGELOG 맨 위 항목과 빌드한 번들의 버전이 같다.

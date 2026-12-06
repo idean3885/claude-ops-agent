@@ -41,6 +41,23 @@ final class KeychainCredentialStoreTests: XCTestCase {
         XCTAssertEqual(try store.list(), [])
     }
 
+    // 회전의 보류 칸은 같은 키체인의 다른 서비스 이름이다. 섞이면 확정 전의 새 암호가 단축키로 입력된다 (#1422).
+    func test_보류_칸은_본_항목과_섞이지_않고_확정하면_본_항목만_바뀐다() throws {
+        let pending = KeychainCredentialStore(keychain: keychain, service: testService + ".pending")
+        let target = try host("localhost:8443")
+        try store.put(CredentialEntry(host: target, username: "dummy-user", password: fixtureValue(1)))
+        let rotation = Rotation(current: store, pending: pending)
+
+        try rotation.start(host: target) { fixtureValue(2) }
+        XCTAssertEqual(try store.get(host: target)?.password, fixtureValue(1))
+        XCTAssertEqual(try store.list(), [target])
+        XCTAssertEqual(try pending.list(), [target])
+
+        try rotation.confirm(host: target)
+        XCTAssertEqual(try store.get(host: target)?.password, fixtureValue(2))
+        XCTAssertEqual(try pending.list(), [])
+    }
+
     // 회전: 같은 호스트로 다시 등록하면 새 값만 남아야 낡은 암호가 입력되지 않는다.
     func test_같은_호스트로_다시_등록하면_새_값으로_바뀌고_항목은_하나다() throws {
         let key = try host("login.dev.example.com")
