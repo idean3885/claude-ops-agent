@@ -74,7 +74,7 @@ final class RegisterWindowController: NSWindowController {
         case .containsWhitespace: return "공백이 있습니다."
         case .containsScheme: return "https:// 같은 스킴을 빼고 호스트 이름만 넣어 주세요."
         case .containsPath: return "경로(/ 뒤)를 빼고 호스트 이름만 넣어 주세요."
-        case .containsPort: return "포트(: 뒤)를 빼고 호스트 이름만 넣어 주세요."
+        case .invalidPort: return "포트는 호스트 이름 뒤에 :1~65535 로 하나만 붙여 주세요."
         case .invalidLabel: return "호스트 이름은 영문 · 숫자 · 하이픈을 점으로 이은 형태여야 합니다."
         case nil: return "알 수 없는 오류"
         }
