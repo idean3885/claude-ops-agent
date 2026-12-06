@@ -201,6 +201,39 @@ for (const [name, command, kits, needles] of HINT_CASES) {
   report(reason.includes(MARK) && !missing.length, name, `빠진 문구: ${missing.join(' · ')} / ${reason.slice(0, 200)}`);
 }
 
+// 개방 명령은 이 명령에 필요한 갈래와 지금 열린 갈래를 한 줄에 담는다 (#1418). `on` 은 열린 갈래를 대체하므로
+// 한쪽만 제시하면 앞 갈래가 닫혀 같은 명령이 다른 가드에 다시 막힌다.
+// [이름, 명령, 마커, 기대 판정, 들어 있어야 할 문구, 없어야 할 문구]
+const CARRY_CASES = [
+  ['범위 밖 쓰기 · 닫힘 → 긴급 갈래와 쓰기 갈래를 함께', `kubectl --kubeconfig ${KC_UNLISTED} patch cm x -n app -p '{}'`, null, 'deny',
+    ['on access-emergency,cluster-write'], []],
+  ['범위 밖 조회 · 쓰기 갈래 열림 → 열린 쓰기 갈래를 함께', `kubectl --kubeconfig ${KC_UNLISTED} get pods`, ['cluster-write'], 'deny',
+    ['on access-emergency,cluster-write'], []],
+  ['범위 밖 조회 · 닫힘 → 긴급 갈래만, 기본 15분 안내', `kubectl --kubeconfig ${KC_UNLISTED} get pods`, null, 'deny',
+    ['on access-emergency`', '기본 15분'], ['on access-emergency,']],
+  ['범위 밖 조회 · all 열림 → all 을 함께(all 은 긴급 갈래를 포함하지 않음)', `kubectl --kubeconfig ${KC_UNLISTED} get pods`, ['all'], 'deny',
+    ['on access-emergency,all`'], []],
+  ['범위 밖 조회 · unscoped 표시는 싣지 않음', `kubectl --kubeconfig ${KC_UNLISTED} get pods`, ['unscoped', 'cluster-write'], 'deny',
+    ['on access-emergency,cluster-write`'], ['unscoped']],
+  ['중지된 대상 · 쓰기 갈래 열림 → 개방 명령을 싣지 않음', 'mysql -h db-stopped.example.com -u u app', ['cluster-write'], 'deny',
+    ['중지된 대상'], ['action-gate-allow.sh']],
+  ['긴급 갈래 열림 · 범위 밖 쓰기 → 쓰기 갈래와 긴급 갈래를 함께', `kubectl --kubeconfig ${KC_UNLISTED} patch cm x -n app -p '{}'`, ['access-emergency'], 'gate',
+    ['on cluster-write,access-emergency'], []],
+  ['긴급 갈래 열림 · 범위 안 쓰기 → 긴급 갈래는 싣지 않음(#1327)', `kubectl --kubeconfig ${KC_SHARED} delete pod x -n app`, ['access-emergency'], 'gate',
+    ['on cluster-write\n'], ['access-emergency']],
+];
+for (const [name, command, marker, want, needles, absent] of CARRY_CASES) {
+  if (marker) writeMarker(marker); else clearMarker();
+  const reason = runHook('Bash', { command });
+  const got = classify(reason);
+  const cmdLine = reason.split('\n').find(l => l.includes('action-gate-allow.sh')) || '';
+  const missing = needles.filter(n => !(reason.includes(n)));
+  const extra = absent.filter(n => cmdLine.includes(n));
+  report(got === want && !missing.length && !extra.length, `갈래 함께 담기: ${name} (기대 ${want}, 결과 ${got})`,
+    `빠진 문구: ${missing.join(' · ')} / 남은 문구: ${extra.join(' · ')} / ${cmdLine}`);
+}
+clearMarker();
+
 // 긴급 갈래 개방 시간: 이 갈래만 열면 기본 15분, 다른 갈래와 함께면 30분. 개방 스크립트를 임시 HOME 에서 실행한다
 const TTL_CASES = [
   ['긴급 갈래만 → 15분', 'access-emergency', 15],

@@ -27,7 +27,10 @@ export const DENY_HEADER = '[ops-agent 접근 대상 허용 목록 · 차단]';
 export const EMERGENCY_SCOPE = 'access-emergency';
 const REGISTER_SCRIPT_RE = /(?:^|\/)access-targets[\w.-]*\.sh$/;
 const LIST_DISPLAY = '~/.claude/ops-agent/access-targets.local.json';
-const EMERGENCY_CMD = '`! bash ~/.claude/ops-agent/current/scripts/action-gate-allow.sh on access-emergency`';
+// 긴급 갈래 개방 명령. `on` 은 열려 있던 갈래를 대체하므로, 이 개방 뒤에도 필요한 갈래(지금 열린 갈래 ·
+// 같은 명령이 이어서 거칠 한시 권한 갈래)를 함께 싣는다. 따로 열면 앞 갈래가 닫혀 사람이 개방 명령을 다시 친다 (#1418).
+const emergencyCmd = (carry = []) =>
+  `\`! bash ~/.claude/ops-agent/current/scripts/action-gate-allow.sh on ${[EMERGENCY_SCOPE, ...carry.filter(s => s !== EMERGENCY_SCOPE)].join(',')}\``;
 
 const REASON_TEXT = { unlisted: '등록되지 않은 대상', outside: '허용 범위 밖', unscoped: '범위 미지정', stopped: '중지된 대상' };
 const KIND_TEXT = { kube: '클러스터', ssh: '원격 호스트', db: 'DB' };
@@ -100,13 +103,15 @@ export function findRegisterScripts(roots = toolkitRoots()) {
 }
 
 /** 차단 안내의 두 길: 등록 · 긴급 갈래. 설치된 등록 스크립트가 있으면 목록 파일 대신 그 명령을 안내한다. */
-export function registerHint(scripts = findRegisterScripts()) {
+export function registerHint(scripts = findRegisterScripts(), carry = []) {
   const register = scripts.length
     ? `사용자가 설치된 등록 명령으로 대상 · 범위를 등록합니다(인자는 그 스크립트 사용법을 따릅니다): ${scripts.map(p => `\`! bash ${tildePath(p)}\``).join(' · ')}`
     : `사용자가 목록 파일(${LIST_DISPLAY})에 대상 · 범위를 등록합니다. 어시스턴트는 그 파일을 쓰지 않고 조회만 합니다.`;
   return '두 길이 있고 실행은 사용자가 합니다. 어시스턴트는 아래를 제시하고 기다립니다.\n'
     + `  1. ${register}\n`
-    + `  2. 긴급 조회면 ${EMERGENCY_CMD} (기본 15분, all 에 포함되지 않습니다. 쓰기 · exec 는 기존 한시 권한 갈래를 따로 거칩니다)`;
+    + (carry.length
+      ? `  2. 긴급 조회면 ${emergencyCmd(carry)} (all 에 포함되지 않습니다. 이미 열린 갈래와 이 명령이 이어서 거칠 한시 권한 갈래(${carry.join(',')})를 함께 담아 이 한 줄로 모두 열립니다. 함께 열면 개방 시간은 30분입니다)`
+      : `  2. 긴급 조회면 ${emergencyCmd()} (기본 15분, all 에 포함되지 않습니다. 쓰기 · exec 는 기존 한시 권한 갈래를 따로 거칩니다)`);
 }
 
 /** 등록 스크립트(access-targets*.sh)를 조회(list) 밖의 인자로 실행하는 Bash 명령인지. */
@@ -475,12 +480,12 @@ export function stoppedDbViolation(list, host) {
 }
 
 /** 위반을 차단 안내로. */
-export function denyMessage(v) {
+export function denyMessage(v, carry = []) {
   if (v.reason === 'stopped') {
     return `${DENY_HEADER} ${KIND_TEXT[v.kind]} ${v.id}: ${REASON_TEXT.stopped}입니다 (${v.detail}).\n`
       + '꺼진 대상이라 실행하지 않습니다. 가동 중인 다른 환경이나 남아 있는 기록에서 같은 답을 얻는 차선책을 찾습니다. 대상이 다시 켜졌으면 목록의 stopped 를 지웁니다.\n';
   }
   return `${DENY_HEADER} ${KIND_TEXT[v.kind]} ${v.id}: ${REASON_TEXT[v.reason]}입니다 (${v.detail}).\n`
     + '등록되지 않은 대상과 허용 범위 밖은 조회도 작업 대상이 아닙니다. 요청이 정말 이 대상 · 범위를 가리키는지 사용자에게 확인합니다.\n'
-    + registerHint();
+    + registerHint(undefined, carry);
 }
