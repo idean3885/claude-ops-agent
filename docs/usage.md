@@ -45,7 +45,7 @@ claude plugin update ops-agent@ops-agent
 | PreToolUse | 머지·릴리즈·force push·클러스터 변경·리소스 삭제 | **사용자가 세션 허용을 켤 때까지 차단** |
 | PreToolUse | 기본 브랜치 직접 push, `reset --hard`·`clean -f`·`branch -D`·`update-ref -d`·`restore` | **사용자가 세션 허용을 켤 때까지 차단** |
 | PreToolUse | 커밋·push·PR 생성 직전, 그 세션이 플로우 가이드를 읽었는지 | 기록 (`metrics/flow-entry.jsonl`). 읽지 않은 세션의 PR 생성은 **차단** |
-| PreToolUse | 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, `gh api` 댓글 · 리뷰, 범위 안 md 를 담은 커밋, 오버레이 문서 도구) 직전, 그 세션이 기술 커뮤니케이션 전문가 판정을 거쳤는지 ([hooks-config](hooks-config.md#전문가-경유-지표)) | 기록 (`metrics/expert-route-YYYY-MM.jsonl`). 막지 않음 |
+| PreToolUse | 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, `gh api` 댓글 · 리뷰, 범위 안 md 를 미는 push, 오버레이 문서 도구) 직전, 그 세션이 기술 커뮤니케이션 전문가 판정을 거쳤는지 ([hooks-config](hooks-config.md#전문가-경유-지표)) | 기록 (`metrics/expert-route-YYYY-MM.jsonl`). 누락 · 인라인 · 마지막 판정 revise · hold 는 차단 |
 | PostToolUse | 문서 편집 후 표현·구조 위반 위치와 수치 | 알림 (마커 파일 있을 때만) |
 | PostToolUse | 스킬·지침·provider 문서 편집 시 `authoring`(AU1~AU8) 자가 점검 지시 | 알림 (경로로 읽는 쪽 판정) |
 | UserPromptSubmit | 자율 위임 문구(자율 진행 · 위임 · 게이트 오픈)를 받은 턴에 계획 · 권한 선취 절차(GATE 3 0단계) 주입 | 알림 (발동은 `metrics/autonomy-prompt.jsonl`, 세션 식별자 포함) |

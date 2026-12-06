@@ -1,37 +1,21 @@
 /**
- * commit-scope.mjs — 셸 명령 글자에서 「이 커밋에 무엇이 담기는가」를 읽는다.
+ * push-scope.mjs — 셸 명령 글자에서 「이 명령의 git push 가 무엇을 미는가」를 읽는다.
  *
- * 전문가 경유 지표(commit-md)가 쓴다 (pre-tool-use.mjs).
- * 낱말로만 나누면 리다이렉션(`2>&1` · `> f`) · 히어닥 · 파이프 · 명령 대체(`$(…)`) · `$'…'` · 붙여 쓴 값(`-m"a b"`)을
- * 경로 지정으로 잘못 읽어 범위가 엉뚱한 경로가 되고, 담긴 md 를 세지 못한다.
- * 대외비 커밋 검사는 이 해석을 쓰지 않는다(강화는 #1161).
- * 그래서 셸 인용 · 명령 대체 · 히어닥 · 리다이렉션을 따라 단순 명령 단위 낱말로 읽은 뒤 커밋 인자를 해석한다.
- *
- * 범위(scope): { rev: '--cached' | 'HEAD' | 'untracked', paths: [] }
- *   --cached   스테이징분
- *   HEAD       HEAD 대비 추적 파일(paths 가 있으면 그 경로)
- *   untracked  추적하지 않는 파일(같은 명령 앞의 `git add` 가 담을 수 있다)
+ * 전문가 경유 가드(push-md)가 쓴다 (pre-tool-use.mjs). 레포 문서의 판정 확인 시점은 push 다 (ADR-0043 결정 2).
+ * 낱말로만 나누면 리다이렉션(`2>&1` · `> f`) · 히어닥 · 파이프 · 명령 대체(`$(…)`) · `$'…'` 를
+ * 원격 · refspec 으로 잘못 읽는다. 그래서 셸 인용 · 명령 대체 · 히어닥 · 리다이렉션을 따라 단순 명령 단위 낱말로 읽은 뒤
+ * push 인자를 해석한다. 미는 커밋의 범위(원격 추적 브랜치 이후)는 git 을 읽는 호출자가 정한다.
  */
 
 // git 과 서브커맨드 사이 전역 옵션 중 값을 다음 낱말로 받는 것
 const GIT_GLOBAL_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix']);
-// git commit 인자 중 값을 받는 것 (git-commit(1)). `=` 로 붙이거나 다음 낱말로 받는다
-const COMMIT_VALUE_LONG = new Set(['message', 'file', 'author', 'date', 'template', 'reuse-message', 'reedit-message',
-  'fixup', 'squash', 'cleanup', 'trailer', 'pathspec-from-file']);
-// 값을 붙여서만 받는 긴 옵션(다음 낱말은 값이 아니다)
-const COMMIT_OPTIONAL_LONG = new Set(['untracked-files', 'gpg-sign']);
-// 값을 받지 않는 긴 옵션 (git-commit(1)). 여기에도 위에도 없는 긴 옵션(줄여 쓴 이름 · 새 옵션)은 다음 낱말이 값인지 경로인지 모른다
-const COMMIT_FLAG_LONG = new Set(['all', 'include', 'only', 'patch', 'interactive', 'amend', 'no-edit', 'edit', 'reset-author',
-  'short', 'branch', 'porcelain', 'long', 'null', 'signoff', 'no-signoff', 'verify', 'no-verify', 'allow-empty', 'allow-empty-message',
-  'no-post-rewrite', 'dry-run', 'status', 'no-status', 'no-gpg-sign', 'quiet', 'verbose', 'pathspec-file-nul']);
+// git push 인자 중 값을 다음 낱말로 받는 것 (git-push(1)). `--opt=값` 은 한 낱말이다
+const PUSH_VALUE_LONG = new Set(['repo', 'receive-pack', 'exec', 'push-option']);
+const PUSH_VALUE_SHORT = new Set(['o']);
+// 여러 ref 를 한꺼번에 미는 것. 미는 범위를 refspec 하나로 정하지 못한다
+const PUSH_MANY_LONG = new Set(['all', 'branches', 'mirror', 'tags']);
 // 다른 셸에 글자로 명령을 넘기는 것. `bash -c '…'` · `eval '…'` 안의 명령도 이 명령의 일이다
 const SHELL_NAMES = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
-// git add 경로가 파일 하나를 가리킨다고 볼 수 있는 꼴: 글롭 · 디렉토리 꼴이 아니고 이름에 확장자가 있다
-const isLiteralFile = p => !/^[:!]|[*?[\]]|\/$/.test(p) && /^[^.][^/]*\.[^./]+$/.test(p.replace(/^.*\//, ''));
-// 값을 받는 짧은 옵션. 같은 낱말 안에서 뒤 글자가 있으면 그것이 값이다(`-m"a b"` · `-mfix`)
-const COMMIT_VALUE_SHORT = new Set(['m', 'F', 'c', 'C', 't']);
-// 값을 붙여서만 받는 짧은 옵션
-const COMMIT_ATTACHED_SHORT = new Set(['S', 'u']);
 // 명령 앞에 붙어 다음 낱말이 실제 명령인 것
 const COMMAND_PREFIX = new Set(['sudo', 'env', 'command', 'exec', 'time', 'nohup']);
 
@@ -272,98 +256,58 @@ function stripPrefix(words) {
 }
 
 /**
- * 커밋 인자(commit 뒤 낱말)를 읽어 담길 범위를 낸다.
- * 인자대로의 범위를 내고, 글자로 범위를 확정하지 못하면(값을 모르는 경로 · pathspec 파일 · 앞선 git add) 넉넉한 범위를 낸다.
+ * push 인자(push 뒤 낱말)를 읽는다.
+ * { remote, refspecs: [{ src, dst }], many, noop, uncertain }
+ *   remote     첫 위치 인자(원격 이름 · 주소). 없으면 null
+ *   refspecs   그 뒤 위치 인자. `+` 는 걷는다. src 가 빈 것(`:dst`)은 지우기라 넣지 않는다
+ *   many       --all · --branches · --mirror · --tags 처럼 여러 ref 를 민다
+ *   noop       미는 커밋이 없다(--dry-run · --help · --delete)
+ *   uncertain  값을 글자로 모르는 원격 · refspec 이 있다
  */
-export function commitArgsScope(args, added) {
-  const add = addState(added);
-  const sawAdd = add.broad || add.paths.length > 0;
-  let all = false;
-  let include = false;
+export function pushArgs(args) {
+  let remote = null;
+  const refspecs = [];
+  let many = false;
+  let noop = false;
   let uncertain = false;
-  const paths = [];
+  let rest = false;
+  let deletes = 0;
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
     const t = w.text;
-    if (t === '--') {
-      for (const p of args.slice(i + 1)) {
-        if (p.dynamic) uncertain = true;
-        else paths.push(p.text);
-      }
-      break;
-    }
-    if (t.startsWith('--')) {
+    if (!rest && t === '--') { rest = true; continue; }
+    if (!rest && t.startsWith('--')) {
       const eq = t.indexOf('=');
       const name = t.slice(2, eq < 0 ? undefined : eq);
-      if (name === 'all') all = true;
-      else if (name === 'include') include = true;
-      else if (name === 'pathspec-from-file') { uncertain = true; if (eq < 0) i++; }
-      else if (COMMIT_VALUE_LONG.has(name) && eq < 0) i++;
-      else if (COMMIT_OPTIONAL_LONG.has(name)) { /* 붙여 쓴 값만 받는다 */ }
-      else if (!COMMIT_FLAG_LONG.has(name) && eq < 0 && i + 1 < args.length) uncertain = true;
+      if (name === 'dry-run' || name === 'help' || name === 'delete') noop = true;
+      else if (PUSH_MANY_LONG.has(name)) many = true;
+      else if (name === 'repo') {
+        const v = eq < 0 ? args[++i] : { text: t.slice(eq + 1), dynamic: w.dynamic };
+        if (!v || v.dynamic) uncertain = true; else remote = v.text;
+      } else if (PUSH_VALUE_LONG.has(name) && eq < 0) i++;
       continue;
     }
-    if (t.startsWith('-') && t.length > 1) {
+    if (!rest && t.startsWith('-') && t.length > 1) {
       for (let k = 1; k < t.length; k++) {
         const ch = t[k];
-        if (ch === 'a') all = true;
-        else if (ch === 'i') include = true;
-        else if (COMMIT_ATTACHED_SHORT.has(ch)) break;
-        else if (COMMIT_VALUE_SHORT.has(ch)) { if (k === t.length - 1) i++; break; }
+        if (ch === 'n' || ch === 'h' || ch === 'd') noop = true;
+        else if (PUSH_VALUE_SHORT.has(ch)) { if (k === t.length - 1) i++; break; }
       }
       continue;
     }
-    if (w.dynamic) { uncertain = true; continue; }
-    paths.push(t);
+    // 값을 모르는 낱말도 자리는 차지한다. 원격 자리면 그 뒤 낱말을 원격으로 읽지 않는다
+    if (w.dynamic) { uncertain = true; if (remote === null) remote = ''; continue; }
+    if (remote === null) { remote = t; continue; }
+    const spec = t.replace(/^\+/, '');
+    const colon = spec.indexOf(':');
+    const src = colon < 0 ? spec : spec.slice(0, colon);
+    const dst = colon < 0 ? spec : spec.slice(colon + 1);
+    if (!src) { deletes++; continue; }
+    refspecs.push({ src, dst: dst || src });
   }
-  let precise;
-  if (all) precise = [{ rev: 'HEAD', paths: [] }];
-  else if (paths.length) precise = include ? [{ rev: '--cached', paths: [] }, { rev: 'HEAD', paths }] : [{ rev: 'HEAD', paths }];
-  else precise = [{ rev: '--cached', paths: [] }];
-  if (uncertain || add.broad) {
-    return { scopes: broadScopes(sawAdd) };
-  }
-  if (add.paths.length) {
-    // 앞선 git add 가 파일 경로만 담으면 그 경로만 더 담긴다. 추적 파일 변경은 HEAD 대비, 새 md 는 추적하지 않는 파일로 본다
-    const scopes = [...precise];
-    if (!scopes.some(s => s.rev === '--cached' && !s.paths.length)) scopes.push({ rev: '--cached', paths: [] });
-    if (!all) scopes.push({ rev: 'HEAD', paths: add.paths });
-    const md = add.paths.filter(p => /\.md$/i.test(p));
-    if (md.length) scopes.push({ rev: 'untracked', paths: md });
-    return { scopes };
-  }
-  return { scopes: precise };
-}
-
-export function broadScopes(withUntracked) {
-  const s = [{ rev: '--cached', paths: [] }, { rev: 'HEAD', paths: [] }];
-  if (withUntracked) s.push({ rev: 'untracked', paths: [] });
-  return s;
-}
-
-// 앞선 git add 들이 담는 것. broad 면 무엇을 담는지 글자로 모른다. paths 는 파일 하나씩 가리키는 경로다
-function addState(added) {
-  if (!added) return { broad: false, paths: [] };
-  if (added === true) return { broad: true, paths: [] };
-  return added;
-}
-
-// git add 인자가 파일 경로만이면 그 경로 목록, 아니면(-A · -u · -p · 디렉토리 · 글롭 · 값을 모르는 경로) null
-function addLiteralPaths(args) {
-  const paths = [];
-  let rest = false;
-  for (const w of args) {
-    if (w.dynamic) return null;
-    const t = w.text;
-    if (!rest && t === '--') { rest = true; continue; }
-    if (!rest && t.startsWith('-')) {
-      if (['-v', '--verbose', '-f', '--force', '-N', '--intent-to-add'].includes(t)) continue;
-      return null;
-    }
-    if (!isLiteralFile(t)) return null;
-    paths.push(t.replace(/^\.\//, ''));
-  }
-  return paths.length ? paths : null;
+  // refspec 이 모두 지우기면 미는 커밋이 없다. refspec 이 없는 push(현재 브랜치)와 가른다
+  if (deletes && !refspecs.length) noop = true;
+  return { remote, refspecs, many, noop, uncertain };
 }
 
 // `bash -c '<글>'` · `eval <글>` 이 실행하는 글. 없거나 글자로 모르면 null
@@ -392,31 +336,28 @@ function flatten(cmds, depth = 0) {
 }
 
 /**
- * 명령에 든 커밋들. [{ start, scopes }] (명령 순서).
- * 셸로 읽지 못하면 null 이다. 호출자가 넉넉한 범위로 다룬다.
+ * 명령에 든 push 들. [{ start, dirs, remote, refspecs, many, noop, uncertain }] (명령 순서).
+ * dirs 는 git 전역 옵션 `-C` 의 값들(앞에서부터 차례로 푼다). 값을 글자로 모르면 uncertain 이다.
+ * 셸로 읽지 못하면 null 이다. 호출자가 범위를 모르는 push 로 다룬다.
  */
-export function analyzeCommits(command) {
+export function analyzePushes(command) {
   const cmds = shellSimpleCommands(command);
   if (!cmds) return null;
-  const commits = [];
-  let added = false;
+  const pushes = [];
   for (const cmd of flatten(cmds)) {
     const w = stripPrefix(cmd.words);
     if (!w.length || w[0].text.replace(/^.*\//, '') !== 'git') continue;
+    const dirs = [];
+    let dynamicDir = false;
     let k = 1;
     while (k < w.length && w[k].text.startsWith('-')) {
       const t = w[k].text;
+      if (t === '-C' && w[k + 1]) { if (w[k + 1].dynamic) dynamicDir = true; else dirs.push(w[k + 1].text); }
       k += GIT_GLOBAL_VALUE.has(t) ? 2 : 1;
     }
-    const sub = w[k] && w[k].text;
-    if (sub === 'add' || sub === 'stage') {
-      const paths = addLiteralPaths(w.slice(k + 1));
-      const prev = addState(added);
-      added = paths && !prev.broad ? { broad: false, paths: [...prev.paths, ...paths] } : true;
-      continue;
-    }
-    if (sub !== 'commit') continue;
-    commits.push({ start: cmd.start, ...commitArgsScope(w.slice(k + 1), added) });
+    if (!w[k] || w[k].text !== 'push') continue;
+    const parsed = pushArgs(w.slice(k + 1));
+    pushes.push({ start: cmd.start, dirs, ...parsed, uncertain: parsed.uncertain || dynamicDir });
   }
-  return commits;
+  return pushes;
 }
