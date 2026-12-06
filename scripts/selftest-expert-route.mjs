@@ -18,6 +18,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, appendFileSync, existsSy
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { bodyHash } from './body-hash.mjs';
+import { createHash } from 'crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hook = join(here, 'pre-tool-use.mjs');
@@ -58,6 +60,16 @@ const READ_WRITE_SKILL = (() => {
     syncResult(id, '[tech-comm-verdict: pass|revise|hold]\n반환 첫 줄 형식이다')];
 })();
 
+// 판정본 해시 표식 (#1402). 전문가가 판정한 본문마다 한 줄을 판정 표식 뒤에 둔다.
+const BODY_MD = '## 요약\n\n첫 줄\n둘째 줄\n셋째 줄\n';
+const bodyMarker = body => `[tech-comm-body: sha256=${bodyHash(body)}]`;
+const passFor = (...bodies) => ['[tech-comm-verdict: pass]', ...bodies.map(bodyMarker)].join('\n');
+// 기본 쓰기(PR_CREATE)가 올리는 body.md 를 판정한 pass
+const PASS = passFor(BODY_MD);
+
+// 거부 안내의 판정본 해시 안내 줄 (#1402). 모든 거부에 붙는다
+const HASH_GUIDE = '전문가에게 올릴 본문 파일을 판정받고, 판정 첫 줄 뒤에 [tech-comm-body: sha256=<값>] 줄을 남기게 합니다. 값은 node ~/.claude/ops-agent/current/scripts/body-hash.mjs <본문 파일> 이 냅니다.';
+
 let failed = 0;
 function check(name, cond, detail) {
   if (cond) { console.log(`ok   ${name}`); return; }
@@ -65,12 +77,19 @@ function check(name, cond, detail) {
   console.log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
+// 본문 파일은 임시 HOME(훅 프로세스 작업 위치)과 훅 입력의 작업 위치(work/my-repo) 둘 다에 둔다.
+// 판정본 대조는 훅 입력의 작업 위치 기준으로 읽고(#1402), 본문 줄 수 등 기존 판정은 훅 프로세스 작업 위치 기준이다
+function writeBoth(home, name, text) {
+  writeFileSync(join(home, name), text);
+  if (existsSync(join(home, 'work', 'my-repo'))) writeFileSync(join(home, 'work', 'my-repo', name), text);
+}
+
 function newHome() {
   const home = mkdtempSync(join(tmpdir(), 'expert-route-'));
   mkdirSync(join(home, 'work', 'my-repo'), { recursive: true });
-  writeFileSync(join(home, 'body.md'), '## 요약\n\n첫 줄\n둘째 줄\n셋째 줄\n');
+  writeBoth(home, 'body.md', BODY_MD);
   writeFileSync(join(home, 'work', 'my-repo', 'm.graphql'), 'mutation($id: ID!) { addComment(input: {subjectId: $id, body: "hi"}) { clientMutationId } }');
-  writeFileSync(join(home, 'review.json'), JSON.stringify({ body: '가\n나\n다', path: 'a.md', line: 1 }));
+  writeBoth(home, 'review.json', JSON.stringify({ body: '가\n나\n다', path: 'a.md', line: 1 }));
   return home;
 }
 
@@ -132,7 +151,7 @@ function scenario(name, lines, want, opts = {}) {
 scenario('흔적이 없으면 누락으로 막는다', [USER_PROMPT.replace(TC, '문서')],
   { verdict: 'missed', trace: 'none', surface: 'pr-create', stale: false, scope: 'self', blocked: true });
 scenario('전문가 호출 결과 첫 줄이 판정 표식이면 경유 (동기 결과)',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]\n결론: 보내도 됩니다')],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', PASS + '\n결론: 보내도 됩니다')],
   { verdict: 'via', trace: 'agent', stale: false, blocked: false });
 // revise · hold 는 경유로 세지 않는다. 전문가 파일 「반환 형식」대로 다시 판정받아 pass 여야 쓴다 (ADR-0043 열린 질문 둘째 항목의 결정)
 scenario('마지막 판정이 보류(hold)면 누락으로 막는다',
@@ -142,19 +161,19 @@ scenario('마지막 판정이 수정 필요(revise)면 누락으로 막는다',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]\n두 곳')],
   { verdict: 'missed', trace: 'agent', verdictValue: 'revise', blocked: true });
 scenario('revise 뒤 다시 판정받아 pass 면 경유',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]'), agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]'), agentCall('t2', TC_PROMPT), syncResult('t2', PASS)],
   { verdict: 'via', verdictValue: 'pass', blocked: false });
 scenario('pass 뒤 다시 받은 판정이 revise 면 마지막 판정을 따라 막는다',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]'), agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: revise]')],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', PASS), agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: revise]')],
   { verdict: 'missed', verdictValue: 'revise', blocked: true });
 scenario('백그라운드 호출은 완료 알림의 결과 첫 줄로 본다',
-  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agA'), notification('t1', '[tech-comm-verdict: pass]\n보내도 됩니다')],
+  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agA'), notification('t1', PASS + '\n보내도 됩니다')],
   { verdict: 'via', trace: 'agent' });
 scenario('결과를 넘김(SubagentHandback)으로 받으면 넘긴 보고의 첫 줄로 본다',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agB')), handback('agB', '[tech-comm-verdict: pass]\n결론')],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agB')), handback('agB', PASS + '\n결론')],
   { verdict: 'via', trace: 'agent' });
 scenario('백그라운드 호출 + 넘김 보고도 경유',
-  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agC'), notification('t1', delivered('agC').trim()), handback('agC', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agC'), notification('t1', delivered('agC').trim()), handback('agC', PASS)],
   { verdict: 'via', trace: 'agent' });
 scenario('전문가 호출이 표식 없이 끝나면 누락으로 막는다 (흔적은 agent)',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '결론: 좋습니다\n[tech-comm-verdict: pass]')],
@@ -163,24 +182,24 @@ scenario('표식 값이 셋 밖이면 판정이 아니다',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: maybe]')],
   { verdict: 'missed', trace: 'agent' });
 scenario('메인 텍스트의 표식은 세지 않는다 (호출 결과에 표식 없음)',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '결론만'), mainText('[tech-comm-verdict: pass]\n전문가 판정을 옮깁니다')],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', '결론만'), mainText(PASS + '\n전문가 판정을 옮깁니다')],
   { verdict: 'missed', trace: 'agent' });
 scenario('메인 텍스트에만 표식이 있으면 경유가 아니다',
-  [mainText('[tech-comm-verdict: pass]')],
+  [mainText(PASS)],
   { verdict: 'missed', trace: 'none' });
 scenario('다른 전문가 호출의 결과 표식은 세지 않는다',
-  [agentCall('t1', OTHER_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', OTHER_PROMPT), syncResult('t1', PASS)],
   { verdict: 'missed', trace: 'none' });
 // 후보 줄 필터(경로 · 표식 글자)를 통과하는 프롬프트여도 전문가 파일을 가리키지 않으면 전문가 호출이 아니다
 const MARKER_PROMPT = '당신은 리뷰어입니다. 반환 첫 줄에 [tech-comm-verdict: pass] 형식으로 판정을 쓰세요.';
 scenario('표식 형식을 프롬프트에 적은 다른 에이전트 결과는 세지 않는다',
-  [agentCall('t1', MARKER_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', MARKER_PROMPT), syncResult('t1', PASS)],
   { verdict: 'missed', trace: 'none' });
 scenario('표식 형식을 프롬프트에 적은 다른 에이전트의 백그라운드 결과도 세지 않는다',
-  [agentCall('t1', MARKER_PROMPT, true), launchResult('t1', 'agE'), notification('t1', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', MARKER_PROMPT, true), launchResult('t1', 'agE'), notification('t1', PASS)],
   { verdict: 'missed', trace: 'none' });
 scenario('다른 에이전트의 넘김 보고 표식은 세지 않는다',
-  [agentCall('t1', OTHER_PROMPT), syncResult('t1', delivered('agD')), handback('agD', '[tech-comm-verdict: pass]')],
+  [agentCall('t1', OTHER_PROMPT), syncResult('t1', delivered('agD')), handback('agD', PASS)],
   { verdict: 'missed', trace: 'none' });
 scenario('메인 세션이 전문가 파일을 직접 읽기만 하면 판정 불가(인라인)이고 누락과 같이 막는다',
   [READ_TC, mainText('판정: 통과')],
@@ -195,12 +214,12 @@ scenario('글 작성 스킬의 표식 틀(pass|revise|hold)은 판정이 아니�
   READ_WRITE_SKILL,
   { verdict: 'missed', trace: 'none' });
 scenario('경유 뒤 압축이 있었으면 afterCompact',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]'), COMPACT],
+  [agentCall('t1', TC_PROMPT), syncResult('t1', PASS), COMPACT],
   { verdict: 'via', afterCompact: true });
 scenario('대화 기록이 없으면 판정 불가, 기록만 한다', [], { verdict: 'unknown', reason: 'no-transcript', trace: 'none', blocked: false },
   { transcript: '/nonexistent/transcript.jsonl' });
 scenario('대화 기록 경로가 없는 호출(자체 점검 · 수동 실행)은 세지 않는다', [], null, { transcript: '' });
-scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
+scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t1', TC_PROMPT), syncResult('t1', PASS)],
   { verdict: 'unknown', reason: 'budget', blocked: false }, { env: { OPS_AGENT_HOOK_BUDGET_MS: '200' } });
 
 // ─── 직전 쓰기보다 앞선 흔적 ───
@@ -208,7 +227,7 @@ scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
-    writeFileSync(transcript, [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')].map(l => l + '\n').join(''));
+    writeFileSync(transcript, [agentCall('t1', TC_PROMPT), syncResult('t1', PASS)].map(l => l + '\n').join(''));
     runHook(home, { input: { command: PR_CREATE }, transcript });
     appendFileSync(transcript, mainText('PR 을 만들었습니다') + '\n');
     runHook(home, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
@@ -216,12 +235,12 @@ scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t
     check('첫 쓰기는 경유', recs[0] && recs[0].verdict === 'via' && recs[0].stale === false, JSON.stringify(recs[0]));
     check('직전 쓰기보다 앞선 판정만 있으면 누락 · stale 로 막는다', recs[1] && recs[1].verdict === 'missed' && recs[1].stale === true
       && recs[1].trace === 'agent' && recs[1].surface === 'pr-edit' && recs[1].blocked === true, JSON.stringify(recs[1]));
-    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: pass]')].map(l => l + '\n').join(''));
+    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', PASS)].map(l => l + '\n').join(''));
     runHook(home, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
     recs = records(home);
     check('새 판정 뒤 쓰기는 다시 경유 (이 가드가 막은 쓰기는 흔적을 소비하지 않았다)', recs[2] && recs[2].verdict === 'via' && recs[2].stale === false, JSON.stringify(recs[2]));
     // 다른 가드에 막힌 쓰기는 기록하지 않고 흔적도 소비하지 않는다
-    appendFileSync(transcript, [agentCall('t3', TC_PROMPT), syncResult('t3', '[tech-comm-verdict: pass]')].map(l => l + '\n').join(''));
+    appendFileSync(transcript, [agentCall('t3', TC_PROMPT), syncResult('t3', PASS)].map(l => l + '\n').join(''));
     const draftDenied = runHook(home, { input: { command: 'gh pr create --base main --title x --body-file body.md' }, transcript });
     check('뒤 가드(초안 PR)에 막힌 쓰기는 기록하지 않는다', /deny/.test(draftDenied.stdout || '') && records(home).length === 3, `${records(home).length}건`);
     runHook(home, { input: { command: PR_CREATE }, transcript });
@@ -266,7 +285,7 @@ function subagentCase(name, parentLines, ownLines, want) {
     rmSync(home, { recursive: true, force: true });
   }
 }
-const VIA = [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')];
+const VIA = [agentCall('t1', TC_PROMPT), syncResult('t1', PASS)];
 subagentCase('서브에이전트는 자기 기록의 흔적을 먼저 본다', [], VIA, { verdict: 'via', scope: 'self', agent: 'op1' });
 subagentCase('자기 기록에 흔적이 없으면 상위 기록을 본다', VIA, [mainText('PR 을 씁니다')], { verdict: 'via', scope: 'parent', agent: 'op1' });
 subagentCase('둘 다 없으면 자기 기록 기준 누락으로 막는다', [], [mainText('PR 을 씁니다')], { verdict: 'missed', scope: 'self', trace: 'none', blocked: true });
@@ -366,7 +385,7 @@ function repoCase(name, fn, opts = {}) {
   }
 }
 const denied = res => /"permissionDecision":"deny"/.test(res.stdout || '');
-const VIA2 = id => [agentCall(id, TC_PROMPT), syncResult(id, '[tech-comm-verdict: pass]')];
+const VIA2 = id => [agentCall(id, TC_PROMPT), syncResult(id, PASS)];
 
 repoCase('md + 코드 push', ({ home, transcript, r, add }) => {
   add(VIA);
@@ -410,8 +429,9 @@ repoCase('같은 판정 뒤 두 번째 push', ({ home, transcript, r, add }) => 
   let recs = records(home);
   check('판정 뒤 첫 push 는 경유', recs[0] && recs[0].verdict === 'via', JSON.stringify(recs[0]));
   check('같은 판정 뒤 두 번째 push 는 누락 · stale 로 막는다', recs[1] && recs[1].surface === 'push-md' && recs[1].verdict === 'missed' && recs[1].stale === true && recs[1].blocked === true && denied(res), JSON.stringify(recs[1]));
-  check('거부 사유는 머리 · 전문가를 서브에이전트로 부르라는 안내 한 줄 · 비활성을 담는다',
-    /\[ops-agent 전문가 경유 · 차단\]/.test(res.stdout) && /서브에이전트로 불러/.test(res.stdout) && /tech-comm-verdict: pass/.test(res.stdout) && /OPS_AGENT_EXPERT_ROUTE_DISABLE=1/.test(res.stdout), (res.stdout || '').slice(0, 300));
+  check('거부 사유는 머리 · 전문가를 서브에이전트로 부르라는 안내 한 줄 · 판정본 해시 안내 · 비활성을 담는다',
+    /\[ops-agent 전문가 경유 · 차단\]/.test(res.stdout) && /서브에이전트로 불러/.test(res.stdout) && /tech-comm-verdict: pass/.test(res.stdout)
+    && res.stdout.includes(HASH_GUIDE) && /OPS_AGENT_EXPERT_ROUTE_DISABLE=1/.test(res.stdout), (res.stdout || '').slice(0, 300));
   add(VIA2('t2'));
   const again = runHook(home, { input: { command: 'git push' }, transcript });
   recs = records(home);
@@ -553,7 +573,7 @@ repoCase('대외비 가드 끔', ({ home, transcript, r, add }) => {
   try {
     const transcript = join(home, 'proj', 'sess.jsonl');
     mkdirSync(join(home, 'proj', 'sess', 'subagents'), { recursive: true });
-    writeFileSync(transcript, VIA.map(l => l + '\n').join(''));
+    writeFileSync(transcript, [agentCall('t1', TC_PROMPT), syncResult('t1', passFor('x'))].map(l => l + '\n').join(''));
     writeFileSync(join(home, 'proj', 'sess', 'subagents', 'agent-op1.jsonl'), mainText('댓글을 씁니다') + '\n');
     const res = runHook(home, { input: { command: 'gh pr comment 3 -b x && gh issue comment 4 -b y' }, transcript, session: 'sess', agentId: 'op1' });
     const recs = records(home);
@@ -569,32 +589,32 @@ repoCase('대외비 가드 끔', ({ home, transcript, r, add }) => {
 scenario('결과 없는 알림 뒤의 전문가 알림을 본다',
   [agentCall('o1', OTHER_PROMPT, true), agentCall('t1', TC_PROMPT, true),
     line({ type: 'user', message: { role: 'user', content: '<task-notification>\n<tool-use-id>o1</tool-use-id>\n<status>killed</status>\n</task-notification>\n'
-      + notificationText('t1', '[tech-comm-verdict: pass]') } })],
+      + notificationText('t1', PASS) } })],
   { verdict: 'via', trace: 'agent' });
 scenario('보고 없는 넘김 틀 뒤의 전문가 넘김 틀을 본다',
   [agentCall('o1', OTHER_PROMPT), syncResult('o1', delivered('agO')), agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agT')),
-    line({ type: 'queue-operation', operation: 'remove', content: '<agent-message from="agO">\n안내만\n</agent-message>\n' + handbackFrame('agT', '[tech-comm-verdict: pass]') })],
+    line({ type: 'queue-operation', operation: 'remove', content: '<agent-message from="agO">\n안내만\n</agent-message>\n' + handbackFrame('agT', PASS) })],
   { verdict: 'via', trace: 'agent' });
 scenario('결과 없는 다른 알림이 뒤 전문가 알림의 결과를 가져가지 않는다(다른 호출 번호로 경유를 만들지 않는다)',
   [agentCall('t1', TC_PROMPT, true), agentCall('o1', OTHER_PROMPT, true),
     line({ type: 'user', message: { role: 'user', content: '<task-notification>\n<tool-use-id>t1</tool-use-id>\n<status>killed</status>\n</task-notification>\n'
-      + notificationText('o1', '[tech-comm-verdict: pass]') } })],
+      + notificationText('o1', PASS) } })],
   { verdict: 'missed', trace: 'agent' });
 
 // ─── 흔적 판정 보강 (주장 검증 1회 권장 4 · 사소 8 · 미결 14) ───
 scenario('경유와 직접 읽기가 함께 있으면 경유가 이긴다',
-  [READ_TC, agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
+  [READ_TC, agentCall('t1', TC_PROMPT), syncResult('t1', PASS)],
   { verdict: 'via', trace: 'agent' });
 scenario('완료 알림 여럿이 한 메시지에 오면 전문가 호출의 것을 본다',
   [agentCall('o1', OTHER_PROMPT, true), agentCall('t1', TC_PROMPT, true),
-    line({ type: 'user', message: { role: 'user', content: notificationText('o1', '다른 결과') + '\n' + notificationText('t1', '[tech-comm-verdict: pass]') } })],
+    line({ type: 'user', message: { role: 'user', content: notificationText('o1', '다른 결과') + '\n' + notificationText('t1', PASS) } })],
   { verdict: 'via', trace: 'agent' });
 scenario('사용자 발화 중간에 붙여 넣은 완료 알림 형식은 세지 않는다',
-  [agentCall('t1', TC_PROMPT, true), line({ type: 'user', message: { role: 'user', content: '참고: ' + notificationText('t1', '[tech-comm-verdict: pass]') } })],
+  [agentCall('t1', TC_PROMPT, true), line({ type: 'user', message: { role: 'user', content: '참고: ' + notificationText('t1', PASS) } })],
   { verdict: 'missed', trace: 'agent' });
 scenario('넘김 틀 여럿이 한 내용에 오면 전문가 것을 본다',
   [agentCall('o1', OTHER_PROMPT), syncResult('o1', delivered('agO')), agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agT')),
-    line({ type: 'queue-operation', operation: 'remove', content: handbackFrame('agO', '보고') + '\n' + handbackFrame('agT', '[tech-comm-verdict: pass]') })],
+    line({ type: 'queue-operation', operation: 'remove', content: handbackFrame('agO', '보고') + '\n' + handbackFrame('agT', PASS) })],
   { verdict: 'via', trace: 'agent' });
 scenario('경유 기록에 판정 값을 남긴다 (pass)', VIA, { verdict: 'via', verdictValue: 'pass' });
 scenario('GraphQL mutation 을 파일로 넘겨도 api-comment (파일은 명령의 작업 디렉토리 기준)', [], { surface: 'api-comment' },
@@ -605,11 +625,11 @@ scenario('GraphQL mutation 을 파일로 넘겨도 api-comment (파일은 명령
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
-    writeFileSync(transcript, VIA.map(l => l + '\n').join(''));
+    writeFileSync(transcript, [agentCall('t1', TC_PROMPT), syncResult('t1', passFor('비밀본문 첫 줄'))].map(l => l + '\n').join(''));
     const res = runHook(home, { input: { command: 'gh pr create --draft --base main --title "비밀제목" --body "비밀본문 첫 줄"' }, transcript });
     const recs = records(home);
     const keys = recs[0] ? Object.keys(recs[0]).sort().join(',') : '';
-    check('기록 필드', keys === 'afterCompact,blocked,bodyLines,repo,scope,session,stale,surface,tool,trace,ts,verdict,verdictValue', keys);
+    check('기록 필드', keys === 'afterCompact,author,blocked,bodyLines,bodyMatch,repo,scope,session,stale,surface,tool,trace,ts,verdict,verdictValue', keys);
     const raw = existsSync(metricsDir(home)) ? readdirSync(metricsDir(home)).map(f => readFileSync(join(metricsDir(home), f), 'utf8')).join('') : '';
     check('본문 · 제목 · 전체 경로는 남기지 않는다', !raw.includes('비밀') && !raw.includes(home), raw.slice(0, 200));
     check('repo 는 작업 디렉토리 basename', recs[0] && recs[0].repo === 'my-repo', JSON.stringify(recs[0]));
@@ -875,7 +895,7 @@ repoCase('gh 쓰기 도움말: 판별 도구 기록 없음', ({ home, r }) => {
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
-    const result = syncResult('t1', '[tech-comm-verdict: pass]');
+    const result = syncResult('t1', PASS);
     writeFileSync(transcript, agentCall('t1', TC_PROMPT) + '\n' + result.slice(0, 40));
     runHook(home, { input: { command: 'gh pr comment 3 --body x' }, transcript });
     appendFileSync(transcript, result.slice(40) + '\n');
@@ -950,7 +970,7 @@ scenario('gh api 리뷰 수정을 --method PUT 으로 줘도 api-review', [], { 
     runHook(home, { input: { command: PR_CREATE }, transcript, session: 'sess', agentId: 'op1' });
     const recs = records(home);
     const keys = recs[0] ? Object.keys(recs[0]).sort().join(',') : '';
-    check('기록 필드(판정 불가 · 서브에이전트)', keys === 'afterCompact,agent,blocked,bodyLines,reason,repo,scope,session,stale,surface,tool,trace,ts,verdict', keys);
+    check('기록 필드(판정 불가 · 서브에이전트)', keys === 'afterCompact,agent,blocked,bodyLines,bodyMatch,reason,repo,scope,session,stale,surface,tool,trace,ts,verdict', keys);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -1037,6 +1057,215 @@ repoCase('기록 자리 바꾸기의 범위', ({ home, transcript, r }) => {
     const r = spawnSync('node', [join(link, 'expert-route-probe.mjs'), '--repo', repo, '--', 'git status'], { encoding: 'utf8' });
     check('판별 도구를 링크 경로로 실행해도 동작한다: 기록 없는 명령은 「기록 없음」 · 종료 코드 1',
       r.status === 1 && r.stdout.includes('기록 없음'), `status=${r.status} stdout=${JSON.stringify(r.stdout)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ─── 판정본 대조 (#1402) ───
+// 공유 표면 쓰기는 올리는 본문이 전문가가 pass 로 판정한 본문과 같을 때만 경유다. pass 뒤 메인 세션이 본문을 고쳐 올리면
+// 판정받지 않은 문장이 판정받은 것처럼 나간다. 그래서 본문마다 정규화 해시가 마지막 pass 판정의 판정본 해시 표식에 있어야 한다.
+function bodyCase(name, { lines, setup, command = PR_CREATE, tool = 'Bash', input, overlay }, want, denyText) {
+  const home = newHome();
+  try {
+    if (overlay) {
+      mkdirSync(join(home, '.claude', 'ops-agent'), { recursive: true });
+      writeFileSync(join(home, '.claude', 'ops-agent', 'route-surfaces.local.json'), overlay);
+    }
+    if (setup) setup(home);
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, lines.map(l => l + '\n').join(''));
+    const res = runHook(home, { tool, input: input || { command }, transcript });
+    const last = records(home).slice(-1)[0] || {};
+    const diff = Object.entries(want).filter(([k, v]) => last[k] !== v);
+    check(name, diff.length === 0, `받은 값 ${JSON.stringify(last)}`);
+    // 기록의 blocked 와 훅의 거부가 같아야 한다. 기록만 막힘으로 남기고 쓰기를 통과시키는 결함을 잡는다
+    if ('blocked' in want) check(`${name}: 거부 ${want.blocked ? '있음' : '없음'}`, denied(res) === want.blocked, (res.stdout || '').slice(0, 200));
+    if (denyText) {
+      let reason = '';
+      try { reason = JSON.parse(res.stdout).hookSpecificOutput.permissionDecisionReason || ''; } catch { /* 거부 없음 */ }
+      check(`${name}: 거부 사유 「${denyText.trim()}」`, reason.includes(denyText), reason.slice(0, 300));
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+const judged = result => [agentCall('t1', TC_PROMPT), syncResult('t1', result)];
+const BODY_HEAD = '의 본문이 기술 커뮤니케이션 전문가가 pass 로 판정한 본문과 다릅니다: ';
+const MISMATCH_TEXT = `${BODY_HEAD}올리는 본문이 판정받은 본문과 다릅니다. 고친 본문을 다시 판정받으세요\n${HASH_GUIDE}\n`;
+const NO_HASH_TEXT = `${BODY_HEAD}판정 결과에 판정본 해시 표식이 없습니다\n${HASH_GUIDE}\n`;
+
+bodyCase('판정받은 본문을 그대로 올리면 경유 (bodyMatch match)', { lines: judged(PASS) },
+  { verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('pass 뒤 메인 세션이 본문을 고쳐 올리면 막는다 (body-mismatch)',
+  { lines: judged(PASS), setup: home => writeBoth(home, 'body.md', BODY_MD.replace('둘째 줄', '고친 둘째 줄')) },
+  { verdict: 'missed', reason: 'body-mismatch', bodyMatch: 'mismatch', verdictValue: 'pass', blocked: true }, MISMATCH_TEXT);
+bodyCase('판정본 해시 표식이 없는 pass 는 막는다 (no-body-hash)', { lines: judged('[tech-comm-verdict: pass]\n결론: 보내도 됩니다') },
+  { verdict: 'missed', reason: 'no-body-hash', bodyMatch: 'no-hash', blocked: true }, NO_HASH_TEXT);
+{
+  // 대조로 막힌 쓰기도 다른 차단과 같이 흔적을 소비하지 않는다. 다시 판정받으면 그 판정으로 쓴다
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, judged(PASS).map(l => l + '\n').join(''));
+    writeBoth(home, 'body.md', '고친 글\n');
+    const first = runHook(home, { input: { command: PR_CREATE }, transcript });
+    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', passFor('고친 글'))].map(l => l + '\n').join(''));
+    const second = runHook(home, { input: { command: PR_CREATE }, transcript });
+    const recs = records(home);
+    check('대조로 막힌 뒤 고친 본문을 다시 판정받으면 경유',
+      denied(first) && !denied(second) && recs.length === 2 && recs[0].reason === 'body-mismatch' && recs[1].verdict === 'via' && recs[1].bodyMatch === 'match' && recs[1].stale === false, JSON.stringify(recs));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+bodyCase('넘김 보고(들여쓴 줄)의 판정본 해시 표식도 읽는다',
+  { lines: [agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agH')), handback('agH', PASS)] },
+  { verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('메인 텍스트의 판정본 해시 표식은 세지 않는다',
+  { lines: [...judged('[tech-comm-verdict: pass]'), mainText(bodyMarker(BODY_MD))] },
+  { verdict: 'missed', reason: 'no-body-hash', blocked: true });
+bodyCase('판정 표식 첫 줄 앞의 해시 표식은 판정본이 아니다',
+  { lines: judged(`${bodyMarker(BODY_MD)}\n[tech-comm-verdict: pass]`) },
+  { verdict: 'missed', trace: 'agent', blocked: true });
+bodyCase('끝 공백 · CRLF · 앞뒤 빈 줄 차이는 같은 본문이다',
+  { lines: judged(PASS), setup: home => writeBoth(home, 'body.md', '\r\n\r\n' + BODY_MD.split('\n').map(l => (l ? `${l} \t` : l)).join('\r\n') + '\r\n\r\n') },
+  { verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('줄 앞 공백 차이는 다른 본문이다 (뜻이 바뀔 수 있는 차이)',
+  { lines: judged(PASS), setup: home => writeBoth(home, 'body.md', BODY_MD.replace('첫 줄', '  첫 줄')) },
+  { verdict: 'missed', bodyMatch: 'mismatch', blocked: true });
+// 한 쓰기가 본문 여럿을 올리면 본문마다 판정본 해시가 있어야 한다 (review.json 의 body 와 body 필드)
+const TWO_BODIES = 'gh api repos/o/r/pulls/3/reviews -f body=가 --input review.json';
+bodyCase('본문 여럿 중 하나만 판정받았으면 막는다', { lines: judged(passFor('가')), command: TWO_BODIES },
+  { surface: 'api-review', verdict: 'missed', reason: 'body-mismatch', blocked: true }, MISMATCH_TEXT);
+bodyCase('본문 여럿을 모두 판정받았으면 경유', { lines: judged(passFor('가', '가\n나\n다')), command: TWO_BODIES },
+  { surface: 'api-review', verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('명령 인자 본문(--body "…")의 셸 이스케이프는 셸이 푼 글자로 대조한다',
+  { lines: judged(passFor('그는 "예" 라고 했다')), command: 'gh pr comment 1 --body "그는 \\"예\\" 라고 했다"' },
+  { verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('히어닥 본문도 대조한다 (고친 본문은 막는다)',
+  { lines: judged(passFor('판정받은 글')), command: "gh pr comment 1 --body-file - <<'EOF'\n고친 글\nEOF" },
+  { verdict: 'missed', reason: 'body-mismatch', blocked: true });
+bodyCase('셸 변수로 넘긴 본문은 대조하지 않는다 (흔적 기준만)',
+  { lines: judged('[tech-comm-verdict: pass]'), command: 'gh pr comment 1 --body "$BODY"' },
+  { verdict: 'via', bodyMatch: 'n/a', blocked: false });
+bodyCase('판정 불가 · 누락에는 bodyMatch n/a', { lines: [] }, { verdict: 'missed', bodyMatch: 'n/a', blocked: true });
+
+// 본문 파일 상대 경로는 명령 안 cd 를 따라 그 세그먼트의 작업 위치 기준으로 읽는다. 훅 작업 위치의 같은 이름 파일을 읽으면
+// 판정받은 본문을 올려도 막히거나(오차단), 고친 본문이 판정본처럼 지나간다
+const cdSetup = home => {
+  mkdirSync(join(home, 'cdtmp'), { recursive: true });
+  writeFileSync(join(home, 'cdtmp', 'b.md'), '판정받은 글\n');
+  writeFileSync(join(home, 'work', 'my-repo', 'b.md'), '훅 작업 위치의 다른 글\n');
+};
+bodyCase('cd 뒤 상대 경로 본문 파일은 cd 한 위치의 파일로 대조한다', {
+  lines: judged(passFor('판정받은 글')), setup: cdSetup,
+  command: 'cd ../../cdtmp && bash gh-issue.sh create --title t --body-file b.md --type feat',
+}, { surface: 'issue-create', verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('cd 뒤 상대 경로여도 훅 작업 위치의 같은 이름 파일은 읽지 않는다', {
+  lines: judged(passFor('훅 작업 위치의 다른 글')), setup: cdSetup,
+  command: 'cd ../../cdtmp && bash gh-issue.sh create --title t --body-file b.md --type feat',
+}, { surface: 'issue-create', verdict: 'missed', reason: 'body-mismatch', blocked: true });
+bodyCase('cd 가 없으면 훅 작업 위치 기준으로 읽는다', {
+  lines: judged(passFor('훅 작업 위치의 다른 글')), setup: cdSetup,
+  command: 'gh issue comment 1 --body-file b.md',
+}, { verdict: 'via', bodyMatch: 'match', blocked: false });
+bodyCase('셸 변수 cd 뒤 상대 경로 본문 파일은 대조하지 않는다 (n/a)', {
+  lines: judged('[tech-comm-verdict: pass]'), setup: cdSetup,
+  command: 'cd "$D" && gh issue comment 1 --body-file b.md',
+}, { verdict: 'via', bodyMatch: 'n/a', blocked: false });
+
+// 오버레이 Bash 표면은 bodyFile(옵션 이름)이 있으면 그 파일을 본문으로 대조한다. 없으면 대조하지 않는다
+const BODYFILE_OVERLAY = JSON.stringify({ surfaces: [
+  { name: 'doc-cli', tool: '^Bash$', pattern: '^doc-cli\\s+publish\\b', bodyFile: 'body-file' },
+  { name: 'doc-page', tool: '^mcp__docs__update_page$', pattern: '"body"', body: 'body' },
+] });
+bodyCase('오버레이 bodyFile 표면: 판정받은 파일을 올리면 경유',
+  { lines: judged(PASS), overlay: BODYFILE_OVERLAY, command: 'doc-cli publish --body-file body.md' },
+  { surface: 'doc-cli', verdict: 'via', bodyMatch: 'match', bodyLines: 5, blocked: false });
+bodyCase('오버레이 bodyFile 표면: 판정 뒤 고친 파일은 막는다',
+  { lines: judged(PASS), overlay: BODYFILE_OVERLAY, command: 'doc-cli publish --body-file body.md', setup: home => writeBoth(home, 'body.md', '다른 글\n') },
+  { surface: 'doc-cli', verdict: 'missed', reason: 'body-mismatch', blocked: true }, MISMATCH_TEXT);
+bodyCase('오버레이 본문 필드(mcp)도 대조한다',
+  { lines: judged(passFor('가\n나')), overlay: BODYFILE_OVERLAY, tool: 'mcp__docs__update_page', input: { page_id: '1', body: '가\n고친 나' } },
+  { surface: 'doc-page', verdict: 'missed', reason: 'body-mismatch', blocked: true });
+bodyCase('본문 필드 없는 오버레이 Bash 표면은 대조하지 않는다',
+  { lines: judged('[tech-comm-verdict: pass]'), overlay: OVERLAY, command: 'doc-cli publish --body-file body.md' },
+  { surface: 'doc-cli', verdict: 'via', bodyMatch: 'n/a', blocked: false });
+
+// 작성 주체: 판정본이 직전 쓰기 뒤 메인 세션 Write 의 글과 같으면 main. 막지 않는다
+const mainWrite = content => assistantUse('Write', { file_path: '/w/body.md', content });
+bodyCase('메인 세션이 Write 로 쓴 초고를 판정받아 올리면 author main (막지 않는다)',
+  { lines: [mainWrite(BODY_MD.replace(/\n/g, '\r\n')), ...judged(PASS)] },
+  { verdict: 'via', bodyMatch: 'match', author: 'main', blocked: false });
+bodyCase('메인 세션 Write 가 없으면 author other', { lines: [mainWrite('다른 초고\n'), ...judged(PASS)] },
+  { verdict: 'via', author: 'other', blocked: false });
+bodyCase('본문을 모르는 표면도 판정본 해시로 작성 주체를 남긴다',
+  { lines: [mainWrite('셸 본문\n'), ...judged(passFor('셸 본문'))], command: 'gh pr comment 1 --body "$BODY"' },
+  { verdict: 'via', bodyMatch: 'n/a', author: 'main', blocked: false });
+{
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, [mainWrite(BODY_MD), ...judged(PASS)].map(l => l + '\n').join(''));
+    runHook(home, { input: { command: PR_CREATE }, transcript });
+    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', PASS)].map(l => l + '\n').join(''));
+    runHook(home, { input: { command: PR_CREATE }, transcript });
+    const recs = records(home);
+    check('직전 쓰기 앞의 메인 Write 는 작성 주체로 세지 않는다',
+      recs.length === 2 && recs[0].author === 'main' && recs[1].verdict === 'via' && recs[1].author === 'other', JSON.stringify(recs));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+{
+  // 서브에이전트가 쓰면 작성 주체는 상위(메인 세션) 기록의 Write 로 가른다. 자기 기록의 Write 는 실무자의 글이다
+  const home = newHome();
+  try {
+    const transcript = join(home, 'proj', 'sess.jsonl');
+    mkdirSync(join(home, 'proj', 'sess', 'subagents'), { recursive: true });
+    writeFileSync(transcript, mainText('위임') + '\n');
+    writeFileSync(join(home, 'proj', 'sess', 'subagents', 'agent-op1.jsonl'), [mainWrite(BODY_MD), ...judged(PASS)].map(l => l + '\n').join(''));
+    runHook(home, { input: { command: PR_CREATE }, transcript, session: 'sess', agentId: 'op1' });
+    const recs = records(home);
+    check('서브에이전트 자기 기록의 Write 는 메인 세션 작성이 아니다 (author other)',
+      recs.length === 1 && recs[0].verdict === 'via' && recs[0].scope === 'self' && recs[0].author === 'other', JSON.stringify(recs));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+// push-md 는 본문을 하나로 정할 수 없어 대조하지 않는다 (흔적 기준만)
+repoCase('판정본 대조: push-md', ({ home, transcript, r, add }) => {
+  add(judged('[tech-comm-verdict: pass]'));
+  r.write('docs/a.md', '가\n'); r.commit();
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  const recs = records(home);
+  check('push-md 는 판정본 해시가 없어도 경유 (bodyMatch n/a)', recs.length === 1 && recs[0].surface === 'push-md' && recs[0].verdict === 'via' && recs[0].bodyMatch === 'n/a' && !denied(res), JSON.stringify(recs));
+});
+
+// 정규화 · 해시는 훅과 판정본 해시 도구가 같은 값을 낸다. 전문가는 도구 출력으로 표식을 쓰므로, 둘이 어긋나면 판정받은 본문도 막힌다
+{
+  const dir = mkdtempSync(join(tmpdir(), 'body-hash-'));
+  try {
+    const file = join(dir, 'b.md');
+    writeFileSync(file, '\n\n제목 \t\r\n\r\n본문\n\n');
+    const r = spawnSync('node', [join(here, 'body-hash.mjs'), file], { encoding: 'utf8' });
+    const expected = createHash('sha256').update('제목\n\n본문', 'utf8').digest('hex');
+    check('판정본 해시 도구: 정규화(CRLF · 끝 공백 · 앞뒤 빈 줄) 뒤 sha256 한 줄', r.status === 0 && r.stdout === `${expected}\n`, JSON.stringify(r.stdout));
+    const bad = spawnSync('node', [join(here, 'body-hash.mjs')], { encoding: 'utf8' });
+    check('판정본 해시 도구: 파일 인자가 없으면 종료 코드 2', bad.status === 2, `status=${bad.status}`);
+    const home = newHome();
+    try {
+      writeBoth(home, 'body.md', readFileSync(file, 'utf8'));
+      const transcript = join(home, 'transcript.jsonl');
+      writeFileSync(transcript, judged(`[tech-comm-verdict: pass]\n[tech-comm-body: sha256=${r.stdout.trim()}]`).map(l => l + '\n').join(''));
+      runHook(home, { input: { command: PR_CREATE }, transcript });
+      const recs = records(home);
+      check('판정본 해시 도구의 출력으로 쓴 표식을 훅이 같은 본문으로 본다', recs.length === 1 && recs[0].bodyMatch === 'match' && recs[0].verdict === 'via', JSON.stringify(recs));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

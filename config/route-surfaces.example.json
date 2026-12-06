@@ -10,6 +10,12 @@
       "name": "doc-cli",
       "tool": "^Bash$",
       "pattern": "^doc-cli\\s+publish\\b"
+    },
+    {
+      "name": "wiki-cli",
+      "tool": "^Bash$",
+      "pattern": "^wiki-cli\\s+(?:create|update)\\b",
+      "bodyFile": "body-file"
     }
   ]
 }
