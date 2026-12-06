@@ -18,6 +18,10 @@ public final class KeychainCredentialStore: CredentialStore {
     private let service: String
 
     /// keychain 이 nil 이면 사용자 기본 키체인을 쓴다.
+    /// 파티션 확장(KeychainPartition.swift)이 같은 항목을 찾는 데 쓴다 (#1427).
+    var serviceName: String { service }
+    var keychainRef: SecKeychain? { keychain }
+
     public init(keychain: SecKeychain? = nil, service: String = KeychainCredentialStore.defaultService) {
         self.keychain = keychain
         self.service = service
