@@ -56,13 +56,18 @@ const listening = port => new Promise(resolve => {
   sock.once('error', () => resolve(false));
 });
 
-async function waitPort(port, ms = 15000) {
+async function waitPort(port, ms = 15000, gone = () => false) {
   for (let t = 0; t < ms; t += 300) {
     if (await listening(port)) return true;
+    if (gone()) return false;
     await new Promise(r => setTimeout(r, 300));
   }
   return false;
 }
+
+// 터널을 연 ssh 가 남긴 오류 출력의 마지막 줄들. 접근 제어(시간 초과) · 호스트 키 · 인증 중 어디서 막혔는지 결과 하나로 보이게 한다 (#1405)
+const TUNNEL_REASON_LINES = 5;
+const lastLines = text => text.split('\n').map(l => l.trim()).filter(Boolean).slice(-TUNNEL_REASON_LINES).join('\n');
 
 // 터널이 필요한 접속은 이번 조회 동안만 연다. 이미 열린 포트포워드(DbGate 서버가 연 것)가 있으면 그것을 쓴다.
 async function openRoute(conn) {
@@ -70,8 +75,13 @@ async function openRoute(conn) {
     const port = await freePort();
     const s = conn.ssh;
     const child = spawn('ssh', ['-N', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-i', s.keyfile.replace(/^~/, os.homedir()),
-      '-p', String(s.port), '-L', `127.0.0.1:${port}:${conn.server}:${conn.port}`, `${s.login}@${s.host}`], { stdio: 'ignore' });
-    if (!(await waitPort(port))) { child.kill(); return null; }
+      '-p', String(s.port), '-L', `127.0.0.1:${port}:${conn.server}:${conn.port}`, `${s.login}@${s.host}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    let gone = false;
+    child.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
+    child.on('close', () => { gone = true; });
+    child.on('error', e => { stderr += `\n${e.message}`; gone = true; });
+    if (!(await waitPort(port, 15000, () => gone))) { child.kill(); return { failed: true, reason: lastLines(stderr) }; }
     return { host: '127.0.0.1', port, close: () => child.kill() };
   }
   if (conn.forward) {
@@ -111,7 +121,7 @@ async function main() {
   const user = connections.findUser(conn);
   const password = connections.findPassword(conn, user);
   const route = await openRoute(conn);
-  if (!route) fail(5, '터널을 열지 못했다', base);
+  if (!route || route.failed) fail(5, ['터널을 열지 못했다', route && route.reason].filter(Boolean).join('\n'), base);
 
   // DB_QUERY_MYSQL2 는 자체 점검이 가짜 드라이버를 넣는 자리다
   const mysql = require(process.env.DB_QUERY_MYSQL2 || path.join(execSync('npm root -g').toString().trim(), 'dbgate-serve', 'node_modules', 'mysql2', 'promise'));
