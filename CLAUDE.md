@@ -285,6 +285,10 @@ main ────────────────●─────
   ```bash
   node scripts/selftest-dbgate.mjs
   ```
+- [ ] **`skills/port-forward/bin/port-forward` 를 고쳤으면 자체 점검을 실행한다.** 포트 배정 검사가 무너지면 DbGate 포트와 겹치거나 다른 프로세스의 포트에 포워딩을 띄워도, 접속이 엉뚱한 곳으로 가기 전까지 신호가 없다.
+  ```bash
+  python3 scripts/selftest-port-forward.py
+  ```
 - [ ] **`skills/db-query/guard.js` 를 고쳤으면 자체 점검을 실행한다.** 가드는 거절할 때만 드러나므로 무너지면 무거운 조회 · 쓰기 · 개인정보가 신호 없이 통과한다.
   ```bash
   node scripts/selftest-db-query.mjs
