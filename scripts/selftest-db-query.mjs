@@ -10,6 +10,7 @@
 //   DQ6  바깥 LIMIT 이 없으면 줄을 바꿔 붙이고, 상한을 넘는 LIMIT 은 거절한다
 //   DQ7  개인정보 컬럼은 결과로 내지 않는다(별칭 · 함수 · 백틱 · camelCase 포함). 가림은 원래 이름과 결과 이름을 함께 보고, 값 안의 형태는 그 부분만 가린다. 실행 중 쿼리 원문 · 변경 로그는 조회하지 않는다
 //   DQ9  시스템 스키마 가운데 쿼리 다이제스트 표만 통과한다. 원문 예시 칸(QUERY_SAMPLE_*)을 부르거나 다른 시스템 표와 함께 쓰면 거절한다 (#1340)
+//   DQ10 터널을 열지 못하면 ssh 오류 출력의 마지막 다섯 줄을 결과에 내고, ssh 가 끝나면 대기 상한까지 기다리지 않는다 (#1405)
 //   DQ8  진입점: 조회 전용 아님 → 종료 4, 예외 옵션 → 실행 · exception 기록, 비용 거절 → 본 조회 미실행, 정상 → LIMIT · 가림 · 기록
 import { createRequire } from 'module';
 import { spawnSync } from 'child_process';
@@ -259,6 +260,40 @@ test('중지된 DB 대상은 접속하지 않고 거절', () => {
   fs.writeFileSync(targets, JSON.stringify({ db: [{ host: 'db.invalid', mode: 'all', stopped: { since: '2026-11-25' } }] }));
   r = run(base, 'SELECT id FROM t', [], { OPS_AGENT_ACCESS_TARGETS: targets });
   assert.equal(r.code, 0, '사유 없는 표시는 중지로 보지 않는다');
+});
+
+// 터널 실패 사유 (#1405). 가짜 ssh 가 오류를 내고 바로 끝나면, 기다리지 않고 그 마지막 줄들을 결과에 낸다
+test('DQ10 터널 실패 사유', () => {
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const sshList = path.join(dir, 'connections-ssh.json');
+  fs.writeFileSync(sshList, JSON.stringify([{ id: 'x', label: '[test] x', engine: 'mysql', server: 'db.invalid', port: 3306, user: 'u',
+    ssh: { login: 'ubuntu', host: 'bastion.invalid', port: 22, keyfile: '~/none.pem' } }]));
+  const fakeSsh = body => {
+    fs.writeFileSync(path.join(bin, 'ssh'), `#!/bin/sh\n${body}\nexit 255\n`, { mode: 0o755 });
+  };
+  const base = { plan: SMALL, rows: [[1]], fields: [{ name: 'id', orgName: 'id' }], grants: READ };
+  const env = { DBGATE_CONNECTIONS: sshList, PATH: `${bin}:${process.env.PATH}` };
+
+  fakeSsh("echo 'ssh: connect to host bastion.invalid port 22: Operation timed out' >&2");
+  let started = Date.now();
+  let r = run(base, 'SELECT id FROM t', [], env);
+  assert.equal(r.code, 5);
+  assert.match(r.err, /터널을 열지 못했다\nssh: connect to host bastion\.invalid port 22: Operation timed out/);
+  assert.ok(Date.now() - started < 10000, 'ssh 가 끝나면 포트 대기 상한까지 기다리지 않는다');
+
+  fakeSsh("for i in 1 2 3 4 5 6 7; do echo \"line $i\" >&2; done; echo 'Host key verification failed.' >&2");
+  r = run(base, 'SELECT id FROM t', [], env);
+  assert.equal(r.code, 5);
+  assert.match(r.err, /Host key verification failed\./);
+  assert.doesNotMatch(r.err, /line 3/, '마지막 다섯 줄만 낸다');
+  assert.match(r.err, /line 4/);
+
+  fakeSsh(':');
+  r = run(base, 'SELECT id FROM t', [], env);
+  assert.equal(r.code, 5);
+  assert.equal(r.err.trim(), '터널을 열지 못했다', '오류 출력이 없으면 지금 문구만 낸다');
+  assert.equal(r.executed, '');
 });
 
 let failed = 0;
