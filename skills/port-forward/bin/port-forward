@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""관리 화면을 고정 로컬 포트 · 사이트별 *.localhost 주소로 포워딩한다 (skills/port-forward/SKILL.md).
+
+포트 = 서비스 basePort + 사이트 index. 목록은 PORT_FORWARD_TARGETS(기본 ~/.claude/ops-agent/port-forward/targets.json).
+
+  port-forward list                      주소 목록
+  port-forward check                     포트 배정 검사 (중복 · 서비스 포트 구간 겹침 · DbGate 포트)
+  port-forward up <site> <service>       띄운다. 이미 떠 있으면 주소만
+  port-forward down [<site> <service>]   끈다. 인자 없으면 전부
+  port-forward status                    떠 있는 포워딩
+  port-forward copy <site> <service>     로그인 암호를 화면에 내지 않고 클립보드로 복사
+종료 코드: 0 성공, 1 입력 오류, 3 포트 배정 충돌, 4 포트를 다른 프로세스가 사용 중, 5 기동 실패, 6 자격 없음
+"""
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~/.claude/ops-agent")
+TARGETS = os.environ.get("PORT_FORWARD_TARGETS", os.path.join(HOME, "port-forward", "targets.json"))
+DBGATE = os.environ.get("DBGATE_CONNECTIONS", os.path.join(HOME, "dbgate", "connections.json"))
+STATE = os.environ.get("PORT_FORWARD_STATE", os.path.expanduser("~/.cache/ops-agent/port-forward"))
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
+CLIPBOARD = os.environ.get("PORT_FORWARD_CLIPBOARD", "pbcopy")
+
+
+def die(code, msg):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def load():
+    if not os.path.exists(TARGETS):
+        die(1, f"관리 화면 목록이 없다: {TARGETS} (skills/port-forward/SKILL.md 「목록」)")
+    return json.load(open(TARGETS, encoding="utf-8"))
+
+
+def entries(cfg):
+    out = []
+    for svc_name, svc in cfg["services"].items():
+        for site_name, site in cfg["sites"].items():
+            port = svc["basePort"] + site["index"]
+            host = f"{svc_name}.{site_name}.localhost"
+            out.append({"site": site_name, "service": svc_name, "port": port, "host": host,
+                        "url": f"{svc.get('scheme', 'http')}://{host}:{port}"})
+    return out
+
+
+def dbgate_ports():
+    ports = {int(os.environ.get("DBGATE_PORT", "3999")): "DbGate 서버"}
+    if not os.path.exists(DBGATE):
+        return ports
+    for c in json.load(open(DBGATE, encoding="utf-8")):
+        if c.get("removed"):
+            continue
+        name = c.get("label") or c.get("id") or "?"
+        if (c.get("forward") or {}).get("localPort"):
+            ports[int(c["forward"]["localPort"])] = f"DbGate {name}"
+        if str(c.get("server", "")) in LOCAL_HOSTS and c.get("port"):
+            ports[int(c["port"])] = f"DbGate {name}"
+    return ports
+
+
+def problems(cfg):
+    errs, idx = [], {}
+    for name, site in cfg["sites"].items():
+        if site["index"] in idx:
+            errs.append(f"사이트 순번 {site['index']} 중복: {idx[site['index']]} · {name}")
+        idx[site["index"]] = name
+    span = max(s["index"] for s in cfg["sites"].values()) + 1
+    ranges = sorted((s["basePort"], s["basePort"] + span - 1, n) for n, s in cfg["services"].items())
+    for a, b in zip(ranges, ranges[1:]):
+        if b[0] <= a[1]:
+            errs.append(f"서비스 포트 구간 겹침: {a[2]} {a[0]}-{a[1]} · {b[2]} {b[0]}-{b[1]}")
+    reserved = dbgate_ports()
+    for e in entries(cfg):
+        # 서비스 간 · 사이트 간 포트 중복은 위 순번 · 구간 검사가 막는다. 여기서는 DbGate 포트만 본다
+        if e["port"] in reserved:
+            errs.append(f"포트 {e['port']} 충돌: {e['site']} {e['service']} · {reserved[e['port']]}")
+    return errs
+
+
+def require_clean(cfg):
+    errs = problems(cfg)
+    if errs:
+        die(3, "포트 배정 충돌:\n  " + "\n  ".join(errs))
+
+
+def find(cfg, site, service):
+    for e in entries(cfg):
+        if e["site"] == site and e["service"] == service:
+            return e
+    die(1, f"목록에 없음: {site} {service}")
+
+
+def in_use(port):
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def pidfile(e):
+    return os.path.join(STATE, f"{e['site']}-{e['service']}.pid")
+
+
+def alive_pid(e):
+    try:
+        pid = int(open(pidfile(e)).read().strip())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def up(cfg, e):
+    require_clean(cfg)
+    if alive_pid(e) and in_use(e["port"]):
+        print(e["url"])
+        return
+    if in_use(e["port"]):
+        die(4, f"포트 {e['port']} 를 다른 프로세스가 쓰고 있다: lsof -nP -iTCP:{e['port']} -sTCP:LISTEN")
+    svc = cfg["services"][e["service"]]
+    kube = [os.path.expanduser(a) for a in cfg["sites"][e["site"]].get("kube", [])]
+    os.makedirs(STATE, exist_ok=True)
+    log = open(os.path.join(STATE, f"{e['site']}-{e['service']}.log"), "w")
+    cmd = ["kubectl", *kube, "-n", svc["namespace"], "port-forward", "--address", "127.0.0.1",
+           f"svc/{svc['service']}", f"{e['port']}:{svc['remotePort']}"]
+    p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    open(pidfile(e), "w").write(str(p.pid))
+    for _ in range(40):
+        if p.poll() is not None:
+            break
+        if in_use(e["port"]):
+            print(e["url"])
+            return
+        time.sleep(0.25)
+    if p.poll() is None:
+        p.terminate()
+    os.remove(pidfile(e))
+    die(5, f"포워딩 기동 실패: {log.name}")
+
+
+def down(targets):
+    for e in targets:
+        pid = alive_pid(e)
+        if pid:
+            os.killpg(pid, signal.SIGTERM)
+            print(f"종료: {e['site']} {e['service']} ({e['port']})")
+        if os.path.exists(pidfile(e)):
+            os.remove(pidfile(e))
+
+
+def run_command(template, cfg, e):
+    if not template:
+        return ""
+    fields = dict(cfg["sites"][e["site"]], site=e["site"], service=e["service"])
+    r = subprocess.run(["bash", "-c", template.format(**fields)], capture_output=True, text=True)
+    return r.stdout.rstrip("\n") if r.returncode == 0 else ""
+
+
+def copy(cfg, e):
+    svc = cfg["services"][e["service"]]
+    pw = run_command(svc.get("passwordCommand"), cfg, e)
+    if not pw:
+        die(6, f"암호를 읽지 못했다: {e['site']} {e['service']} 의 passwordCommand")
+    subprocess.run(["bash", "-c", CLIPBOARD], input=pw, text=True, check=True)
+    user = run_command(svc.get("userCommand"), cfg, e)
+    print(f"암호를 클립보드에 복사했다. 상단 바 암호 앱 「항목 등록…」: 호스트 {e['host']} · 아이디 {user or '(목록에 없음)'}")
+
+
+def main(argv):
+    if not argv:
+        die(1, __doc__)
+    cfg = load()
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "list":
+        for e in entries(cfg):
+            print(f"{e['site']:<12} {e['service']:<10} {e['url']}")
+    elif cmd == "check":
+        require_clean(cfg)
+        print("ok")
+    elif cmd == "status":
+        for e in entries(cfg):
+            if alive_pid(e):
+                print(f"{e['site']:<12} {e['service']:<10} {e['url']}  {'응답' if in_use(e['port']) else '포트 닫힘'}")
+    elif cmd in ("up", "copy") and len(rest) == 2:
+        e = find(cfg, *rest)
+        up(cfg, e) if cmd == "up" else copy(cfg, e)
+    elif cmd == "down" and len(rest) in (0, 2):
+        down([find(cfg, *rest)] if rest else entries(cfg))
+    else:
+        die(1, __doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
