@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hooks/session-wrap-prompt.sh 발동 조건 셀프테스트 (#873).
 #
-# 마무리 신호에서만 종결 절차를 주입하고, 「마무리」가 다른 뜻으로 쓰인 문장에서는 조용해야 한다.
+# 마무리 신호에서만 마무리 절차를 주입하고, 「마무리」가 다른 뜻으로 쓰인 문장에서는 조용해야 한다.
 #   bash scripts/selftest-session-wrap-prompt.sh
 set -uo pipefail
 
@@ -158,7 +158,7 @@ rm -rf "$(dirname "$WC")" "$TR" "$HOME/.claude/ops-agent/wrap-repos.local.json"
 
 OUT=$(run_hook "세션 마무리")
 check "판결 전 열림 상태 · 본문 조회 단계를 주입한다 (#1390 · #1393)" grep -q '열림 상태와 본문(기다리는 조건 · 푸는 사람)을 트래커에서 조회' <<<"$OUT"
-check "판결 값에 대기 종결이 있다 (#1393)" grep -q '「종결」 · 「대기 종결」 · 「미종결」' <<<"$OUT"
+check "판결 값이 「세션 마무리」 말이다 (#1393 · #1408)" grep -q '「세션 마무리 완료」 · 「세션 마무리 완료 · 남은 이슈는 사람 차례」 · 「세션 마무리 안 됨」' <<<"$OUT"
 
 echo "$PASS/$((PASS+FAIL)) 통과"
 [ "$FAIL" -eq 0 ]

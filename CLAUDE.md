@@ -257,7 +257,7 @@ main ────────────────●─────
   python3 scripts/selftest-terms.py
   python3 scripts/selftest-forbidden-words.py
   ```
-- [ ] **`hooks/session-wrap-prompt.sh` 를 고쳤으면 자체 점검을 실행한다.** 발동 조건이 넓어지면 마무리 신호가 아닌 턴에 종결 절차가 끼어들고, 좁아지면 마무리 신호를 놓쳐도 신호가 없다.
+- [ ] **`hooks/session-wrap-prompt.sh` 를 고쳤으면 자체 점검을 실행한다.** 발동 조건이 넓어지면 마무리 신호가 아닌 턴에 마무리 절차가 끼어들고, 좁아지면 마무리 신호를 놓쳐도 신호가 없다.
   ```bash
   bash scripts/selftest-session-wrap-prompt.sh
   ```
