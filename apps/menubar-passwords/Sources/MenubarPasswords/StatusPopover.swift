@@ -28,6 +28,7 @@ struct StatusPopoverActions {
     let openRegister: () -> Void
     let delete: (HostName) -> Void
     let rotate: (HostName) -> Void
+    let replace: (HostName) -> Void
     let copyPending: (HostName) -> Void
     let confirm: (HostName) -> Void
     let cancel: (HostName) -> Void
@@ -192,6 +193,7 @@ struct StatusPopoverView: View {
 }
 
 /// 호스트 한 줄. 보류 중이면 다시 복사 · 확정 · 취소, 아니면 회전 · 삭제를 보인다 (#1422).
+/// 교체는 두 상태 모두에 둔다. 잘못 입력했거나 다른 사람이 바꾼 암호를 넣는 경로다 (#1426).
 private struct HostRow: View {
     let host: HostName
     let isPending: Bool
@@ -213,8 +215,10 @@ private struct HostRow: View {
                 icon("doc.on.doc", help: "새 암호 다시 복사") { actions.copyPending(host) }
                 icon("checkmark.circle", help: "웹에서 바꿨으면 확정") { actions.confirm(host) }
                 icon("xmark.circle", help: "회전 취소 (지금 암호 유지)") { actions.cancel(host) }
+                icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
             } else {
                 icon("arrow.triangle.2.circlepath", help: "회전: 새 암호를 만들어 복사") { actions.rotate(host) }
+                icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
                 icon("trash", help: "삭제") { actions.delete(host) }
             }
         }
@@ -227,8 +231,8 @@ private struct HostRow: View {
     }
 }
 
-/// 반투명 재질 카드. 모서리 12, 안쪽 여백 12, 옅은 테두리.
-private struct GlassCard<Content: View>: View {
+/// 반투명 재질 카드. 모서리 12, 안쪽 여백 12, 옅은 테두리. 등록 화면도 같은 카드를 쓴다 (#1426).
+struct GlassCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {

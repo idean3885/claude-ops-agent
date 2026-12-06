@@ -46,9 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 떨어진 자리에 떠서, 위치를 직접 계산하는 테두리 없는 패널로 띄운다.
     private func configurePopover() {
         let actions = StatusPopoverActions(
-            openRegister: { [weak self] in self?.openRegister() },
+            openRegister: { [weak self] in self?.openRegister(.new) },
             delete: { [weak self] host in self?.holdingPanel { self?.delete(host: host) } },
             rotate: { [weak self] host in self?.holdingPanel { self?.rotate(host: host) } },
+            replace: { [weak self] host in self?.replace(host: host) },
             copyPending: { [weak self] host in self?.holdingPanel { self?.copyPending(host: host) } },
             confirm: { [weak self] host in self?.holdingPanel { self?.confirm(host: host) } },
             cancel: { [weak self] host in self?.holdingPanel { self?.cancel(host: host) } },
@@ -145,14 +146,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static let repairFailedNotice = "접근 목록을 점검하지 못함"
 
-    private func openRegister() {
+    /// 저장하면 그 호스트의 회전 보류를 지운다. 교체도 같은 저장을 거쳐 보류가 비워진다 (#1422 · #1426).
+    private func openRegister(_ form: RegisterForm) {
         closePanel()
         if registerWindow == nil {
             registerWindow = RegisterWindowController(store: store) { [weak self] host in self?.discardPending(host: host) }
         }
         NSApp.activate(ignoringOtherApps: true)
-        registerWindow?.showWindow(nil)
-        registerWindow?.window?.makeKeyAndOrderFront(nil)
+        registerWindow?.present(form)
+    }
+
+    /// 교체: 그 호스트 · 지금 아이디로 등록 화면을 연다. 아이디를 읽지 못해도 빈 아이디로 연다 (#1426).
+    private func replace(host: HostName) {
+        var username = ""
+        do {
+            username = try store.get(host: host)?.username ?? ""
+        } catch {
+            AppLog.result("replace-open", host: host, code: LogCode(error: error))
+        }
+        openRegister(.replacing(host: host, username: username))
     }
 
     private func delete(host: HostName) {
