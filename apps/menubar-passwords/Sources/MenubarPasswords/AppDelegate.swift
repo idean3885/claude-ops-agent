@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var outsideClickMonitor: Any?
+    /// 키체인을 쓰는 팝오버 버튼 동작 동안 팝오버를 닫지 않는다 (#1424).
+    private var panelHold = PanelHold()
     private let popoverModel = StatusPopoverModel()
     private var registerWindow: RegisterWindowController?
     private var picker: PickerController?
@@ -45,11 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configurePopover() {
         let actions = StatusPopoverActions(
             openRegister: { [weak self] in self?.openRegister() },
-            delete: { [weak self] host in self?.delete(host: host) },
-            rotate: { [weak self] host in self?.rotate(host: host) },
-            copyPending: { [weak self] host in self?.copyPending(host: host) },
-            confirm: { [weak self] host in self?.confirm(host: host) },
-            cancel: { [weak self] host in self?.cancel(host: host) },
+            delete: { [weak self] host in self?.holdingPanel { self?.delete(host: host) } },
+            rotate: { [weak self] host in self?.holdingPanel { self?.rotate(host: host) } },
+            copyPending: { [weak self] host in self?.holdingPanel { self?.copyPending(host: host) } },
+            confirm: { [weak self] host in self?.holdingPanel { self?.confirm(host: host) } },
+            cancel: { [weak self] host in self?.holdingPanel { self?.cancel(host: host) } },
             openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
             update: { [weak self] in self?.launchUpdate() },
             quit: { NSApp.terminate(nil) }
@@ -78,12 +80,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closePanel() {
+        guard panelHold.allowsClose else { return }
         panel?.orderOut(nil)
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
         }
     }
+
+    /// 키체인 암호 대화상자가 떠도 팝오버가 닫히지 않게 붙잡고 동작을 실행한다.
+    /// 대화상자가 남긴 포커스 이동 · 바깥 클릭은 동작이 끝난 뒤 메인 큐에서 처리되므로, 다음 차례에 놓고 팝오버를 다시 앞으로 가져온다.
+    private func holdingPanel(_ work: () -> Void) {
+        panelHold.begin()
+        work()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdReleaseDelay) { [weak self] in
+            guard let self, self.panelHold.end(), let panel = self.panel, panel.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private static let holdReleaseDelay: TimeInterval = 0.3
 
     /// 팝오버를 열 때마다 목록 · 권한 상태 · 플러그인 설치본의 버전을 새로 읽는다. 등록 윈도우의 저장 · 삭제는 다음 열기에 보인다.
     private func refreshPopoverModel() {
