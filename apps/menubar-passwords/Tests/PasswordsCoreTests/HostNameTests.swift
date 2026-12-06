@@ -22,13 +22,46 @@ final class HostNameTests: XCTestCase {
         assertRejected(".", .empty)
     }
 
-    // 호스트 이름이 아닌 문자열(주소 전체 · 경로 · 포트)이 키가 되면 탭 호스트와 정확 일치가 깨진다.
-    func test_공백_스킴_경로_포트가_섞인_입력은_거부한다() {
+    // 호스트 이름이 아닌 문자열(주소 전체 · 경로)이 키가 되면 탭 호스트와 정확 일치가 깨진다.
+    func test_공백_스킴_경로가_섞인_입력은_거부한다() {
         assertRejected("login dev.example.com", .containsWhitespace)
         assertRejected("login\tdev.example.com", .containsWhitespace)
         assertRejected("https://login.dev.example.com", .containsScheme)
         assertRejected("login.dev.example.com/signin", .containsPath)
-        assertRejected("login.dev.example.com:8443", .containsPort)
+    }
+
+    // 포트 포워딩한 로컬 서비스는 호스트가 모두 localhost 라 포트로만 구분된다 (#1416).
+    func test_포트가_붙으면_호스트와_포트가_함께_키가_된다() throws {
+        let entry = try HostName(normalizing: " LocalHost:08443 ")
+        XCTAssertEqual(entry.value, "localhost:8443")
+        XCTAssertEqual(entry.host, "localhost")
+        XCTAssertEqual(entry.port, 8443)
+        XCTAssertNil(try HostName(normalizing: "localhost").port)
+        XCTAssertEqual(try HostName(normalizing: "login.dev.example.com.:1").value, "login.dev.example.com:1")
+        XCTAssertEqual(try HostName(normalizing: "localhost:65535").port, 65535)
+    }
+
+    // 포트 칸이 비거나 범위 밖이거나 콜론이 여럿(IPv6 · 사용자 정보)이면 어떤 서비스와도 대응하지 않는 키가 된다.
+    func test_범위_밖이거나_모양이_틀린_포트는_거부한다() {
+        assertRejected("localhost:", .invalidPort)
+        assertRejected("localhost:0", .invalidPort)
+        assertRejected("localhost:65536", .invalidPort)
+        assertRejected("localhost:000008443", .invalidPort)
+        assertRejected("localhost:84a3", .invalidPort)
+        assertRejected("localhost:+443", .invalidPort)
+        assertRejected("localhost:8443:1", .invalidPort)
+        assertRejected("::1", .invalidPort)
+        assertRejected("user:secret@localhost", .invalidPort)
+        assertRejected(":8443", .empty)
+    }
+
+    // 기본 포트를 추정하면 다른 서비스의 암호가 나간다. 포트까지 같아야 일치한다.
+    func test_포트가_다르면_다른_항목이다() throws {
+        let registered = [try HostName(normalizing: "localhost:8443"), try HostName(normalizing: "example.com")]
+        XCTAssertEqual(HostLookup.match(try HostName(normalizing: "localhost:8443"), in: registered)?.value, "localhost:8443")
+        XCTAssertNil(HostLookup.match(try HostName(normalizing: "localhost"), in: registered))
+        XCTAssertNil(HostLookup.match(try HostName(normalizing: "localhost:9443"), in: registered))
+        XCTAssertNil(HostLookup.match(try HostName(normalizing: "example.com:443"), in: registered))
     }
 
     // 호스트 이름 규칙 밖의 글자 · 빈 라벨이 키가 되면 탭 호스트와 같아질 수 없는 항목이 생기거나, 사용자 정보가 붙은 주소가 키가 된다.
@@ -58,6 +91,9 @@ final class HostNameTests: XCTestCase {
     func test_실측_예약_이름은_invalid_최상위_도메인뿐이다() throws {
         XCTAssertTrue(try HostName(normalizing: "measure.invalid").isMeasurementReserved)
         XCTAssertTrue(try HostName(normalizing: "invalid").isMeasurementReserved)
+        // 포트가 붙어도 호스트로 판정한다 (#1416).
+        XCTAssertTrue(try HostName(normalizing: "measure.invalid:8443").isMeasurementReserved)
+        XCTAssertFalse(try HostName(normalizing: "login.example.com:8443").isMeasurementReserved)
         for raw in ["login.dev.example.com", "invalid.example.com", "measureinvalid", "login.invalid.example.com"] {
             XCTAssertFalse(try HostName(normalizing: raw).isMeasurementReserved, raw)
         }
