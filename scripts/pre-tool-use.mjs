@@ -540,7 +540,9 @@ function gateRequestPending(transcriptPath) {
     } else if (list && toolName === 'Bash') {
       const v = findAccessViolation(list, command, hookInput.cwd || process.cwd());
       // 중지된 대상은 긴급 갈래로도 열지 않는다. 꺼진 대상은 열어도 답이 없다 (#1338)
-      if (v && (v.reason === 'stopped' || !allowedScopes(hookInput.session_id).has(ACCESS_EMERGENCY_SCOPE))) deny = accessDenyMessage(v);
+      if (v && (v.reason === 'stopped' || !allowedScopes(hookInput.session_id).has(ACCESS_EMERGENCY_SCOPE))) {
+        deny = accessDenyMessage(v, v.reason === 'stopped' ? [] : accessCarryScopes(command, hookInput));
+      }
     }
   } catch (e) {
     truncationNotice += `[ops-agent 접근 대상 허용 목록] 판정하지 못했습니다: ${(e && e.message) || e}. 이 호출은 목록 대조 없이 진행됩니다.\n`;
@@ -889,8 +891,11 @@ if (!DISABLE) {
           // TTL 이 함께 연장되어 먼저 연 갈래의 개방 시간이 사람이 의도한 길이를 넘기기 때문이다.
           // 마커는 사람이 마지막으로 승인한 것을 그대로 담고, 합치는 일은 이 메시지가 한다.
           const blockedScopes = [...new Set(gateResult.ops.map(o => o.scope).filter(Boolean))];
-          // 긴급 조회 갈래는 싣지 않는다. 다른 갈래와 함께 열면 기본 개방 시간이 30분으로 늘어난다 (#1327)
-          const openScopes = (gateResult.allowed || []).filter(s => s && s !== 'all' && s !== 'unscoped' && s !== ACCESS_EMERGENCY_SCOPE);
+          // 긴급 조회 갈래는 이 명령이 그 갈래 없이 접근 대상 가드에 막힐 때만 싣는다. 다른 갈래와 함께 열면
+          // 기본 개방 시간이 30분으로 늘어나 필요 없을 때는 싣지 않는다 (#1327). 필요한데 빼면 긴급 갈래가 닫혀
+          // 같은 명령이 다시 접근 대상 가드에 막힌다 (#1418).
+          const openScopes = (gateResult.allowed || []).filter(s => s && s !== 'all' && s !== 'unscoped'
+            && (s !== ACCESS_EMERGENCY_SCOPE || needsAccessEmergency(command, hookInput.cwd)));
           const carried = openScopes.filter(s => !blockedScopes.includes(s));
           const scopeArg = [...blockedScopes, ...carried].join(',') || 'all';
           const msg = `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +
@@ -2052,6 +2057,34 @@ function harnessBashAllowRules(dir) {
     try { objs.push(JSON.parse(readFileSync(f, 'utf8'))); } catch { /* 읽지 못한 설정은 건너뛴다 */ }
   }
   return bashAllowRulesFrom(objs);
+}
+
+// 접근 대상 차단 안내의 긴급 갈래 개방 명령에 함께 실을 갈래 (#1418).
+// `on` 은 열려 있던 갈래를 대체한다. 긴급 갈래만 제시하면 지금 열린 쓰기 갈래가 닫히고, 같은 명령이 이어서
+// 한시 권한에 막혀 사람이 개방 명령을 두세 번 친다. 그래서 지금 열린 갈래와 이 명령이 거칠 한시 권한 갈래를 싣는다.
+// all 은 긴급 갈래를 포함하지 않아 따로 열면 닫히므로 함께 싣는다(`on access-emergency,all`). unscoped 는 갈래 이름이 아니라 싣지 않는다.
+// 판정하지 못하면 열린 갈래만 싣는다.
+function accessCarryScopes(command, hookInput) {
+  const open = [...allowedScopes(hookInput.session_id)];
+  let needed = [];
+  if (!GATE_DISABLE) {
+    try {
+      needed = runActionGate(command, hookInput.session_id, hookInput.cwd).ops.map(o => o.scope);
+    } catch { needed = []; }
+  }
+  return [...new Set([...needed, ...open])]
+    .filter(s => s && s !== 'unscoped' && s !== ACCESS_EMERGENCY_SCOPE);
+}
+
+// 이 명령이 긴급 갈래 없이는 접근 대상 가드에 막히는지 (#1418). 목록이 없거나 판정하지 못하면 아니다.
+// 중지된 대상은 긴급 갈래로도 열리지 않으니 필요로 보지 않는다.
+function needsAccessEmergency(command, cwd) {
+  try {
+    const list = loadAccessTargets();
+    if (!list) return false;
+    const v = findAccessViolation(list, command, cwd || process.cwd());
+    return !!v && v.reason !== 'stopped';
+  } catch { return false; }
 }
 
 // 마커가 담은 허용 갈래 집합. 비어 있으면 아무것도 열려 있지 않다.
