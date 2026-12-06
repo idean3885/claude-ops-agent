@@ -45,10 +45,11 @@
  *    걸리면 차단한다. 비활성 OPS_AGENT_BODY_LINT_DISABLE=1.
  * 9. 가드 해제 대입 차단 (#1142): Bash 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하면(명령 머리 · env · export
  *    · declare -x) 차단한다. 비활성 변수는 모두 사람이 세션 환경에서 켠다. 비활성 OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1.
- * 10. 전문가 경유 지표 (#1154, ADR-0043): 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, gh api 댓글 · 리뷰, 범위 안 md 를 담은 커밋, 오버레이가 더한 도구)가
- *    통과할 때 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 경유 · 누락 · 판정 불가로 남긴다. 막지 않는다.
- *    경유는 전문가 호출 결과의 첫 줄 판정 표식뿐이다. 메인 텍스트의 표식 · 전문가 파일 직접 읽기는 경유가 아니다.
- *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1.
+ * 10. 전문가 경유 (#1154 · #1400, ADR-0043): 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, gh api 댓글 · 리뷰, 범위 안 md 를 미는 push, 오버레이가 더한 도구)가
+ *    다른 가드를 통과하면 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 경유 · 누락 · 판정 불가로 남긴다.
+ *    누락 · 인라인(메인 세션의 전문가 파일 직접 읽기) · 마지막 판정 revise · hold 는 막는다. 판정 불가는 기록만 한다.
+ *    경유는 전문가 호출 결과의 첫 줄 pass 표식뿐이다. 메인 텍스트의 표식 · 전문가 파일 직접 읽기는 경유가 아니다.
+ *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (기록과 차단 모두).
  * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
  *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
  *
@@ -66,10 +67,10 @@ import { homedir, tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { scanWhatViolations, snippet } from './what-guard-rules.mjs';
 import { findIntrusions } from './han-intrusion.mjs';
-import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
+import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch, resolveDefaultBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
-import { analyzeCommits, broadScopes } from './commit-scope.mjs';
+import { analyzePushes } from './push-scope.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
 import {
@@ -230,8 +231,9 @@ const FLOW_ACTION_RES = [
 const FLOW_SCRIPT_RE = /^(?:(?:bash|sh)\s+)?(\S+)(?:\s+([\s\S]*))?$/;
 const flowEntryConfigPath = () => join(homedir(), '.claude', 'ops-agent', 'flow-entry.local.json');
 const FLOW_SCAN_CHUNK = 4 << 20;
-// 전문가 경유 지표 (#1154). 판정 상수도 훅 본문보다 위에 둔다 (초기화 전 접근 방지).
-// 기록은 통과하는 호출의 respondContinue 안에서만 한다. 뒤 가드에 막힌 쓰기를 세면 재시도가 두 번 남는다.
+// 전문가 경유 (#1154 · #1400). 판정 상수도 훅 본문보다 위에 둔다 (초기화 전 접근 방지).
+// 판정 · 기록 · 차단은 다른 가드를 모두 통과한 호출의 respondContinue 안에서만 한다. 다른 가드에 막힌 쓰기를 세면 재시도가 두 번 남는다.
+// 이 가드가 막은 쓰기는 blocked 로 남긴다(막힌 수가 다시 열 조건 「첫 쓰기 지연 · 오탐」의 원천이다). 막힌 쓰기는 흔적을 소비하지 않는다.
 const EXPERT_ROUTE_DISABLE = process.env.OPS_AGENT_EXPERT_ROUTE_DISABLE === '1';
 const ROUTE_OVERLAY_FILE = () => join(homedir(), '.claude', 'ops-agent', 'route-surfaces.local.json');
 const ROUTE_GH = String.raw`^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+`;
@@ -271,9 +273,15 @@ const ROUTE_API_REVIEW_EVENT_PATH_RE = /(?:^|\/)pulls\/\d+\/reviews(?:\/\d+\/eve
 const ROUTE_API_REVIEW_EVENT_MUTATION_RE = /\b(?:addPullRequestReview|submitPullRequestReview)\b/;
 const ROUTE_API_COMMENTS_FIELD_RE = /(?:^|\s)(?:-f|--raw-field|-F|--field)(?:=|\s+)["']?comments\[/;
 const ROUTE_API_INPUT_RE = /(?:^|\s)--input(?:=|\s+)(\S+)/g;
-// 레포 문서는 초고 쓰기(Write · Edit)가 판정보다 먼저 와서, 「판정 뒤 보낸다」를 커밋 시점에 본다(commit-md).
-// 커밋 판별은 플로우 진입과 같은 정규식이다. 변경 기록은 커밋 메시지와 같은 장르라 범위 표 「다루지 않는다」를 따라 뺀다.
+// 레포 문서는 초고 쓰기(Write · Edit)가 판정보다 먼저 와서, 「판정 뒤 보낸다」를 다른 사람이 읽게 되는 push 시점에 본다(push-md, #1400).
+// 커밋은 보지 않는다. 같은 판정 뒤 문서 커밋을 나눠도 push 하나가 판정 하나를 쓴다.
+// 변경 기록은 커밋 메시지와 같은 장르라 범위 표 「다루지 않는다」를 따라 뺀다.
 const ROUTE_DOC_RE = /\.md$/i;
+const ROUTE_BLOCK_VALUES = new Set(['revise', 'hold']);
+const ROUTE_DENY_HEADER = '[ops-agent 전문가 경유 · 차단]';
+// 흔적 종류. 서브에이전트 자기 기록은 전문가 파일 직접 읽기(read)를 흔적으로 세지 않는다 (#1400)
+const TRACE_KINDS = ['via', 'agent', 'read', 'skill'];
+const SUBAGENT_TRACE_KINDS = ['via', 'agent', 'skill'];
 // 변경 기록의 이름은 둘로 나눈다. CHANGELOG 는 대소문자를 가리지 않고(changelog.md), CHANGES · HISTORY · NEWS ·
 // RELEASES · RELEASE_NOTES 는 대문자일 때만 본다(docs/history.md 같은 소문자 이름은 레포 문서다).
 // 접미는 언어 코드(.ko · .zh-Hant-TW) · 판 번호(-v2 · .1.2) · 보관(.old · -archive)만 받는다(changelog-guide.md 는 레포 문서다).
@@ -349,8 +357,8 @@ const DIFF_SCAN_LIMIT = 256 * 1024;
 // `git log --grep commit` 같은 조회 명령을 오인하지 않는다.
 const GIT_GLOBAL_OPT = String.raw`(?:-[cC]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)(?:=\S+|\s+\S+)|--no-pager|--no-replace-objects|--bare|--literal-pathspecs|-p|--paginate)`;
 const GIT_COMMIT_RE = new RegExp(String.raw`\bgit\s+(?:${GIT_GLOBAL_OPT}\s+)*commit\b`);
-// 커밋 세그먼트(전문가 경유 commit-md). 세그먼트 머리에서만 보고, git 과 commit 사이 전역 옵션(-c · -C 등)을 받는다.
-const ROUTE_COMMIT_RE = new RegExp(String.raw`^(?:\S*\/)?git\s+(?:${GIT_GLOBAL_OPT}\s+)*commit\b`);
+// push 가 든 명령인가(전문가 경유 push-md). 걸리면 셸 해석(push-scope.mjs)으로 push 인자를 읽는다.
+const ROUTE_PUSH_RE = new RegExp(String.raw`\bgit\s+(?:${GIT_GLOBAL_OPT}\s+)*push\b`);
 const VALUE_FLAGS = new Set([
   '-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig',
   '-o', '--output', '-l', '--selector', '--field-selector', '-f', '--filename',
@@ -1050,7 +1058,13 @@ respondContinue();
 // 세션 컨텍스트는 SessionStart 훅이 1회 주입한다 (scripts/session-start.mjs).
 // 이 훅은 가드 판정만 담당한다. 통과 시 추가 컨텍스트는 도구 경계 조치 한 줄(passNotice)뿐이다.
 function respondContinue() {
-  recordExpertRoute();
+  const routeDeny = recordExpertRoute();
+  if (routeDeny) {
+    const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: routeDeny } };
+    if (truncationNotice) out.systemMessage = truncationNotice;
+    process.stdout.write(JSON.stringify(out));
+    return;
+  }
   if (passNotice) {
     const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: passNotice } };
     if (truncationNotice) out.systemMessage = truncationNotice;
@@ -1601,44 +1615,6 @@ function extractShortFileOption(command, name, out) {
       } catch { /* 읽기 실패는 무시 */ }
     }
   }
-}
-
-// 커밋에 담길 변경의 범위. 해석은 commit-scope.mjs(셸 인용 · 명령 대체 · 히어닥 · 리다이렉션을 따라 커밋 인자를 읽는다)다.
-// 경유 지표(commit-md)만 쓴다. 커밋마다 { start, scopes }. 셸로 읽지 못하면 넉넉한 범위 하나다.
-function commitsIn(command) {
-  const commits = analyzeCommits(command);
-  if (commits === null) return [{ start: Infinity, scopes: broadScopes(/\bgit\s+(?:add|stage)\b/.test(command)) }];
-  return commits;
-}
-
-// 범위 하나의 diff. HEAD 가 없으면(첫 커밋) 스테이징분으로 한 번 더 본다. 읽지 못하면 null.
-// untracked 는 추적하지 않는 파일의 줄 수를 --numstat 모양으로 만든다.
-function gitDiffScope(scope, opts, cwd) {
-  if (scope.rev === 'untracked') return untrackedNumstat(cwd);
-  const run = rev => execFileSync('git', ['-c', 'core.quotePath=false', 'diff', rev, ...opts, '--no-color', '--', ...scope.paths], {
-    cwd, encoding: 'utf8', timeout: budgeted(1200), maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  try { return run(scope.rev); } catch {
-    if (scope.rev !== 'HEAD') return null;
-    try { return run('--cached'); } catch { return null; }
-  }
-}
-
-function untrackedNumstat(cwd) {
-  let list;
-  try {
-    list = execFileSync('git', ['ls-files', '-z', '--others', '--exclude-standard'], {
-      cwd, encoding: 'utf8', timeout: budgeted(800), maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
-    }).split('\0').filter(Boolean);
-  } catch { return null; }
-  let out = '';
-  for (const rel of list) {
-    let text;
-    try { text = readFileSync(join(cwd, rel), 'utf8'); } catch { continue; }
-    if (text.includes('\0')) continue;
-    out += `${text ? countLines(text) : 0}\t0\t${rel}\n`;
-  }
-  return out;
 }
 
 function stripQuotes(s) {
@@ -2422,31 +2398,86 @@ function flowGuideLoaded(sessionId, transcriptPath) {
   return complete ? 'missed' : 'unknown';
 }
 
-// ─── 전문가 경유 지표 (#1154, ADR-0043 결정 2) ───
-// 공유 표면 쓰기가 통과할 때 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 한 줄 남긴다. 막지 않는다 (2주 기록 뒤 차단 판정).
-// 경유는 전문가 파일을 가리키는 에이전트 호출의 결과 첫 줄이 판정 표식일 때뿐이다. 결과는 세 길로 온다:
+// ─── 전문가 경유 (#1154 · #1400, ADR-0043 결정 2) ───
+// 공유 표면 쓰기가 다른 가드를 통과하면 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 한 줄 남기고, 누락이면 막는다.
+// 경유는 전문가 파일을 가리키는 에이전트 호출의 결과 첫 줄이 pass 표식일 때뿐이다. 결과는 세 길로 온다:
 // 도구 결과(동기 호출) · 완료 알림의 result(백그라운드 호출) · 넘김 틀(SubagentHandback, 결과 자리에는 안내만 남는다).
-// 메인 텍스트의 표식은 메인이 스스로 쓴 것이라 세지 않는다. 전문가 파일을 메인이 직접 읽은 것은 판정 불가(inline)다.
+// 메인 텍스트의 표식은 메인이 스스로 쓴 것이라 세지 않는다. 전문가 파일을 메인 세션이 직접 읽은 것은 인라인이고 누락과 같이 막는다.
+// 막는 것: 누락 · 인라인 · 마지막 판정 revise · hold. 기록만 하는 것: 대화 기록 없음 · 예산 부족 · 전문가 스킬만 부름 · 범위를 모르는 push.
+// 막을 때 돌려주는 거부 사유. 막지 않으면 빈 문자열.
 function recordExpertRoute() {
-  if (!routeInput) return;
+  if (!routeInput) return '';
   const hookInput = routeInput;
   routeInput = null;
   // 대화 기록 경로가 없는 호출(자체 점검 · 수동 실행)은 세지 않는다. 실제 하네스 입력에는 늘 있다 (플로우 진입과 같다)
-  if (!hookInput.transcript_path) return;
+  if (!hookInput.transcript_path) return '';
   try {
     // 한 호출에 표면이 여럿이면 표면마다 한 줄이다. 판정 · 소비는 명령 순서대로 해서, 앞 표면이 소비한 흔적은 뒤 표면에서 stale 이다.
-    for (const found of detectRouteSurfaces(hookInput)) recordOneRoute(hookInput, found);
-  } catch { /* 기록 실패가 판정을 바꾸지 않는다 */ }
+    const surfaces = detectRouteSurfaces(hookInput);
+    if (!surfaces.length) return '';
+    const lines = [];
+    const before = new Map();
+    for (const found of surfaces) {
+      const judged = judgeExpertRoute(hookInput);
+      lines.push({ found, judged });
+      // 범위를 모르는 push 는 표면인지 모르므로 흔적을 소비하지 않는다
+      if (found.rangeUnknown) continue;
+      for (const c of judged.consume || []) {
+        try {
+          const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
+          if (!before.has(c.cacheFile)) before.set(c.cacheFile, st.lastWrite);
+          st.lastWrite = c.offset;
+          writeFileSync(c.cacheFile, JSON.stringify(st));
+        } catch { /* 캐시가 없으면 다음 쓰기가 이 흔적을 다시 본다 */ }
+      }
+    }
+    const blocking = lines.find(l => routeBlocks(l.found, l.judged));
+    // 한 호출은 한꺼번에 막힌다. 막힌 호출의 쓰기는 하나도 나가지 않으므로 앞 표면의 소비도 되돌린다
+    if (blocking) {
+      for (const [cacheFile, lastWrite] of before) {
+        try {
+          const st = JSON.parse(readFileSync(cacheFile, 'utf8'));
+          st.lastWrite = lastWrite;
+          writeFileSync(cacheFile, JSON.stringify(st));
+        } catch { /* 되돌리지 못하면 다음 쓰기가 누락으로 막혀 판정을 다시 받는다 */ }
+      }
+    }
+    for (const l of lines) appendRouteLine(hookInput, l.found, l.judged, !!blocking);
+    return blocking ? routeDenyMessage(blocking.found, blocking.judged, surfaces.length) : '';
+  } catch { return ''; /* 판정 실패가 쓰기를 막지 않는다 */ }
 }
 
-// 경유 지표의 기록 · 캐시 자리. 판별 도구(expert-route-probe.mjs)는 실제 HOME 그대로 훅을 실행하고 이 자리만 임시 디렉토리로 돌린다.
+// 막는가. 판정 불가(대화 기록 없음 · 예산 · 전문가 스킬만)는 막지 않는다. 인라인만 판정 불가 가운데 막는다(ADR-0043 열린 질문 첫 항목의 결정).
+function routeBlocks(found, judged) {
+  if (found.rangeUnknown) return false;
+  if (judged.verdict === 'missed') return true;
+  return judged.verdict === 'unknown' && judged.reason === 'inline';
+}
+
+function routeDenyReason(judged) {
+  if (judged.verdictValue && ROUTE_BLOCK_VALUES.has(judged.verdictValue)) {
+    return judged.verdictValue === 'revise' ? '마지막 판정이 수정 필요(revise)입니다' : '마지막 판정이 보류(hold)입니다';
+  }
+  if (judged.reason === 'inline') return '메인 세션이 전문가 파일을 직접 읽었을 뿐 판정 결과가 없습니다';
+  if (judged.stale) return '마지막 판정은 직전 쓰기가 이미 썼습니다';
+  if (judged.trace === 'agent') return '전문가 호출이 판정 표식 없이 끝났습니다';
+  return '판정 흔적이 없습니다';
+}
+
+function routeDenyMessage(found, judged, count) {
+  return `${ROUTE_DENY_HEADER} 공유 표면 쓰기(${found.surface})에 기술 커뮤니케이션 전문가의 pass 판정이 없습니다: ${routeDenyReason(judged)} (ADR-0043 결정 2).\n`
+    + '기술 커뮤니케이션 전문가(~/.claude/ops-agent/current/experts/tech-comm.md)를 서브에이전트로 불러 이 글을 판정받고, 반환 첫 줄이 [tech-comm-verdict: pass] 이면 다시 씁니다.\n'
+    + (count > 1 ? '판정 하나는 쓰기 하나가 씁니다. 한 호출에 쓰기가 여럿이면 쓰기마다 판정받고 나눠 실행합니다.\n' : '')
+    + '비활성: 사람이 세션 환경에서 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (명령 앞 대입은 차단)';
+}
+
+// 경유 기록의 기록 · 캐시 자리. 판별 도구(expert-route-probe.mjs)는 실제 HOME 그대로 훅을 실행하고 이 자리만 임시 디렉토리로 돌린다.
 // HOME 을 바꾸면 명령 · git 설정의 `~` 와 includeIf 조건이 다른 곳으로 풀려 실제 세션과 답이 달라진다.
 // 상단 실행 중에 불리므로 const 가 아니라 함수 선언이다(TDZ).
 function expertRouteBase() { return process.env.OPS_AGENT_EXPERT_ROUTE_DIR || join(homedir(), '.claude', 'ops-agent'); }
 
-function recordOneRoute(hookInput, found) {
+function appendRouteLine(hookInput, found, judged, blocked) {
   try {
-    const judged = judgeExpertRoute(hookInput);
     const now = new Date();
     const dir = join(expertRouteBase(), 'metrics');
     mkdirSync(dir, { recursive: true });
@@ -2459,22 +2490,16 @@ function recordOneRoute(hookInput, found) {
       tool: hookInput.tool_name,
       repo: basename(hookInput.tool_name === 'Bash' ? resolveCommandCwd(String((hookInput.tool_input || {}).command || ''), cwd, true).cwd : cwd),
       bodyLines: found.bodyLines,
+      ...(found.rangeUnknown ? { range: 'unknown' } : {}),
       verdict: judged.verdict,
       trace: judged.trace,
       scope: judged.scope,
       stale: judged.stale,
       afterCompact: judged.afterCompact,
+      blocked,
       ...(judged.reason ? { reason: judged.reason } : {}),
       ...(judged.verdictValue ? { verdictValue: judged.verdictValue } : {}),
     }) + '\n');
-    // 기록한 쓰기가 흔적을 소비한다. 다음 쓰기는 이 뒤에 생긴 흔적만 본다.
-    for (const c of judged.consume || []) {
-      try {
-        const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
-        st.lastWrite = c.offset;
-        writeFileSync(c.cacheFile, JSON.stringify(st));
-      } catch { /* 캐시가 없으면 다음 쓰기가 이 흔적을 다시 본다 */ }
-    }
   } catch { /* 기록 실패가 판정을 바꾸지 않는다 */ }
 }
 
@@ -2514,11 +2539,10 @@ function detectRouteSurfaces(hookInput) {
     // 히어닥 본문은 명령이 아니라 입력 글이다. 본문 줄을 빈칸으로 바꿔 세그먼트로 읽지 않는다(글자 위치는 그대로 둔다)
     const scan = blankHeredocBodies(command);
     for (const seg of gateSegments(scan)) {
-      // 표면의 순서는 명령 글자 위치다. 커밋은 아래에서 셸 해석으로 따로 찾아 같은 순서에 끼운다
+      // 표면의 순서는 명령 글자 위치다. push 는 아래에서 셸 해석으로 따로 찾아 같은 순서에 끼운다
       const at = seg ? scan.indexOf(seg, cursor) : -1;
       const pos = at >= 0 ? at : cursor;
       if (at >= 0) cursor = at + seg.length;
-      if (ROUTE_COMMIT_RE.test(seg)) continue;
       const apiSurface = ROUTE_GH_API_RE.test(seg) ? ghApiRouteSurface(seg, resolveCommandCwd(command, hookInput.cwd || process.cwd(), true).cwd) : null;
       if (apiSurface) {
         const texts = ghApiBodyTexts(seg);
@@ -2539,13 +2563,16 @@ function detectRouteSurfaces(hookInput) {
         break;
       }
     }
-    if (GIT_COMMIT_RE.test(command)) {
+    if (ROUTE_PUSH_RE.test(command)) {
       const cwd = resolveCommandCwd(command, hookInput.cwd || process.cwd(), true);
-      // why: 지표는 최선만 한다. 셸 변수 cd 처럼 위치를 못 구하면 훅이 받은 작업 위치로 보고 센다 (#1186)
+      // why: 셸 변수 cd 처럼 위치를 못 구하면 훅이 받은 작업 위치로 보고 센다 (#1186)
       const base = cwd.ok ? cwd.cwd : (hookInput.cwd || process.cwd());
-      for (const c of commitsIn(command)) {
-        const docLines = commitDocLines(c.scopes, base);
-        if (docLines !== null) found.push({ pos: c.start, surface: 'commit-md', bodyLines: docLines });
+      const pushes = analyzePushes(command);
+      // 셸로 읽지 못하면 무엇을 미는지 모른다. 범위를 모르는 push 하나로 기록만 한다
+      for (const p of pushes === null ? [{ start: Infinity, uncertain: true }] : pushes) {
+        const doc = pushDocLines(p, base);
+        if (doc.unknown) found.push({ pos: p.start, surface: 'push-md', bodyLines: null, rangeUnknown: true });
+        else if (doc.lines !== null) found.push({ pos: p.start, surface: 'push-md', bodyLines: doc.lines });
       }
       found.sort((a, b) => a.pos - b.pos);
     }
@@ -2572,47 +2599,79 @@ function blankHeredocBodies(command) {
   });
 }
 
-// 커밋에 담길 범위 안 md 의 추가 · 변경 줄 합. 범위 안 md 가 없거나 diff 를 읽지 못하면 null. 파일 경로는 돌려주지 않는다.
-// 담길 범위는 그 커밋의 인자로 정한다(commitsIn). 해석이 불확실하면 스테이징분과 추적 변경을 함께 본다.
+// push 가 미는 커밋들의 범위 안 md 추가 · 변경 줄 합 (#1400). 파일 경로는 돌려주지 않는다.
+// { lines } 범위 안 md 가 있으면 줄 합, 없으면 lines null(표면 아님). 미는 범위를 구하지 못하면 { unknown: true }.
+// 범위는 refspec 마다 「원격 추적 브랜치...미는 커밋」이다. 원격 추적 브랜치가 없으면(새 브랜치) 원격 기본 브랜치 대비로 본다.
+// 미는 커밋이 없는 push(--dry-run · --help · --delete · 지우기 refspec)는 표면이 아니다.
+function pushDocLines(push, baseCwd) {
+  if (push.noop) return { lines: null };
+  if (push.uncertain || push.many) return { unknown: true };
+  let cwd = baseCwd;
+  for (const d of push.dirs || []) cwd = resolvePath(cwd, expandHome(d));
+  const git = args => {
+    try {
+      return execFileSync('git', args, {
+        cwd, encoding: 'utf8', timeout: budgeted(800), maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch { return null; }
+  };
+  const verify = ref => git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  const current = git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const remote = push.remote ?? ((current && git(['config', '--get', `branch.${current}.remote`])) || 'origin');
+  // 원격 자리가 이름이 아니라 주소 · 경로면 원격 추적 브랜치를 이름으로 찾지 못한다
+  const remoteName = /^[\w.-]+$/.test(remote) && git(['config', '--get', `remote.${remote}.url`]) !== null ? remote : null;
+  if (!remoteName) return { unknown: true };
+  const specs = push.refspecs && push.refspecs.length ? push.refspecs : [{ src: 'HEAD', dst: 'HEAD' }];
+  const ranges = [];
+  for (const spec of specs) {
+    const head = verify(spec.src);
+    if (!head) return { unknown: true };
+    const dst = spec.dst === 'HEAD' ? current : spec.dst.replace(/^refs\/heads\//, '');
+    let base = dst && verify(`refs/remotes/${remoteName}/${dst}`) ? `refs/remotes/${remoteName}/${dst}` : null;
+    if (!base) {
+      const sym = git(['symbolic-ref', '--quiet', `refs/remotes/${remoteName}/HEAD`]);
+      const name = sym ? sym.replace(`refs/remotes/${remoteName}/`, '')
+        : resolveDefaultBranch(a => git(a.split(' ')));
+      if (name && verify(`refs/remotes/${remoteName}/${name}`)) base = `refs/remotes/${remoteName}/${name}`;
+    }
+    if (!base) return { unknown: true };
+    ranges.push(`${base}...${head}`);
+  }
+  const lines = docLinesInRanges(ranges, cwd);
+  return lines === undefined ? { unknown: true } : { lines };
+}
+
+// 범위들의 범위 안 md 추가 · 변경 줄 합. 범위 안 md 가 없으면 null, diff 를 읽지 못하면 undefined.
 // 내용 변경 없는 파일 삭제 · 이름 변경만 든 md 는 글을 쓰지 않아 뺀다(범위 표 「다루지 않는다」).
-function commitDocLines(scopes, cwd) {
+// 이름을 바꾸며 내용도 고친 것(R100 미만)은 두 경로를 다 넣어 --no-renames 줄 수 그대로 센다.
+function docLinesInRanges(ranges, cwd) {
+  const diff = (range, opts) => {
+    try {
+      return execFileSync('git', ['-c', 'core.quotePath=false', 'diff', range, ...opts, '--no-color'], {
+        cwd, encoding: 'utf8', timeout: budgeted(1200), maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch { return null; }
+  };
   const perFile = new Map();
-  for (const scope of scopes) {
-    const out = gitDiffScope(scope, ['--numstat', '--no-renames'], cwd);
-    if (out === null) continue;
-    for (const l of out.split('\n')) {
+  const written = new Set();
+  for (const range of ranges) {
+    const numstat = diff(range, ['--numstat', '--no-renames']);
+    const status = diff(range, ['--name-status', '-M']);
+    if (numstat === null || status === null) return undefined;
+    for (const l of status.split('\n')) {
+      const [st, ...paths] = l.split('\t');
+      if (!st || !paths.length || st === 'D' || st === 'R100') continue;
+      for (const p of paths) written.add(p);
+    }
+    for (const l of numstat.split('\n')) {
       const m = l.match(/^(\d+|-)\t(?:\d+|-)\t(.+)$/);
       if (!m || !ROUTE_DOC_RE.test(m[2]) || isChangelogDoc(m[2])) continue;
       perFile.set(m[2], Math.max(perFile.get(m[2]) || 0, m[1] === '-' ? 0 : Number(m[1])));
     }
   }
-  const written = docPathsWithContent(scopes, cwd);
-  if (written) for (const path of perFile.keys()) if (!written.has(path)) perFile.delete(path);
+  for (const path of perFile.keys()) if (!written.has(path)) perFile.delete(path);
   if (!perFile.size) return null;
   return [...perFile.values()].reduce((a, b) => a + b, 0);
-}
-
-// 범위 안에서 내용이 바뀐 경로. 파일 삭제(D)와 내용 그대로인 이름 변경(R100)의 양쪽 경로는 넣지 않는다.
-// 이름을 바꾸며 내용도 고친 것(R100 미만)은 두 경로를 다 넣어 --no-renames 줄 수 그대로 센다.
-// 어느 범위든 상태를 읽지 못하면 null 이다. 모르는 것을 빼면 쓰기가 빠진다
-function docPathsWithContent(scopes, cwd) {
-  const written = new Set();
-  for (const scope of scopes) {
-    if (scope.rev === 'untracked') {
-      const out = untrackedNumstat(cwd);
-      if (out === null) return null;
-      for (const l of out.split('\n')) { const m = l.match(/^[^\t]*\t[^\t]*\t(.+)$/); if (m) written.add(m[1]); }
-      continue;
-    }
-    const out = gitDiffScope(scope, ['--name-status', '-M'], cwd);
-    if (out === null) return null;
-    for (const l of out.split('\n')) {
-      const [status, ...paths] = l.split('\t');
-      if (!status || !paths.length || status === 'D' || status === 'R100') continue;
-      for (const p of paths) written.add(p);
-    }
-  }
-  return written;
 }
 
 // gh api 세그먼트가 댓글 · 리뷰를 쓰면 표면 이름, 아니면 null. GraphQL 은 경로가 graphql 이라 mutation 이름으로 본다.
@@ -2671,6 +2730,8 @@ function ghApiBodyTexts(command) {
 }
 
 // 판정. 서브에이전트는 자기 기록을 먼저 보고, 그 뒤에 생긴 흔적이 없으면 상위 기록을 본다 (scope parent).
+// 서브에이전트 자기 기록의 전문가 파일 직접 읽기는 흔적으로 세지 않는다. 실무자가 기준을 보려고 읽은 것이 상위 기록의 판정을 가리지 않게 한다.
+// 인라인은 메인 세션(상위 기록)의 직접 읽기뿐이다 (ADR-0043 열린 질문 첫 항목의 결정, #1400).
 function judgeExpertRoute(hookInput) {
   const none = reason => ({ verdict: 'unknown', trace: 'none', scope: 'self', stale: false, afterCompact: false, reason });
   const sessionId = hookInput.session_id;
@@ -2679,15 +2740,15 @@ function judgeExpertRoute(hookInput) {
   const agentId = hookInput.agent_id;
   const own = agentId && SUBAGENT_ID_RE.test(agentId) ? subagentTranscript(hookInput) : null;
   if (own) {
-    const self = expertTraceIn(`${sessionId}--${agentId}`, own);
+    const self = expertTraceIn(`${sessionId}--${agentId}`, own, SUBAGENT_TRACE_KINDS);
     if (!self.complete) return none('budget');
-    if (self.fresh || !existsSync(parent)) return { ...classifyExpertRoute(self), scope: 'self', consume: [self.consume] };
+    if (self.fresh || !existsSync(parent)) return { ...classifyExpertRoute(self, SUBAGENT_TRACE_KINDS), scope: 'self', consume: [self.consume] };
     const up = expertTraceIn(sessionId, parent);
     if (!up.complete) return none('budget');
     if (up.fresh) return { ...classifyExpertRoute(up), scope: 'parent', consume: [self.consume, up.consume] };
     // 둘 다 직전 쓰기 뒤 흔적이 없다. 자기 기록에 앞선 흔적이 있으면 자기 기준, 없고 상위에만 있으면 상위 기준으로 stale 을 남긴다
-    if (!hasTrace(self.state) && hasTrace(up.state)) return { ...classifyExpertRoute(up), scope: 'parent', consume: [self.consume, up.consume] };
-    return { ...classifyExpertRoute(self), scope: 'self', consume: [self.consume] };
+    if (!hasTrace(self.state, SUBAGENT_TRACE_KINDS) && hasTrace(up.state)) return { ...classifyExpertRoute(up), scope: 'parent', consume: [self.consume, up.consume] };
+    return { ...classifyExpertRoute(self, SUBAGENT_TRACE_KINDS), scope: 'self', consume: [self.consume] };
   }
   if (!existsSync(parent)) return none('no-transcript');
   const found = expertTraceIn(sessionId, parent);
@@ -2695,19 +2756,19 @@ function judgeExpertRoute(hookInput) {
   return { ...classifyExpertRoute(found), scope: agentId ? 'parent' : 'self', consume: [found.consume] };
 }
 
-function hasTrace(st) {
-  return ['via', 'agent', 'read', 'skill'].some(k => st[k] >= 0);
+function hasTrace(st, kinds = TRACE_KINDS) {
+  return kinds.some(k => st[k] >= 0);
 }
 
 // 위치는 흔적이 든 청크의 시작 바이트다. 직전 쓰기(lastWrite, 그때 읽은 끝 위치)보다 뒤인지 가르는 데만 쓴다.
-function expertTraceIn(key, transcriptPath) {
+function expertTraceIn(key, transcriptPath, kinds = TRACE_KINDS) {
   const cacheFile = join(expertRouteBase(), '.cache', 'expert-route', `${key}.json`);
   const fresh = () => ({ offset: 0, lastWrite: 0, calls: {}, agents: {}, via: -1, agent: -1, read: -1, skill: -1, compact: -1 });
   const { state, complete } = scanTranscriptIncremental(cacheFile, transcriptPath, fresh, visitExpertTraces);
   const isFresh = p => p >= 0 && p >= state.lastWrite;
   return {
     state, complete,
-    fresh: ['via', 'agent', 'read', 'skill'].some(k => isFresh(state[k])),
+    fresh: kinds.some(k => isFresh(state[k])),
     consume: { cacheFile, offset: state.offset },
   };
 }
@@ -2771,7 +2832,7 @@ function visitExpertTraces(text, pos, st) {
   }
 }
 
-// 결과 첫 줄이 판정 표식이면 경유 위치와 판정 값을 남긴다. 값은 기록만 하고 판정 규칙(경유)은 바꾸지 않는다.
+// 결과 첫 줄이 판정 표식이면 경유 위치와 판정 값을 남긴다. 위치 · 값은 마지막 판정의 것이다.
 function markVerdict(st, text, pos) {
   const m = firstNonEmptyLine(text).match(EXPERT_VERDICT_RE);
   if (!m) return;
@@ -2787,20 +2848,25 @@ function firstNonEmptyLine(text) {
   return '';
 }
 
-// 우선순위: 경유 > 직접 읽기(inline) > 표식 없는 전문가 호출(누락) > 전문가 스킬만(판정 불가) > 없음(누락).
-// 직전 쓰기 뒤의 흔적이 없고 앞선 흔적만 있으면 누락 · stale 이다.
-function classifyExpertRoute(found) {
+// 우선순위: 판정 > 직접 읽기(inline, 메인 세션 기록만) > 표식 없는 전문가 호출(누락) > 전문가 스킬만(판정 불가) > 없음(누락).
+// 직전 쓰기 뒤 마지막 판정이 revise · hold 면 경유가 아니라 누락이다. 고친 뒤 다시 판정받아 pass 여야 쓴다 (ADR-0043 열린 질문 둘째 항목의 결정).
+// 직전 쓰기 뒤의 흔적이 없으면 누락이다. stale 은 앞선 흔적에 판정 결과가 있을 때만 붙인다.
+// 표식 없는 호출 · 전문가 스킬 · 직접 읽기만 앞에 있으면 판정을 받은 적이 없는 것이라 흔적 없음과 같다 (#1400).
+function classifyExpertRoute(found, kinds = TRACE_KINDS) {
   const st = found.state;
   const isFresh = p => p >= 0 && p >= st.lastWrite;
   const afterCompact = isFresh(st.compact);
   const base = { stale: false, afterCompact };
-  if (isFresh(st.via)) return { ...base, verdict: 'via', trace: 'agent', verdictValue: st.viaValue || '' };
-  if (isFresh(st.read)) return { ...base, verdict: 'unknown', trace: 'read', reason: 'inline' };
+  if (isFresh(st.via)) {
+    const verdictValue = st.viaValue || '';
+    if (ROUTE_BLOCK_VALUES.has(verdictValue)) return { ...base, verdict: 'missed', trace: 'agent', verdictValue };
+    return { ...base, verdict: 'via', trace: 'agent', verdictValue };
+  }
+  if (kinds.includes('read') && isFresh(st.read)) return { ...base, verdict: 'unknown', trace: 'read', reason: 'inline' };
   if (isFresh(st.agent)) return { ...base, verdict: 'missed', trace: 'agent' };
   if (isFresh(st.skill)) return { ...base, verdict: 'unknown', trace: 'skill', reason: 'expert-unspecified' };
-  const prior = [['agent', st.via], ['read', st.read], ['agent', st.agent], ['skill', st.skill]]
-    .filter(([, p]) => p >= 0).sort((a, b) => b[1] - a[1])[0];
-  return prior ? { ...base, verdict: 'missed', trace: prior[0], stale: true } : { ...base, verdict: 'missed', trace: 'none' };
+  if (st.via >= 0) return { ...base, verdict: 'missed', trace: 'agent', stale: true };
+  return { ...base, verdict: 'missed', trace: 'none' };
 }
 
 function appendFinalCheckMetric(rec) {

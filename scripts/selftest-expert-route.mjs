@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * selftest-expert-route.mjs — 전문가 경유 지표 자체 점검 (#1154, ADR-0043 결정 2).
+ * selftest-expert-route.mjs — 전문가 경유 가드 자체 점검 (#1154 · #1400, ADR-0043 결정 2).
  *
- * `pre-tool-use.mjs` 를 고쳤으면 이것을 돌린다. 경유 지표는 기록만 하고 막지 않아 판정이 무너져도 신호가 없다.
+ * `pre-tool-use.mjs` 를 고쳤으면 이것을 돌린다. 가드는 막을 때만 드러나 판정이 무너져도 신호가 없다.
  * 특히 메인 세션이 스스로 쓴 판정 표식이나 전문가 파일을 직접 읽은 것을 「경유」로 세면, 고치려던 원인(메인 단독 판정)이
- * 남은 채로 통과 기준 「누락 0건」이 채워진다.
+ * 남은 채로 쓰기가 통과한다.
  *
  * 임시 HOME 에서 훅을 실제로 실행하고 지표 파일을 읽는다. 사용자의 지표 · 캐시를 건드리지 않는다.
  *
@@ -121,22 +121,34 @@ function scenario(name, lines, want, opts = {}) {
     const last = recs[recs.length - 1] || {};
     const diff = Object.entries(want).filter(([k, v]) => last[k] !== v);
     check(name, recs.length === 1 && diff.length === 0, `받은 값 ${JSON.stringify(last)}`);
+    // 기록의 blocked 와 훅의 거부가 같다. 기록만 막힘으로 남기고 쓰기를 통과시키는 결함을 잡는다
+    if ('blocked' in want) check(`${name}: 거부 ${want.blocked ? '있음' : '없음'}`, /"permissionDecision":"deny"/.test(res.stdout || '') === want.blocked, (res.stdout || '').slice(0, 200));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
 
 // ─── 경유 판정 ───
-scenario('흔적이 없으면 누락', [USER_PROMPT.replace(TC, '문서')],
-  { verdict: 'missed', trace: 'none', surface: 'pr-create', stale: false, scope: 'self' });
+scenario('흔적이 없으면 누락으로 막는다', [USER_PROMPT.replace(TC, '문서')],
+  { verdict: 'missed', trace: 'none', surface: 'pr-create', stale: false, scope: 'self', blocked: true });
 scenario('전문가 호출 결과 첫 줄이 판정 표식이면 경유 (동기 결과)',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]\n결론: 보내도 됩니다')],
-  { verdict: 'via', trace: 'agent', stale: false });
-scenario('보류 · 수정 판정도 경유다',
+  { verdict: 'via', trace: 'agent', stale: false, blocked: false });
+// revise · hold 는 경유로 세지 않는다. 전문가 파일 「반환 형식」대로 다시 판정받아 pass 여야 쓴다 (ADR-0043 열린 질문 둘째 항목의 결정)
+scenario('마지막 판정이 보류(hold)면 누락으로 막는다',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: hold]\n근거 부족')],
-  { verdict: 'via', trace: 'agent' });
+  { verdict: 'missed', trace: 'agent', verdictValue: 'hold', blocked: true });
+scenario('마지막 판정이 수정 필요(revise)면 누락으로 막는다',
+  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]\n두 곳')],
+  { verdict: 'missed', trace: 'agent', verdictValue: 'revise', blocked: true });
+scenario('revise 뒤 다시 판정받아 pass 면 경유',
+  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]'), agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: pass]')],
+  { verdict: 'via', verdictValue: 'pass', blocked: false });
+scenario('pass 뒤 다시 받은 판정이 revise 면 마지막 판정을 따라 막는다',
+  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]'), agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: revise]')],
+  { verdict: 'missed', verdictValue: 'revise', blocked: true });
 scenario('백그라운드 호출은 완료 알림의 결과 첫 줄로 본다',
-  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agA'), notification('t1', '[tech-comm-verdict: revise]\n세 곳을 고친다')],
+  [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agA'), notification('t1', '[tech-comm-verdict: pass]\n보내도 됩니다')],
   { verdict: 'via', trace: 'agent' });
 scenario('결과를 넘김(SubagentHandback)으로 받으면 넘긴 보고의 첫 줄로 본다',
   [agentCall('t1', TC_PROMPT), syncResult('t1', delivered('agB')), handback('agB', '[tech-comm-verdict: pass]\n결론')],
@@ -144,9 +156,9 @@ scenario('결과를 넘김(SubagentHandback)으로 받으면 넘긴 보고의 �
 scenario('백그라운드 호출 + 넘김 보고도 경유',
   [agentCall('t1', TC_PROMPT, true), launchResult('t1', 'agC'), notification('t1', delivered('agC').trim()), handback('agC', '[tech-comm-verdict: pass]')],
   { verdict: 'via', trace: 'agent' });
-scenario('전문가 호출이 표식 없이 끝나면 누락 (흔적은 agent)',
+scenario('전문가 호출이 표식 없이 끝나면 누락으로 막는다 (흔적은 agent)',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '결론: 좋습니다\n[tech-comm-verdict: pass]')],
-  { verdict: 'missed', trace: 'agent' });
+  { verdict: 'missed', trace: 'agent', blocked: true });
 scenario('표식 값이 셋 밖이면 판정이 아니다',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: maybe]')],
   { verdict: 'missed', trace: 'agent' });
@@ -170,12 +182,12 @@ scenario('표식 형식을 프롬프트에 적은 다른 에이전트의 백그�
 scenario('다른 에이전트의 넘김 보고 표식은 세지 않는다',
   [agentCall('t1', OTHER_PROMPT), syncResult('t1', delivered('agD')), handback('agD', '[tech-comm-verdict: pass]')],
   { verdict: 'missed', trace: 'none' });
-scenario('전문가 파일을 직접 읽기만 하면 판정 불가 (인라인)',
+scenario('메인 세션이 전문가 파일을 직접 읽기만 하면 판정 불가(인라인)이고 누락과 같이 막는다',
   [READ_TC, mainText('판정: 통과')],
-  { verdict: 'unknown', trace: 'read', reason: 'inline' });
-scenario('전문가 스킬만 부르면 판정 불가 (어느 전문가인지 모름)',
+  { verdict: 'unknown', trace: 'read', reason: 'inline', blocked: true });
+scenario('전문가 스킬만 부르면 판정 불가 (어느 전문가인지 모름), 기록만 한다',
   [SKILL_EXPERT],
-  { verdict: 'unknown', trace: 'skill', reason: 'expert-unspecified' });
+  { verdict: 'unknown', trace: 'skill', reason: 'expert-unspecified', blocked: false });
 scenario('사용자 발화 · grep 으로만 경로가 나오면 흔적이 아니다',
   [USER_PROMPT, GREP_TC],
   { verdict: 'missed', trace: 'none' });
@@ -185,11 +197,11 @@ scenario('글 작성 스킬의 표식 틀(pass|revise|hold)은 판정이 아니�
 scenario('경유 뒤 압축이 있었으면 afterCompact',
   [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]'), COMPACT],
   { verdict: 'via', afterCompact: true });
-scenario('대화 기록이 없으면 판정 불가', [], { verdict: 'unknown', reason: 'no-transcript', trace: 'none' },
+scenario('대화 기록이 없으면 판정 불가, 기록만 한다', [], { verdict: 'unknown', reason: 'no-transcript', trace: 'none', blocked: false },
   { transcript: '/nonexistent/transcript.jsonl' });
 scenario('대화 기록 경로가 없는 호출(자체 점검 · 수동 실행)은 세지 않는다', [], null, { transcript: '' });
-scenario('예산이 모자라면 판정 불가', [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
-  { verdict: 'unknown', reason: 'budget' }, { env: { OPS_AGENT_HOOK_BUDGET_MS: '200' } });
+scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')],
+  { verdict: 'unknown', reason: 'budget', blocked: false }, { env: { OPS_AGENT_HOOK_BUDGET_MS: '200' } });
 
 // ─── 직전 쓰기보다 앞선 흔적 ───
 {
@@ -202,19 +214,37 @@ scenario('예산이 모자라면 판정 불가', [agentCall('t1', TC_PROMPT), sy
     runHook(home, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
     let recs = records(home);
     check('첫 쓰기는 경유', recs[0] && recs[0].verdict === 'via' && recs[0].stale === false, JSON.stringify(recs[0]));
-    check('직전 쓰기보다 앞선 흔적만 있으면 누락 · stale', recs[1] && recs[1].verdict === 'missed' && recs[1].stale === true
-      && recs[1].trace === 'agent' && recs[1].surface === 'pr-edit', JSON.stringify(recs[1]));
-    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: revise]')].map(l => l + '\n').join(''));
+    check('직전 쓰기보다 앞선 판정만 있으면 누락 · stale 로 막는다', recs[1] && recs[1].verdict === 'missed' && recs[1].stale === true
+      && recs[1].trace === 'agent' && recs[1].surface === 'pr-edit' && recs[1].blocked === true, JSON.stringify(recs[1]));
+    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', '[tech-comm-verdict: pass]')].map(l => l + '\n').join(''));
     runHook(home, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
     recs = records(home);
-    check('새 판정 뒤 쓰기는 다시 경유', recs[2] && recs[2].verdict === 'via' && recs[2].stale === false, JSON.stringify(recs[2]));
-    // 막힌 쓰기는 흔적을 소비하지 않는다
+    check('새 판정 뒤 쓰기는 다시 경유 (이 가드가 막은 쓰기는 흔적을 소비하지 않았다)', recs[2] && recs[2].verdict === 'via' && recs[2].stale === false, JSON.stringify(recs[2]));
+    // 다른 가드에 막힌 쓰기는 기록하지 않고 흔적도 소비하지 않는다
     appendFileSync(transcript, [agentCall('t3', TC_PROMPT), syncResult('t3', '[tech-comm-verdict: pass]')].map(l => l + '\n').join(''));
-    const denied = runHook(home, { input: { command: 'gh pr create --base main --title x --body-file body.md' }, transcript });
-    check('뒤 가드(초안 PR)에 막힌 쓰기는 기록하지 않는다', /deny/.test(denied.stdout || '') && records(home).length === 3, `${records(home).length}건`);
+    const draftDenied = runHook(home, { input: { command: 'gh pr create --base main --title x --body-file body.md' }, transcript });
+    check('뒤 가드(초안 PR)에 막힌 쓰기는 기록하지 않는다', /deny/.test(draftDenied.stdout || '') && records(home).length === 3, `${records(home).length}건`);
     runHook(home, { input: { command: PR_CREATE }, transcript });
     recs = records(home);
     check('막힌 쓰기는 흔적을 소비하지 않는다 (다시 만들면 경유)', recs[3] && recs[3].verdict === 'via' && recs[3].stale === false, JSON.stringify(recs[3]));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+// stale 은 앞선 흔적이 판정 결과일 때만 붙인다. 판정을 받은 적이 없으면 흔적 없음과 같은 누락이다 (#1400)
+{
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, SKILL_EXPERT + '\n');
+    const first = runHook(home, { input: { command: PR_CREATE }, transcript });
+    appendFileSync(transcript, mainText('PR 을 만들었습니다') + '\n');
+    const second = runHook(home, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
+    const recs = records(home);
+    check('직전 쓰기 뒤 전문가 스킬 호출만 있으면 판정 불가로 기록만 한다', recs[0] && recs[0].verdict === 'unknown' && recs[0].reason === 'expert-unspecified' && !/deny/.test(first.stdout || ''), JSON.stringify(recs[0]));
+    check('앞선 흔적이 전문가 스킬 호출뿐이면 stale 없이 누락으로 막는다', recs[1] && recs[1].verdict === 'missed' && recs[1].stale === false
+      && recs[1].trace === 'none' && /deny/.test(second.stdout || ''), JSON.stringify(recs[1]));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -239,9 +269,12 @@ function subagentCase(name, parentLines, ownLines, want) {
 const VIA = [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: pass]')];
 subagentCase('서브에이전트는 자기 기록의 흔적을 먼저 본다', [], VIA, { verdict: 'via', scope: 'self', agent: 'op1' });
 subagentCase('자기 기록에 흔적이 없으면 상위 기록을 본다', VIA, [mainText('PR 을 씁니다')], { verdict: 'via', scope: 'parent', agent: 'op1' });
-subagentCase('둘 다 없으면 자기 기록 기준 누락', [], [mainText('PR 을 씁니다')], { verdict: 'missed', scope: 'self', trace: 'none' });
+subagentCase('둘 다 없으면 자기 기록 기준 누락으로 막는다', [], [mainText('PR 을 씁니다')], { verdict: 'missed', scope: 'self', trace: 'none', blocked: true });
 subagentCase('자기 기록을 못 찾으면 상위 기록으로 본다', VIA, null, { verdict: 'via', scope: 'parent' });
-subagentCase('자기 기록의 흔적(직접 읽기)이 상위 기록의 경유보다 먼저다', VIA, [READ_TC], { verdict: 'unknown', scope: 'self', trace: 'read', reason: 'inline' });
+// 실무자가 기준을 보려고 전문가 파일을 읽어도 상위 기록의 판정이 가려지지 않는다 (ADR-0043 열린 질문 첫 항목의 결정)
+subagentCase('서브에이전트 자기 기록의 전문가 파일 직접 읽기는 흔적이 아니고 상위 기록의 판정을 본다', VIA, [READ_TC], { verdict: 'via', scope: 'parent', blocked: false });
+subagentCase('서브에이전트 자기 기록의 직접 읽기뿐이고 상위에 흔적이 없으면 인라인이 아니라 누락으로 막는다', [], [READ_TC], { verdict: 'missed', trace: 'none', blocked: true });
+subagentCase('상위 기록(메인 세션)의 직접 읽기는 서브에이전트 쓰기에서도 인라인으로 막는다', [READ_TC], [mainText('PR 을 씁니다')], { verdict: 'unknown', scope: 'parent', reason: 'inline', blocked: true });
 // 상위 기록이 예산 안에 다 읽히지 않으면 누락이 아니라 판정 불가다. 흔적 후보 줄로 채운 큰 상위 기록으로 읽기를 늦춘다
 {
   const home = newHome();
@@ -296,280 +329,223 @@ scenario('gh api GraphQL 조회는 기록하지 않는다', [], null,
   { command: `gh api graphql -f query='query { repository(owner: "o", name: "r") { issue(number: 3) { comments(first: 5) { nodes { body } } } } }'` });
 scenario('공유 표면이 아닌 명령은 기록하지 않는다', [], null, { command: 'gh pr view 3 --json body' });
 
-// ─── 레포 문서: 범위 안 md 를 담은 커밋 (commit-md) ───
-// 레포 문서는 초고 쓰기(Write · Edit)가 판정보다 먼저 온다. 그래서 「판정 뒤 보낸다」를 커밋 시점에 본다 (ADR-0043 결정 2).
+// ─── 레포 문서: 범위 안 md 를 미는 push (push-md, #1400) ───
+// 레포 문서는 초고 쓰기(Write · Edit)가 판정보다 먼저 온다. 「판정 뒤 보낸다」를 다른 사람이 읽게 되는 push 시점에 본다 (ADR-0043 결정 2).
+// 커밋은 보지 않는다. push 할 커밋들(원격 추적 브랜치 이후)에 범위 안 md 변경이 있으면 표면이고, 그 push 하나가 흔적 하나를 소비한다.
 // 변경 기록(CHANGELOG.md)은 커밋 메시지와 같은 장르라 범위 표 밖이다 (전문가 파일 「범위」 「다루지 않는다」).
-function gitRepo(home) {
+// 레포는 로컬 bare 원격(origin)을 두고 main 을 민 뒤 feat 브랜치에서 일한다. tracking 이면 feat 도 미리 밀어 원격 추적 브랜치가 있다.
+function gitRepo(home, { tracking = true } = {}) {
   const repo = join(home, 'work', 'my-repo');
-  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] });
+  const remote = join(home, 'remote.git');
+  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  execFileSync('git', ['init', '-q', '--bare', remote], { stdio: 'ignore' });
   git('init', '-q');
-  git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
+  git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't'); git('config', 'commit.gpgsign', 'false');
   writeFileSync(join(repo, 'seed.txt'), 'seed\n'); git('add', '.'); git('commit', '-q', '-m', 'seed');
-  return { repo, git, stage: (rel, text) => { mkdirSync(dirname(join(repo, rel)), { recursive: true }); writeFileSync(join(repo, rel), text); git('add', rel); },
-    commit: () => git('commit', '-q', '-m', 'x') };
+  git('branch', '-M', 'main');
+  git('remote', 'add', 'origin', remote); git('push', '-q', 'origin', 'main'); git('remote', 'set-head', 'origin', 'main');
+  git('checkout', '-q', '-b', 'feat');
+  if (tracking) git('push', '-q', '-u', 'origin', 'feat');
+  const write = (rel, text) => { mkdirSync(dirname(join(repo, rel)), { recursive: true }); writeFileSync(join(repo, rel), text); };
+  return {
+    repo, git, write,
+    commit: (msg = 'x') => { git('add', '-A'); git('commit', '-q', '-m', msg); },
+    push: () => git('push', '-q', '-u', 'origin', 'HEAD'),
+  };
 }
-function commitCase(name, fn) {
+function repoCase(name, fn, opts = {}) {
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
     writeFileSync(transcript, '');
-    fn({ home, transcript, r: gitRepo(home), add: lines => appendFileSync(transcript, lines.map(l => l + '\n').join('')) });
+    fn({ home, transcript, r: gitRepo(home, opts), add: lines => appendFileSync(transcript, lines.map(l => l + '\n').join('')) });
   } catch (e) {
     failed++; console.log(`FAIL ${name} — ${e.message}`);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
-commitCase('md + 코드 커밋', ({ home, transcript, r, add }) => {
+const denied = res => /"permissionDecision":"deny"/.test(res.stdout || '');
+const VIA2 = id => [agentCall(id, TC_PROMPT), syncResult(id, '[tech-comm-verdict: pass]')];
+
+repoCase('md + 코드 push', ({ home, transcript, r, add }) => {
   add(VIA);
-  r.stage('docs/guide.md', '# 안내\n\n첫 줄\n둘째 줄\n');
-  r.stage('src/a.mjs', 'export {};\n');
-  runHook(home, { input: { command: 'git commit -m "docs: 안내"' }, transcript });
-  const recs = records(home);
-  check('범위 안 md 가 든 커밋은 commit-md 로 기록하고 경유를 판정한다', recs.length === 1 && recs[0].surface === 'commit-md' && recs[0].verdict === 'via', JSON.stringify(recs));
-  check('commit-md 의 bodyLines 는 md 의 추가 · 변경 줄 합(코드 줄은 세지 않는다)', recs[0] && recs[0].bodyLines === 4, JSON.stringify(recs[0]));
-  check('commit-md 는 파일 경로를 남기지 않는다', recs[0] && !JSON.stringify(recs[0]).includes('guide'), JSON.stringify(recs[0]));
-});
-commitCase('변경 기록 변형 파일만 커밋', ({ home, transcript, r }) => {
-  for (const f of ['changelog.md', 'CHANGELOG.ko.md', 'CHANGELOG.zh-Hant-TW.md', 'docs/CHANGELOG-v2.md', 'CHANGELOG.1.2.md', 'CHANGELOG.old.md', 'CHANGELOG-archive.md', 'changelog/1.2.0.md', 'changelogs/a.md', '.changeset/a.md', 'CHANGES.md', 'HISTORY.md', 'NEWS.md', 'RELEASES.md', 'RELEASE_NOTES.md']) r.stage(f, '* 항목\n');
-  runHook(home, { input: { command: 'git commit -m "chore: 변경 기록"' }, transcript });
-  check('언어 · 판 접미와 다른 이름의 변경 기록만 든 커밋은 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
+  r.write('docs/guide.md', '# 안내\n\n첫 줄\n둘째 줄\n');
+  r.write('src/a.mjs', 'export {};\n');
   r.commit();
-  r.stage('docs/changelog-guide.md', '# 변경 기록 쓰는 법\n');
-  r.stage('docs/history.md', '# 설계 내력\n');
-  r.stage('history-of.md', '# 내력\n');
-  r.stage('changes-by-team.md', '# 팀별 변경\n');
-  runHook(home, { input: { command: 'git commit -m "docs: 안내"' }, transcript });
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  const recs = records(home);
+  check('범위 안 md 를 미는 push 는 push-md 로 기록하고 경유를 판정한다', recs.length === 1 && recs[0].surface === 'push-md' && recs[0].verdict === 'via' && recs[0].blocked === false && !denied(res), JSON.stringify(recs));
+  check('push-md 의 bodyLines 는 미는 커밋들의 md 추가 · 변경 줄 합(코드 줄은 세지 않는다)', recs[0] && recs[0].bodyLines === 4, JSON.stringify(recs[0]));
+  check('push-md 는 파일 경로를 남기지 않는다', recs[0] && !JSON.stringify(recs[0]).includes('guide'), JSON.stringify(recs[0]));
+});
+repoCase('md 커밋', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('a.md', '가\n');
+  r.git('add', 'a.md');
+  const res = runHook(home, { input: { command: 'git commit -m "docs: a"' }, transcript });
+  check('범위 안 md 를 담은 커밋은 기록하지도 막지도 않는다', records(home).length === 0 && !denied(res), JSON.stringify(records(home)));
+  r.commit();
+  runHook(home, { input: { command: PR_CREATE }, transcript });
+  const recs = records(home);
+  check('커밋은 흔적을 소비하지 않는다 (뒤 PR 생성이 경유)', recs.length === 1 && recs[0].surface === 'pr-create' && recs[0].verdict === 'via', JSON.stringify(recs));
+});
+repoCase('같은 판정 뒤 문서 커밋 둘을 push 하나로', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('a.md', '가\n'); r.commit('docs: a');
+  add([mainText('커밋했습니다')]);
+  r.write('b.md', '나\n'); r.commit('docs: b');
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  const recs = records(home);
+  check('같은 판정 뒤 문서 커밋 둘을 push 하나로 밀면 한 줄 · 경유 (커밋의 stale 누락이 없다)', recs.length === 1 && recs[0].verdict === 'via' && recs[0].bodyLines === 2 && !denied(res), JSON.stringify(recs));
+});
+repoCase('같은 판정 뒤 두 번째 push', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('a.md', '가\n'); r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript });
+  r.push();
+  add([mainText('밀었습니다')]);
+  r.write('b.md', '나\n'); r.commit();
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  let recs = records(home);
+  check('판정 뒤 첫 push 는 경유', recs[0] && recs[0].verdict === 'via', JSON.stringify(recs[0]));
+  check('같은 판정 뒤 두 번째 push 는 누락 · stale 로 막는다', recs[1] && recs[1].surface === 'push-md' && recs[1].verdict === 'missed' && recs[1].stale === true && recs[1].blocked === true && denied(res), JSON.stringify(recs[1]));
+  check('거부 사유는 머리 · 전문가를 서브에이전트로 부르라는 안내 한 줄 · 비활성을 담는다',
+    /\[ops-agent 전문가 경유 · 차단\]/.test(res.stdout) && /서브에이전트로 불러/.test(res.stdout) && /tech-comm-verdict: pass/.test(res.stdout) && /OPS_AGENT_EXPERT_ROUTE_DISABLE=1/.test(res.stdout), (res.stdout || '').slice(0, 300));
+  add(VIA2('t2'));
+  const again = runHook(home, { input: { command: 'git push' }, transcript });
+  recs = records(home);
+  check('막힌 push 는 판정을 다시 받으면 경유로 통과한다', recs[2] && recs[2].verdict === 'via' && !denied(again), JSON.stringify(recs[2]));
+});
+repoCase('push 가 흔적을 소비한 뒤 PR 생성', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('a.md', '가\n'); r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript });
+  r.push();
+  add([mainText('PR 을 만듭니다')]);
+  const res = runHook(home, { input: { command: PR_CREATE }, transcript });
+  const recs = records(home);
+  check('push 가 흔적을 소비하면 PR 본문은 따로 판정받아야 한다 (없으면 누락 · stale 로 막는다)', recs[1] && recs[1].surface === 'pr-create' && recs[1].verdict === 'missed' && recs[1].stale === true && denied(res), JSON.stringify(recs));
+});
+repoCase('push && PR 생성 한 호출', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('d.md', 'x\n'); r.commit();
+  const res = runHook(home, { input: { command: 'git push && ' + PR_CREATE }, transcript });
+  let recs = records(home);
+  check('한 호출의 표면마다 한 줄: push 는 경유, 뒤 PR 생성은 앞 표면이 소비해 누락 · stale 이라 호출 전체를 막는다',
+    denied(res) && recs.length === 2 && recs[0].surface === 'push-md' && recs[0].verdict === 'via'
+    && recs[1].surface === 'pr-create' && recs[1].verdict === 'missed' && recs[1].stale === true && recs.every(x => x.blocked === true), JSON.stringify(recs));
+  check('표면이 여럿인 호출의 거부 사유는 나눠 실행하라는 줄을 담는다', /나눠 실행/.test(res.stdout || ''), (res.stdout || '').slice(0, 300));
+  runHook(home, { input: { command: 'git push' }, transcript });
+  recs = records(home);
+  check('막힌 호출은 앞 표면의 소비도 되돌린다 (push 만 다시 하면 경유)', recs[2] && recs[2].surface === 'push-md' && recs[2].verdict === 'via' && recs[2].blocked === false, JSON.stringify(recs[2]));
+});
+repoCase('변경 기록 변형 파일만 push', ({ home, transcript, r }) => {
+  for (const f of ['changelog.md', 'CHANGELOG.ko.md', 'CHANGELOG.zh-Hant-TW.md', 'docs/CHANGELOG-v2.md', 'CHANGELOG.1.2.md', 'CHANGELOG.old.md', 'CHANGELOG-archive.md', 'changelog/1.2.0.md', 'changelogs/a.md', '.changeset/a.md', 'CHANGES.md', 'HISTORY.md', 'NEWS.md', 'RELEASES.md', 'RELEASE_NOTES.md']) r.write(f, '* 항목\n');
+  r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript });
+  check('언어 · 판 접미와 다른 이름의 변경 기록만 미는 push 는 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
+  r.push();
+  r.write('docs/changelog-guide.md', '# 변경 기록 쓰는 법\n');
+  r.write('docs/history.md', '# 설계 내력\n');
+  r.write('history-of.md', '# 내력\n');
+  r.write('changes-by-team.md', '# 팀별 변경\n');
+  r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript });
   const recs = records(home);
   check('이름에 changelog 가 들어간 안내 문서 · 소문자 history · changes 문서는 레포 문서로 센다', recs.length === 1 && recs[0].bodyLines === 4, JSON.stringify(recs));
 });
-commitCase('셸로 읽지 못한 커밋', ({ home, transcript, r }) => {
-  r.stage('docs/guide.md', '# 안내\n');
-  runHook(home, { input: { command: 'git commit -m "unclosed' }, transcript });
-  const recs = records(home);
-  check('셸로 읽지 못한 커밋은 넉넉한 범위로 보아 스테이징된 md 를 센다', recs.length === 1 && recs[0].surface === 'commit-md', JSON.stringify(recs));
-});
-commitCase('판별 도구', ({ home, r }) => {
-  r.stage('docs/guide.md', '# 안내\n\n첫 줄\n');
-  const md = probe('git commit -m "docs: 안내"', r.repo, { HOME: home });
-  check('판별 도구는 범위 안 md 커밋을 commit-md 와 본문 줄 수로 보인다', md.length === 1 && md[0].surface === 'commit-md' && md[0].bodyLines === 3, JSON.stringify(md));
+repoCase('코드 · 변경 기록만 push', ({ home, transcript, r }) => {
+  r.write('CHANGELOG.md', '## [Unreleased]\n* 항목\n');
+  r.write('src/a.mjs', 'export {};\n');
   r.commit();
-  r.stage('src/a.mjs', 'export {};\n');
-  const code = probe('git commit -m "feat: x"', r.repo, { HOME: home });
-  check('판별 도구는 코드만 든 커밋을 기록 없음으로 보인다', code.length === 0, JSON.stringify(code));
-  const pr = probe('gh pr comment 1 --body "한 줄"', r.repo, { HOME: home });
-  check('판별 도구는 gh 쓰기의 표면을 보인다', pr.length === 1 && pr[0].surface === 'pr-comment', JSON.stringify(pr));
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  check('코드와 CHANGELOG.md 만 미는 push 는 기록하지도 막지도 않는다', records(home).length === 0 && !denied(res), JSON.stringify(records(home)));
 });
-commitCase('코드 · 변경 기록만 커밋', ({ home, transcript, r }) => {
-  r.stage('CHANGELOG.md', '## [Unreleased]\n* 항목\n');
-  r.stage('src/a.mjs', 'export {};\n');
-  runHook(home, { input: { command: 'git commit -m "feat: x"' }, transcript });
-  check('코드와 CHANGELOG.md 만 든 커밋은 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
-  r.commit();
-  r.stage('src/b.mjs', 'export {};\n');
-  runHook(home, { input: { command: 'git commit -m "feat: y"' }, transcript });
-  check('코드만 든 커밋은 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
+repoCase('이미 민 커밋', ({ home, transcript, r }) => {
+  r.write('a.md', '가\n'); r.commit(); r.push();
+  runHook(home, { input: { command: 'git push' }, transcript });
+  check('미는 커밋이 없는 push(원격 추적 브랜치와 같음)는 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
 });
-commitCase('같은 판정 뒤 두 번째 md 커밋', ({ home, transcript, r, add }) => {
+repoCase('push 모양', ({ home, r }) => {
+  r.write('d.md', 'x\n'); r.commit();
+  for (const command of ['git push --dry-run', 'git push -n', 'git push origin --delete old', 'git push origin :old', 'git push --help']) {
+    const got = probe(command, r.repo, { HOME: home });
+    check(`미는 커밋이 없는 push 는 기록 없음: ${command}`, got.length === 0, JSON.stringify(got));
+  }
+  for (const command of [
+    'git push', 'git push origin feat', 'git push -u origin HEAD', 'git push origin HEAD:feat', 'git push --force-with-lease origin feat',
+    `git -C ${r.repo} push`, 'git push 2>&1 | tail -3', "bash -c 'git push'", 'git push -o ci.skip origin feat', 'git status && git push',
+    'git push origin :old feat',
+  ]) {
+    const got = probe(command, r.repo, { HOME: home });
+    check(`범위 안 md 를 미는 push 는 모양과 무관하게 push-md: ${JSON.stringify(command)}`, got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 1, JSON.stringify(got));
+  }
+});
+repoCase('원격 추적 브랜치가 없는 새 브랜치', ({ home, r }) => {
+  r.write('docs/new.md', '가\n나\n'); r.commit();
+  const got = probe('git push -u origin HEAD', r.repo, { HOME: home });
+  check('원격 추적 브랜치가 없으면 원격 기본 브랜치 대비로 미는 md 를 센다', got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 2, JSON.stringify(got));
+}, { tracking: false });
+repoCase('미는 범위를 구하지 못하는 push', ({ home, transcript, r, add }) => {
   add(VIA);
-  r.stage('a.md', '가\n');
-  runHook(home, { input: { command: 'git commit -m "docs: a"' }, transcript });
-  r.commit();
-  add([mainText('커밋했습니다')]);
-  r.stage('b.md', '나\n다\n');
-  runHook(home, { input: { command: 'cd ' + r.repo + ' && git commit -m "docs: b"' }, transcript });
-  const recs = records(home);
-  check('판정 뒤 첫 md 커밋은 경유', recs[0] && recs[0].verdict === 'via', JSON.stringify(recs[0]));
-  check('같은 판정 뒤 두 번째 md 커밋은 누락 · stale', recs[1] && recs[1].surface === 'commit-md' && recs[1].verdict === 'missed' && recs[1].stale === true, JSON.stringify(recs[1]));
-});
-commitCase('커밋이 흔적을 소비한 뒤 PR 생성', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('a.md', '가\n');
-  runHook(home, { input: { command: 'git commit -m "docs: a"' }, transcript });
-  r.commit();
-  add([mainText('PR 을 만듭니다')]);
+  r.write('a.md', '가\n'); r.commit();
+  r.git('remote', 'remove', 'origin');
+  const res = runHook(home, { input: { command: 'git push' }, transcript });
+  let recs = records(home);
+  check('원격 추적 브랜치도 기본 브랜치도 구하지 못하면 범위 모름으로 기록만 하고 막지 않는다',
+    recs.length === 1 && recs[0].surface === 'push-md' && recs[0].range === 'unknown' && recs[0].bodyLines === null && recs[0].blocked === false && !denied(res), JSON.stringify(recs));
   runHook(home, { input: { command: PR_CREATE }, transcript });
-  const recs = records(home);
-  check('커밋이 흔적을 소비하면 PR 본문은 따로 판정받아야 경유 (없으면 누락 · stale)', recs[1] && recs[1].surface === 'pr-create' && recs[1].verdict === 'missed' && recs[1].stale === true, JSON.stringify(recs));
+  recs = records(home);
+  check('범위를 모르는 push 는 흔적을 소비하지 않는다 (뒤 PR 생성이 경유)', recs[1] && recs[1].surface === 'pr-create' && recs[1].verdict === 'via', JSON.stringify(recs));
+  for (const command of ['git push origin "$B"', 'git push --all', 'git push https://example.com/o/r.git feat']) {
+    const got = probe(command, r.repo, { HOME: home });
+    check(`미는 범위를 글자로 정하지 못하는 push 는 범위 모름: ${command}`, got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === null, JSON.stringify(got));
+  }
 });
-commitCase('-a 커밋', ({ home, transcript, r, add }) => {
-  r.stage('a.md', '가\n'); r.commit();
-  writeFileSync(join(r.repo, 'a.md'), '가\n나\n');
-  add(VIA);
-  runHook(home, { input: { command: 'git commit -am "docs: a"' }, transcript });
-  const recs = records(home);
-  check('-a 커밋은 스테이징 안 한 추적 md 변경도 본다', recs.length === 1 && recs[0].surface === 'commit-md' && recs[0].bodyLines === 1, JSON.stringify(recs));
-});
-commitCase('막힌 커밋', ({ home, transcript, r, add }) => {
-  mkdirSync(join(home, '.claude', 'ops-agent'), { recursive: true });
-  writeFileSync(join(home, '.claude', 'ops-agent', 'confidential-keywords.local.json'), JSON.stringify({ keywords: ['SELFTEST_SECRET_WORD'] }));
-  add(VIA);
-  r.stage('a.md', '가\n');
-  const res = runHook(home, { input: { command: 'git commit -m "docs: SELFTEST_SECRET_WORD"' }, transcript });
-  check('뒤 가드(대외비)에 막힌 커밋은 기록하지 않는다', /deny/.test(res.stdout || '') && records(home).length === 0, `${(res.stdout || '').slice(0, 120)} / ${records(home).length}건`);
-  runHook(home, { input: { command: 'git commit -m "docs: a"' }, transcript });
-  const recs = records(home);
-  check('막힌 커밋은 흔적을 소비하지 않는다 (다시 커밋하면 경유)', recs.length === 1 && recs[0].verdict === 'via', JSON.stringify(recs));
-});
-commitCase('md Write · Edit', ({ home, transcript, r, add }) => {
+repoCase('md Write · Edit', ({ home, transcript, r, add }) => {
   add(VIA);
   runHook(home, { tool: 'Write', input: { file_path: join(r.repo, 'doc.md'), content: '# 초고\n' }, transcript });
   runHook(home, { tool: 'Edit', input: { file_path: join(r.repo, 'doc.md'), old_string: '초고', new_string: '퇴고' }, transcript });
-  check('레포 안 md 를 쓰는 Write · Edit 는 기록하지 않는다 (커밋 시점에 본다)', records(home).length === 0, JSON.stringify(records(home)));
-  r.stage('doc.md', '# 퇴고\n');
-  runHook(home, { input: { command: 'git commit -m "docs: doc"' }, transcript });
-  const commitRec = records(home).filter(x => x.surface === 'commit-md');
-  check('Write · Edit 는 흔적을 소비하지 않는다 (커밋이 경유)', commitRec.length === 1 && commitRec[0].verdict === 'via' && commitRec[0].stale === false, JSON.stringify(records(home)));
+  check('레포 안 md 를 쓰는 Write · Edit 는 기록하지 않는다 (push 시점에 본다)', records(home).length === 0, JSON.stringify(records(home)));
+  r.write('doc.md', '# 퇴고\n'); r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript });
+  const recs = records(home);
+  check('Write · Edit 는 흔적을 소비하지 않는다 (push 가 경유)', recs.length === 1 && recs[0].verdict === 'via' && recs[0].stale === false, JSON.stringify(recs));
+});
+repoCase('판별 도구', ({ home, r }) => {
+  r.write('docs/guide.md', '# 안내\n\n첫 줄\n'); r.commit();
+  const md = probe('git push', r.repo, { HOME: home });
+  check('판별 도구는 범위 안 md 를 미는 push 를 push-md 와 본문 줄 수로 보인다', md.length === 1 && md[0].surface === 'push-md' && md[0].bodyLines === 3, JSON.stringify(md));
+  r.push();
+  r.write('src/a.mjs', 'export {};\n'); r.commit();
+  const code = probe('git push', r.repo, { HOME: home });
+  check('판별 도구는 코드만 미는 push 를 기록 없음으로 보인다', code.length === 0, JSON.stringify(code));
+  const pr = probe('gh pr comment 1 --body "한 줄"', r.repo, { HOME: home });
+  check('판별 도구는 gh 쓰기의 표면을 보인다', pr.length === 1 && pr[0].surface === 'pr-comment', JSON.stringify(pr));
+});
+repoCase('대외비 가드 끔', ({ home, transcript, r, add }) => {
+  add(VIA);
+  r.write('d.md', 'x\n'); r.commit();
+  runHook(home, { input: { command: 'git push' }, transcript, env: { OPS_AGENT_CONFIDENTIAL_DISABLE: '1' } });
+  check('대외비 가드를 끈 세션에서도 경유를 기록한다', records(home).length === 1, JSON.stringify(records(home)));
 });
 
-// ─── 한 호출의 여러 표면 (주장 검증 1회 차단 1) ───
-// 표면마다 한 줄씩 남기고, 흔적은 앞 표면부터 소비한다. 첫 표면만 남기면 「커밋 && PR 생성」의 PR 본문 누락이 지표에서 사라진다.
-commitCase('커밋 && PR 생성 한 호출', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('d.md', 'x\n');
-  runHook(home, { input: { command: 'git commit -m x && ' + PR_CREATE }, transcript });
-  const recs = records(home);
-  check('한 호출의 표면마다 한 줄: 커밋은 경유, 뒤의 PR 생성은 앞 표면이 소비해 누락 · stale',
-    recs.length === 2 && recs[0].surface === 'commit-md' && recs[0].verdict === 'via'
-    && recs[1].surface === 'pr-create' && recs[1].verdict === 'missed' && recs[1].stale === true, JSON.stringify(recs));
-});
+// ─── 한 호출의 여러 표면 ───
+// 표면마다 한 줄씩 남기고, 흔적은 앞 표면부터 소비한다. 뒤 표면이 누락이면 호출 전체가 막히고 소비는 되돌린다.
 {
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
     writeFileSync(transcript, VIA.map(l => l + '\n').join(''));
-    runHook(home, { input: { command: 'gh pr comment 3 -b "가" && gh issue comment 4 -b "나\n다"' }, transcript });
+    const res = runHook(home, { input: { command: 'gh pr comment 3 -b "가" && gh issue comment 4 -b "나\n다"' }, transcript });
     const recs = records(home);
-    check('댓글 둘 한 호출: 표면마다 한 줄, 본문 줄 수도 표면마다', recs.length === 2 && recs[0].surface === 'pr-comment' && recs[0].bodyLines === 1
+    check('댓글 둘 한 호출: 표면마다 한 줄, 본문 줄 수도 표면마다, 둘째는 누락 · stale 이라 호출 전체를 막는다', denied(res) && recs.length === 2 && recs[0].surface === 'pr-comment' && recs[0].bodyLines === 1
       && recs[1].surface === 'issue-comment' && recs[1].bodyLines === 2 && recs[1].verdict === 'missed' && recs[1].stale === true, JSON.stringify(recs));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
-
-// ─── 커밋에 담길 범위 (주장 검증 1회 권장 2) ───
-commitCase('경로 지정 커밋', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('a.md', '0\n'); r.commit();
-  writeFileSync(join(r.repo, 'a.md'), '0\n1\n');
-  runHook(home, { input: { command: 'git commit -m x a.md' }, transcript });
-  const recs = records(home);
-  check('경로 지정 커밋은 스테이징 안 한 그 경로의 md 를 본다', recs.length === 1 && recs[0].surface === 'commit-md' && recs[0].bodyLines === 1, JSON.stringify(recs));
-});
-commitCase('경로 지정 커밋(코드만)', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('a.md', '0\n1\n'); r.stage('b.mjs', 'x\n');
-  runHook(home, { input: { command: 'git commit -m x -- b.mjs' }, transcript });
-  check('경로 지정 커밋이 코드만 담으면 스테이징된 md 가 있어도 기록하지 않는다', records(home).length === 0, JSON.stringify(records(home)));
-});
-commitCase('메시지 안의 -a', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('a.md', '0\n'); r.commit();
-  writeFileSync(join(r.repo, 'a.md'), '0\n1\n');
-  r.stage('b.mjs', 'x\n');
-  runHook(home, { input: { command: 'git commit -m "fix -a flag"' }, transcript });
-  check('메시지 인자 안의 「 -a」는 -a 옵션이 아니다', records(home).length === 0, JSON.stringify(records(home)));
-});
-commitCase('git -c 설정 커밋', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('d.md', 'x\n');
-  runHook(home, { input: { command: 'git -c core.hooksPath=/dev/null commit -m x' }, transcript });
-  const recs = records(home);
-  check('git -c 설정이 붙은 커밋도 commit-md', recs.length === 1 && recs[0].surface === 'commit-md', JSON.stringify(recs));
-});
-
-// ─── 커밋 명령 모양 (주장 검증 2회 차단 3) ───
-// 리다이렉션 · 파이프 · 히어닥 · 명령 대체 · 붙여 쓴 값을 경로 지정으로 읽으면 스테이징된 md 가 빠진다
-for (const command of [
-  'git commit -m x 2>&1',
-  'git commit -m x 2>&1 | tail -3',
-  'git commit -m x > /dev/null',
-  'git commit -m x &>/dev/null',
-  "git commit -q -F - <<'EOF'\ndocs: x\nEOF",
-  "git commit -m \"$(cat <<'EOF'\ndocs: the \"quoted\" word\nEOF\n)\"",
-  "git commit -m $'a b'",
-  'git commit -m "$(printf \'%s\' "a b")"',
-  'git commit --message="docs two words"',
-  'git commit -m"docs two words"',
-  "git commit -m x --author=\"A B <a@example.com>\"",
-  '(cd . && git commit -m x)',
-  'git -C . commit -m x',
-]) {
-  commitCase(`커밋 모양 ${JSON.stringify(command)}`, ({ home, transcript, r, add }) => {
-    add(VIA);
-    r.stage('d.md', 'x\n');
-    runHook(home, { input: { command }, transcript });
-    const recs = records(home);
-    check(`스테이징된 md 를 담는 커밋은 모양과 무관하게 commit-md: ${JSON.stringify(command)}`,
-      recs.length === 1 && recs[0].surface === 'commit-md' && recs[0].bodyLines === 1 && recs[0].verdict === 'via', JSON.stringify(recs));
-  });
-}
-commitCase('커밋 둘 한 호출', ({ home, transcript, r, add }) => {
-  r.stage('b.md', '0\n'); r.commit();
-  add(VIA);
-  r.stage('a.md', '가\n');
-  writeFileSync(join(r.repo, 'b.md'), '0\n1\n');
-  runHook(home, { input: { command: 'git commit -m x && git commit -a -m y' }, transcript });
-  const recs = records(home);
-  check('커밋 둘 한 호출(앞은 스테이징된 md, 뒤는 -a 로 추적 md): 커밋마다 한 줄, 뒤 커밋은 stale', recs.length === 2 && recs.every(x => x.surface === 'commit-md')
-    && recs[0].verdict === 'via' && recs[1].verdict === 'missed' && recs[1].stale === true, JSON.stringify(recs));
-});
-commitCase('앞선 git add', ({ home, transcript, r, add }) => {
-  add(VIA);
-  writeFileSync(join(r.repo, 'new.md'), '가\n나\n');
-  runHook(home, { input: { command: 'git add -A && git commit -m x' }, transcript });
-  const recs = records(home);
-  check('같은 명령 앞의 git add 가 담을 새 md 도 commit-md', recs.length === 1 && recs[0].surface === 'commit-md' && recs[0].bodyLines === 2, JSON.stringify(recs));
-});
-// ─── 커밋 대상 해석기의 남은 미탐 · 오탐 (#1186) ───
-// 셸 안쪽(bash -c · eval · 명령 대체)의 git add 도 같은 명령의 add 다. 담기는 새 md 를 센다
-for (const command of [
-  "bash -c 'git add new.md && git commit -m x'",
-  'bash -lc "git add new.md" && git commit -m x',
-  'out=$(git add new.md) && git commit -m x',
-  'echo "$(git add -A)"; git commit -m x',
-  "eval 'git add new.md'; git commit -m x",
-]) {
-  commitCase(`셸 안쪽 git add ${JSON.stringify(command)}`, ({ home, r }) => {
-    writeFileSync(join(r.repo, 'new.md'), '가\n나\n');
-    const got = probe(command, r.repo, { HOME: home });
-    check(`셸 안쪽 git add 가 담는 새 md 는 commit-md: ${JSON.stringify(command)}`,
-      got.length === 1 && got[0].surface === 'commit-md' && got[0].bodyLines === 2, JSON.stringify(got));
-  });
-}
-// 값을 받는지 모르는 긴 옵션(줄여 쓴 이름 등)의 다음 낱말은 경로로 단정하지 않는다
-commitCase('모르는 긴 옵션 뒤의 낱말', ({ home, r }) => {
-  r.stage('d.md', 'x\n');
-  const got = probe('git commit --mess x', r.repo, { HOME: home });
-  check('값을 받는지 모르는 긴 옵션 뒤 낱말을 경로로 읽지 않아 스테이징된 md 를 센다', got.length === 1 && got[0].surface === 'commit-md' && got[0].bodyLines === 1, JSON.stringify(got));
-  const flag = probe('git commit --no-verify -m x b.mjs', r.repo, { HOME: home });
-  check('대조: 값을 받지 않는 긴 옵션 뒤의 경로 지정은 그대로 그 경로만 본다', flag.length === 0, JSON.stringify(flag));
-});
-// 같은 명령 앞의 git add 가 파일 경로만 담으면 담기지 않는 md 는 세지 않는다
-commitCase('앞선 git add 가 담지 않는 md', ({ home, r }) => {
-  r.stage('a.md', '0\n'); r.commit();
-  writeFileSync(join(r.repo, 'a.md'), '0\n1\n');
-  writeFileSync(join(r.repo, 'new.md'), '가\n');
-  writeFileSync(join(r.repo, 'b.mjs'), 'x\n');
-  const got = probe('git add b.mjs && git commit -m x', r.repo, { HOME: home });
-  check('앞선 git add 가 코드 파일만 담으면 스테이징 안 한 md · 새 md 는 세지 않는다', got.length === 0, JSON.stringify(got));
-  const tracked = probe('git add a.md && git commit -m x', r.repo, { HOME: home });
-  check('대조: 앞선 git add 가 담는 추적 md 는 센다', tracked.length === 1 && tracked[0].surface === 'commit-md', JSON.stringify(tracked));
-  const fresh = probe('git add new.md && git commit -m x', r.repo, { HOME: home });
-  check('대조: 앞선 git add 가 담는 새 md 는 센다', fresh.length === 1 && fresh[0].surface === 'commit-md', JSON.stringify(fresh));
-});
-// 셸 변수로 디렉토리를 옮겨 위치를 못 구하면 훅이 받은 작업 위치로 보고 센다
-commitCase('셸 변수 cd 뒤 커밋', ({ home, r }) => {
-  r.stage('d.md', 'x\n');
-  const got = probe('D=. ; cd "$D" && git commit -m x', r.repo, { HOME: home });
-  check('셸 변수 cd 뒤 커밋도 스테이징된 md 를 commit-md 로 센다', got.length === 1 && got[0].surface === 'commit-md', JSON.stringify(got));
-});
-commitCase('대외비 가드 끔', ({ home, transcript, r, add }) => {
-  add(VIA);
-  r.stage('d.md', 'x\n');
-  runHook(home, { input: { command: 'git commit -m x' }, transcript, env: { OPS_AGENT_CONFIDENTIAL_DISABLE: '1' } });
-  check('대외비 가드를 끈 세션에서도 경유 지표는 기록한다', records(home).length === 1, JSON.stringify(records(home)));
-});
 
 // ─── 서브에이전트 한 호출의 둘째 표면 (주장 검증 2회 권장 4) ───
 {
@@ -579,9 +555,9 @@ commitCase('대외비 가드 끔', ({ home, transcript, r, add }) => {
     mkdirSync(join(home, 'proj', 'sess', 'subagents'), { recursive: true });
     writeFileSync(transcript, VIA.map(l => l + '\n').join(''));
     writeFileSync(join(home, 'proj', 'sess', 'subagents', 'agent-op1.jsonl'), mainText('댓글을 씁니다') + '\n');
-    runHook(home, { input: { command: 'gh pr comment 3 -b x && gh issue comment 4 -b y' }, transcript, session: 'sess', agentId: 'op1' });
+    const res = runHook(home, { input: { command: 'gh pr comment 3 -b x && gh issue comment 4 -b y' }, transcript, session: 'sess', agentId: 'op1' });
     const recs = records(home);
-    check('서브에이전트: 상위 흔적을 앞 표면이 소비하면 둘째 표면은 상위 기준 누락 · stale',
+    check('서브에이전트: 상위 흔적을 앞 표면이 소비하면 둘째 표면은 상위 기준 누락 · stale (호출 전체를 막는다)', /deny/.test(res.stdout || '') &&
       recs.length === 2 && recs[0].verdict === 'via' && recs[0].scope === 'parent'
       && recs[1].verdict === 'missed' && recs[1].trace === 'agent' && recs[1].stale === true && recs[1].scope === 'parent', JSON.stringify(recs));
   } finally {
@@ -621,8 +597,6 @@ scenario('넘김 틀 여럿이 한 내용에 오면 전문가 것을 본다',
     line({ type: 'queue-operation', operation: 'remove', content: handbackFrame('agO', '보고') + '\n' + handbackFrame('agT', '[tech-comm-verdict: pass]') })],
   { verdict: 'via', trace: 'agent' });
 scenario('경유 기록에 판정 값을 남긴다 (pass)', VIA, { verdict: 'via', verdictValue: 'pass' });
-scenario('경유 기록에 판정 값을 남긴다 (revise 뒤에 보낸 쓰기도 경유, 값으로 구분)',
-  [agentCall('t1', TC_PROMPT), syncResult('t1', '[tech-comm-verdict: revise]\n두 곳')], { verdict: 'via', verdictValue: 'revise' });
 scenario('GraphQL mutation 을 파일로 넘겨도 api-comment (파일은 명령의 작업 디렉토리 기준)', [], { surface: 'api-comment' },
   { command: 'gh api graphql -F query=@m.graphql -f id=x' });
 
@@ -635,12 +609,12 @@ scenario('GraphQL mutation 을 파일로 넘겨도 api-comment (파일은 명령
     const res = runHook(home, { input: { command: 'gh pr create --draft --base main --title "비밀제목" --body "비밀본문 첫 줄"' }, transcript });
     const recs = records(home);
     const keys = recs[0] ? Object.keys(recs[0]).sort().join(',') : '';
-    check('기록 필드', keys === 'afterCompact,bodyLines,repo,scope,session,stale,surface,tool,trace,ts,verdict,verdictValue', keys);
+    check('기록 필드', keys === 'afterCompact,blocked,bodyLines,repo,scope,session,stale,surface,tool,trace,ts,verdict,verdictValue', keys);
     const raw = existsSync(metricsDir(home)) ? readdirSync(metricsDir(home)).map(f => readFileSync(join(metricsDir(home), f), 'utf8')).join('') : '';
     check('본문 · 제목 · 전체 경로는 남기지 않는다', !raw.includes('비밀') && !raw.includes(home), raw.slice(0, 200));
     check('repo 는 작업 디렉토리 basename', recs[0] && recs[0].repo === 'my-repo', JSON.stringify(recs[0]));
     check('달별 파일에 쌓는다', readdirSync(metricsDir(home)).some(f => /^expert-route-\d{4}-\d{2}\.jsonl$/.test(f)));
-    check('기록이 판정을 바꾸지 않는다(차단 없음)', !/deny/.test(res.stdout || ''), (res.stdout || '').slice(0, 160));
+    check('경유한 쓰기는 막지 않는다', !/deny/.test(res.stdout || ''), (res.stdout || '').slice(0, 160));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -710,27 +684,33 @@ withOverlay(JSON.stringify({ surfaces: [{ name: 'bad', tool: '^mcp__', pattern: 
   try {
     const repo = join(fakeHome, 'work', 'probe-repo');
     mkdirSync(repo, { recursive: true });
-    const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, HOME: fakeHome } });
-    git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
+    const gitEnv = { ...process.env, HOME: fakeHome };
+    const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'], env: gitEnv });
+    execFileSync('git', ['init', '-q', '--bare', join(fakeHome, 'probe-remote.git')], { stdio: 'ignore', env: gitEnv });
+    git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't'); git('config', 'commit.gpgsign', 'false');
     writeFileSync(join(repo, 'seed.txt'), 'seed\n'); git('add', '.'); git('commit', '-q', '-m', 'seed');
+    // 기본 브랜치 이름은 원격 HEAD 없이 사용자 git 설정(init.defaultBranch)으로만 알 수 있게 둔다
+    git('branch', '-M', 'trunk');
+    git('remote', 'add', 'origin', join(fakeHome, 'probe-remote.git')); git('push', '-q', 'origin', 'trunk');
+    git('checkout', '-q', '-b', 'feat');
+    writeFileSync(join(repo, 'note.md'), '# 메모\n'); git('add', '.'); git('commit', '-q', '-m', 'docs');
     writeFileSync(join(fakeHome, 'transcript.jsonl'), '사용자 파일\n');
-    // 전역 gitignore(core.excludesFile, ~ 경로)가 가린 새 md
-    writeFileSync(join(fakeHome, '.gitconfig'), '[core]\n\texcludesFile = ~/.gitignore_global\n');
-    writeFileSync(join(fakeHome, '.gitignore_global'), 'scratch-*.md\n');
-    writeFileSync(join(repo, 'scratch-note.md'), '# 메모\n');
-    const hidden = probe('git add . && git commit -m x', repo, env);
-    check('판별 도구는 사용자 전역 gitignore 를 따른다(가린 새 md 는 세지 않는다)', hidden.length === 0, JSON.stringify(hidden));
+    // 원격 추적 브랜치가 없는 새 브랜치는 기본 브랜치 대비로 센다. 기본 브랜치를 사용자 전역 설정으로만 알 수 있다
+    writeFileSync(join(fakeHome, '.gitconfig'), '[init]\n\tdefaultBranch = trunk\n');
+    const global = probe('git push -u origin HEAD', repo, env);
+    check('판별 도구는 사용자 전역 git 설정을 따른다(기본 브랜치 대비로 미는 md 를 센다)', global.length === 1 && global[0].surface === 'push-md' && global[0].bodyLines === 1, JSON.stringify(global));
     // includeIf "gitdir:~/…" 조건도 사용자 HOME 기준으로 풀린다
     writeFileSync(join(fakeHome, '.gitconfig'), '[includeIf "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n');
-    writeFileSync(join(fakeHome, '.gitconfig-work'), '[core]\n\texcludesFile = ~/.gitignore_global\n');
-    const cond = probe('git add . && git commit -m x', repo, env);
-    check('판별 도구는 includeIf "gitdir:~/…" 조건을 사용자 HOME 기준으로 푼다', cond.length === 0, JSON.stringify(cond));
+    writeFileSync(join(fakeHome, '.gitconfig-work'), '[init]\n\tdefaultBranch = trunk\n');
+    const cond = probe('git push -u origin HEAD', repo, env);
+    check('판별 도구는 includeIf "gitdir:~/…" 조건을 사용자 HOME 기준으로 푼다', cond.length === 1 && cond[0].bodyLines === 1, JSON.stringify(cond));
     rmSync(join(fakeHome, '.gitconfig'));
-    const shown = probe('git add . && git commit -m x', repo, env);
-    check('전역 gitignore 가 없으면 같은 새 md 를 센다(앞 검사의 대조)', shown.length === 1 && shown[0].surface === 'commit-md', JSON.stringify(shown));
+    const shown = probe('git push -u origin HEAD', repo, env);
+    check('전역 설정이 없으면 같은 push 는 범위 모름이다(앞 검사의 대조)', shown.length === 1 && shown[0].surface === 'push-md' && shown[0].bodyLines === null, JSON.stringify(shown));
+    writeFileSync(join(fakeHome, '.gitconfig'), '[init]\n\tdefaultBranch = trunk\n');
     // 명령의 ~ 경로
-    const tilde = probe('cd ~/work/probe-repo && git add . && git commit -m x', fakeHome, env);
-    check('판별 도구는 명령의 ~ 를 사용자 HOME 으로 푼다', tilde.length === 1 && tilde[0].surface === 'commit-md', JSON.stringify(tilde));
+    const tilde = probe('cd ~/work/probe-repo && git push -u origin HEAD', fakeHome, env);
+    check('판별 도구는 명령의 ~ 를 사용자 HOME 으로 푼다', tilde.length === 1 && tilde[0].surface === 'push-md' && tilde[0].bodyLines === 1, JSON.stringify(tilde));
     // 표면 오버레이
     mkdirSync(join(fakeHome, '.claude', 'ops-agent'), { recursive: true });
     writeFileSync(join(fakeHome, '.claude', 'ops-agent', 'route-surfaces.local.json'), OVERLAY);
@@ -738,7 +718,7 @@ withOverlay(JSON.stringify({ surfaces: [{ name: 'bad', tool: '^mcp__', pattern: 
     check('판별 도구는 사용자 표면 오버레이를 따른다', ov.length === 1 && ov[0].surface === 'doc-cli', JSON.stringify(ov));
     // 사용자 HOME 무변경: 위 모든 호출과 아래 두 호출 각각의 앞뒤를 비교한다
     probe('gh pr comment 1 --body "한 줄"', repo, env);
-    probe('git commit -m x', repo, env);
+    probe('git push', repo, env);
     check('판별 도구는 호출마다 사용자 HOME 의 어떤 파일도 바꾸지 않는다(다른 기능의 기록 · 캐시, 같은 이름의 transcript.jsonl 포함)',
       homeChanges.length === 0, homeChanges.join(' / '));
     // 훅 실행 실패
@@ -760,10 +740,8 @@ withOverlay(JSON.stringify({ surfaces: [{ name: 'bad', tool: '^mcp__', pattern: 
     check('CLI: 없는 레포 경로는 종료 2', c2.status === 2, `${c2.status} ${c2.stderr}`);
     const c3 = cli('--repo', repo);
     check('CLI: 명령이 없으면 종료 2', c3.status === 2, `${c3.status}`);
-    mkdirSync(join(repo, 'docs'), { recursive: true });
-    writeFileSync(join(repo, 'docs', 'only-here.md'), '# 여기만\n'); git('add', 'docs/only-here.md');
-    const c4 = cli('--repo', repo, '--json', '--', 'git commit -m x');
-    check('CLI: --repo 의 레포 상태로 센다', c4.status === 0 && JSON.parse(c4.stdout)[0]?.surface === 'commit-md', `${c4.status} ${c4.stdout}`);
+    const c4 = cli('--repo', repo, '--json', '--', 'git push -u origin HEAD');
+    check('CLI: --repo 의 레포 상태로 센다', c4.status === 0 && JSON.parse(c4.stdout)[0]?.surface === 'push-md', `${c4.status} ${c4.stdout}`);
     check('CLI 도 사용자 HOME 의 어떤 파일도 바꾸지 않는다', !homeChanges.some(c => c.startsWith('CLI ')), homeChanges.join(' / '));
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
@@ -772,8 +750,7 @@ withOverlay(JSON.stringify({ surfaces: [{ name: 'bad', tool: '^mcp__', pattern: 
 
 // ─── 흔적을 소비하는 오탐 셋 (#1162) ───
 // 오탐 한 줄은 그 뒤 쓰기의 흔적을 소비해 뒤 쓰기를 누락으로 만든다. 판별 도구로 실행해 기록 없음이 나와야 한다
-commitCase('오탐 셋: 판별 도구 기록 없음', ({ home, r }) => {
-  r.stage('d.md', 'x\n');
+repoCase('오탐 셋: 판별 도구 기록 없음', ({ home, r }) => {
   for (const [kind, command] of [
     ['히어닥 본문의 gh 쓰기 줄', "cat > note.txt <<'EOF'\ngh pr comment 3 --body x\ngh issue edit 4 --body y\nEOF"],
     ['히어닥 본문의 어댑터 줄', "cat > note.txt <<'EOF'\nbash scripts/gh-issue.sh create --title x --body-file b.md\nEOF"],
@@ -842,34 +819,34 @@ commitCase('오탐 셋: 판별 도구 기록 없음', ({ home, r }) => {
 }
 
 // ─── 내용 변경 없는 md 삭제 · 이름 변경 (#1162) ───
-// 범위 표 「다루지 않는다」: 내용 변경 없는 파일 삭제 · 이름 변경은 글을 쓰지 않아 레포 문서 커밋으로 세지 않는다.
-// 파일이 남은 채 줄만 지운 커밋, 이름을 바꾸며 내용도 고친 커밋은 센다
+// 범위 표 「다루지 않는다」: 내용 변경 없는 파일 삭제 · 이름 변경은 글을 쓰지 않아 레포 문서 push 로 세지 않는다.
+// 파일이 남은 채 줄만 지운 것, 이름을 바꾸며 내용도 고친 것은 센다
 for (const [kind, change, want] of [
   ['삭제만', r => r.git('rm', '-q', 'docs/a.md'), null],
   ['이름 변경만', r => r.git('mv', 'docs/a.md', 'docs/b.md'), null],
-  ['이름 변경과 내용 수정', r => { r.git('mv', 'docs/a.md', 'docs/b.md'); r.stage('docs/b.md', '# 안내\n\n첫 줄\n둘째 줄\n셋째 줄\n덧붙인 줄\n'); }, 6],
-  ['줄만 삭제', r => r.stage('docs/a.md', '# 안내\n\n첫 줄\n'), 0],
+  ['이름 변경과 내용 수정', r => { r.git('mv', 'docs/a.md', 'docs/b.md'); r.write('docs/b.md', '# 안내\n\n첫 줄\n둘째 줄\n셋째 줄\n덧붙인 줄\n'); }, 6],
+  ['줄만 삭제', r => r.write('docs/a.md', '# 안내\n\n첫 줄\n'), 0],
 ]) {
-  commitCase(`md ${kind}`, ({ home, r }) => {
-    r.stage('docs/a.md', '# 안내\n\n첫 줄\n둘째 줄\n셋째 줄\n');
-    r.commit();
-    change(r);
-    const got = probe('git commit -m "docs: 정리"', r.repo, { HOME: home });
-    if (want === null) check(`md ${kind} 커밋은 기록 없음`, got.length === 0, JSON.stringify(got));
-    else check(`md ${kind} 커밋은 commit-md, 본문 줄 수 ${want}`, got.length === 1 && got[0].surface === 'commit-md' && got[0].bodyLines === want, JSON.stringify(got));
+  repoCase(`md ${kind}`, ({ home, r }) => {
+    r.write('docs/a.md', '# 안내\n\n첫 줄\n둘째 줄\n셋째 줄\n');
+    r.commit(); r.push();
+    change(r); r.commit('docs: 정리');
+    const got = probe('git push', r.repo, { HOME: home });
+    if (want === null) check(`md ${kind} 을 미는 push 는 기록 없음`, got.length === 0, JSON.stringify(got));
+    else check(`md ${kind} 을 미는 push 는 push-md, 본문 줄 수 ${want}`, got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === want, JSON.stringify(got));
   });
 }
-commitCase('md 이름 변경과 다른 md 수정', ({ home, r }) => {
-  r.stage('docs/a.md', '가\n'); r.stage('docs/c.md', '나\n'); r.commit();
+repoCase('md 이름 변경과 다른 md 수정', ({ home, r }) => {
+  r.write('docs/a.md', '가\n'); r.write('docs/c.md', '나\n'); r.commit(); r.push();
   r.git('mv', 'docs/a.md', 'docs/b.md');
-  r.stage('docs/c.md', '나\n다\n');
-  const got = probe('git commit -m x', r.repo, { HOME: home });
-  check('md 이름 변경만 한 파일과 다른 md 수정이 든 커밋은 수정한 md 줄만 센다', got.length === 1 && got[0].surface === 'commit-md' && got[0].bodyLines === 1, JSON.stringify(got));
+  r.write('docs/c.md', '나\n다\n'); r.commit();
+  const got = probe('git push', r.repo, { HOME: home });
+  check('md 이름 변경만 한 파일과 다른 md 수정을 미는 push 는 수정한 md 줄만 센다', got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 1, JSON.stringify(got));
 });
 
 // ─── gh 쓰기 표면의 도움말 (#1162) ───
 // gh 는 --help · -h 를 받으면 도움말만 내고 쓰지 않는다. 따옴표 안 글자는 인자가 아니다
-commitCase('gh 쓰기 도움말: 판별 도구 기록 없음', ({ home, r }) => {
+repoCase('gh 쓰기 도움말: 판별 도구 기록 없음', ({ home, r }) => {
   for (const command of [
     'gh pr create --help',
     'gh pr create -h',
@@ -947,24 +924,24 @@ scenario('gh api 리뷰 수정(PUT)은 api-review', [], { surface: 'api-review',
 scenario('gh api 리뷰 수정을 --method PUT 으로 줘도 api-review', [], { surface: 'api-review' },
   { command: 'gh api --method PUT repos/o/r/pulls/3/reviews/9 -f body=x' });
 {
-  // 기록만 하고 막지 않는다: 누락으로 판정한 쓰기도 통과한다
+  // 누락은 막고, 판정 불가(대화 기록 없음)는 기록만 하고 통과시킨다
   const home = newHome();
   try {
     const transcript = join(home, 'transcript.jsonl');
     writeFileSync(transcript, mainText('흔적 없음') + '\n');
     const res = runHook(home, { input: { command: PR_CREATE }, transcript });
     const recs = records(home);
-    check('누락으로 기록한 쓰기도 막지 않는다', recs.length === 1 && recs[0].verdict === 'missed' && !/deny/.test(res.stdout || '') && res.status === 0,
+    check('누락으로 기록한 쓰기는 막는다', recs.length === 1 && recs[0].verdict === 'missed' && recs[0].blocked === true && /deny/.test(res.stdout || '') && res.status === 0,
       `${JSON.stringify(recs)} ${(res.stdout || '').slice(0, 160)}`);
     const unknown = runHook(home, { input: { command: PR_CREATE }, transcript: join(home, 'none.jsonl') });
-    check('판정 불가로 기록한 쓰기도 막지 않는다', records(home).length === 2 && records(home)[1].verdict === 'unknown' && !/deny/.test(unknown.stdout || ''),
+    check('판정 불가(대화 기록 없음)로 기록한 쓰기는 막지 않는다', records(home).length === 2 && records(home)[1].verdict === 'unknown' && records(home)[1].blocked === false && !/deny/.test(unknown.stdout || ''),
       `${JSON.stringify(records(home))} ${(unknown.stdout || '').slice(0, 160)}`);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 }
 {
-  // 기록 필드: 판정 불가는 reason 을 남기고 verdictValue 는 없다. 서브에이전트는 agent 를 남긴다
+  // 기록 필드: 판정 불가는 reason 을 남기고 verdictValue 는 없다. 서브에이전트는 agent 를 남긴다. 상위 기록의 직접 읽기라 인라인이다
   const home = newHome();
   try {
     const transcript = join(home, 'proj', 'sess.jsonl');
@@ -973,7 +950,7 @@ scenario('gh api 리뷰 수정을 --method PUT 으로 줘도 api-review', [], { 
     runHook(home, { input: { command: PR_CREATE }, transcript, session: 'sess', agentId: 'op1' });
     const recs = records(home);
     const keys = recs[0] ? Object.keys(recs[0]).sort().join(',') : '';
-    check('기록 필드(판정 불가 · 서브에이전트)', keys === 'afterCompact,agent,bodyLines,reason,repo,scope,session,stale,surface,tool,trace,ts,verdict', keys);
+    check('기록 필드(판정 불가 · 서브에이전트)', keys === 'afterCompact,agent,blocked,bodyLines,reason,repo,scope,session,stale,surface,tool,trace,ts,verdict', keys);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -1015,11 +992,11 @@ scenario('gh api 리뷰 수정을 --method PUT 으로 줘도 api-review', [], { 
 }
 
 // 기록 자리 바꾸기 변수는 경유 지표의 기록 · 캐시만 옮긴다. 다른 기능(플로우 진입)의 기록은 사용자 자리에 그대로 쌓인다
-commitCase('기록 자리 바꾸기의 범위', ({ home, transcript, r }) => {
+repoCase('기록 자리 바꾸기의 범위', ({ home, transcript, r }) => {
   const moved = mkdtempSync(join(tmpdir(), 'expert-route-moved-'));
   try {
-    r.stage('d.md', 'x\n');
-    runHook(home, { input: { command: 'git commit -m x' }, transcript, env: { OPS_AGENT_EXPERT_ROUTE_DIR: moved, OPS_AGENT_FLOW_ENTRY_DISABLE: '' } });
+    r.write('d.md', 'x\n'); r.commit();
+    runHook(home, { input: { command: 'git push' }, transcript, env: { OPS_AGENT_EXPERT_ROUTE_DIR: moved, OPS_AGENT_FLOW_ENTRY_DISABLE: '' } });
     const movedMetrics = existsSync(join(moved, 'metrics')) ? readdirSync(join(moved, 'metrics')) : [];
     check('기록 자리 바꾸기: 경유 지표는 바꾼 자리에 쌓인다', movedMetrics.some(f => /^expert-route-/.test(f)) && records(home).length === 0, movedMetrics.join(','));
     check('기록 자리 바꾸기: 다른 기능(플로우 진입)의 기록은 사용자 자리 그대로', existsSync(join(metricsDir(home), 'flow-entry.jsonl')) && !movedMetrics.includes('flow-entry.jsonl'),
@@ -1035,8 +1012,8 @@ commitCase('기록 자리 바꾸기의 범위', ({ home, transcript, r }) => {
   try {
     const transcript = join(home, 'transcript.jsonl');
     writeFileSync(transcript, '');
-    runHook(home, { input: { command: PR_CREATE }, transcript, env: { OPS_AGENT_EXPERT_ROUTE_DISABLE: '1' } });
-    check('OPS_AGENT_EXPERT_ROUTE_DISABLE=1 이면 기록하지 않는다', records(home).length === 0);
+    const off = runHook(home, { input: { command: PR_CREATE }, transcript, env: { OPS_AGENT_EXPERT_ROUTE_DISABLE: '1' } });
+    check('OPS_AGENT_EXPERT_ROUTE_DISABLE=1 이면 기록하지도 막지도 않는다', records(home).length === 0 && !/deny/.test(off.stdout || ''), (off.stdout || '').slice(0, 160));
     runHook(home, { input: { command: 'ls' }, transcript });
     runHook(home, { tool: 'Read', input: { file_path: TC }, transcript });
     runHook(home, { tool: 'Write', input: { file_path: join(home, 'work', 'my-repo', 'tool.mjs'), content: 'export {};\n' }, transcript });
