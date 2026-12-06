@@ -7,6 +7,9 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let keychainStore = KeychainCredentialStore()
     private var store: CredentialStore { keychainStore }
+    /// 회전 중인 새 암호의 보류 칸. 같은 접근 목록 규칙의 키체인 항목을 다른 서비스 이름으로 둔다 (#1422).
+    private let pendingStore = KeychainCredentialStore(service: KeychainCredentialStore.defaultService + ".pending")
+    private var rotation: Rotation { Rotation(current: keychainStore, pending: pendingStore) }
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var outsideClickMonitor: Any?
@@ -43,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let actions = StatusPopoverActions(
             openRegister: { [weak self] in self?.openRegister() },
             delete: { [weak self] host in self?.delete(host: host) },
+            rotate: { [weak self] host in self?.rotate(host: host) },
+            copyPending: { [weak self] host in self?.copyPending(host: host) },
+            confirm: { [weak self] host in self?.confirm(host: host) },
+            cancel: { [weak self] host in self?.cancel(host: host) },
             openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
             update: { [weak self] in self?.launchUpdate() },
             quit: { NSApp.terminate(nil) }
@@ -89,13 +96,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.result("list", host: nil, code: LogCode(error: error))
             popoverModel.hosts = .unreadable
         }
+        do {
+            popoverModel.pending = Set(try rotation.pendingHosts())
+        } catch {
+            AppLog.result("pending-list", host: nil, code: LogCode(error: error))
+            popoverModel.pending = []
+        }
     }
 
     /// 접근 목록을 점검해 되돌린다. 다른 프로그램이 들어가 있던 항목만 팝오버에 경고하고, 암호 요구만 빠진 이전 버전 항목은 로그만 남긴다.
     /// 점검 실패 경고는 다음 점검이 성공하면 지운다. 되돌림 경고는 앱을 끌 때까지 남긴다.
     private func repairWidenedAccess() {
         do {
-            let result = try keychainStore.repairWidenedAccess()
+            var result = try keychainStore.repairWidenedAccess()
+            let pendingResult = try pendingStore.repairWidenedAccess()
+            result.widened += pendingResult.widened
+            result.upgraded += pendingResult.upgraded
             for host in result.widened { AppLog.result("access-repair", host: host, code: "widened") }
             for host in result.upgraded { AppLog.result("access-repair", host: host, code: "upgraded") }
             if !result.widened.isEmpty {
@@ -114,7 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openRegister() {
         closePanel()
-        if registerWindow == nil { registerWindow = RegisterWindowController(store: store) }
+        if registerWindow == nil {
+            registerWindow = RegisterWindowController(store: store) { [weak self] host in self?.discardPending(host: host) }
+        }
         NSApp.activate(ignoringOtherApps: true)
         registerWindow?.showWindow(nil)
         registerWindow?.window?.makeKeyAndOrderFront(nil)
@@ -123,9 +141,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func delete(host: HostName) {
         do {
             try store.delete(host: host)
+            try rotation.cancel(host: host)
             AppLog.result("delete", host: host, code: "ok")
         } catch {
             AppLog.result("delete", host: host, code: LogCode(error: error))
+        }
+        refreshPopoverModel()
+    }
+
+    /// 등록 화면에서 손으로 저장하면 그 항목의 보류는 낡은 값이다. 남겨 두면 확정할 때 방금 저장한 암호를 덮어쓴다 (#1422).
+    private func discardPending(host: HostName) {
+        do {
+            try rotation.cancel(host: host)
+        } catch {
+            AppLog.result("rotate-discard", host: host, code: LogCode(error: error))
+        }
+    }
+
+    /// 회전 시작: 새 암호를 보류에 두고 클립보드로 넘긴다. 지금 암호는 확정 전까지 그대로다 (#1422).
+    private func rotate(host: HostName) {
+        do {
+            try SecretClipboard.startRotation(rotation, host: host)
+            AppLog.result("rotate-start", host: host, code: "ok")
+            popoverModel.rotationNotice = "\(host.value): 새 암호를 복사함 (60초 뒤 지움). 웹에서 바꾼 뒤 확정"
+        } catch {
+            AppLog.result("rotate-start", host: host, code: LogCode(error: error))
+            popoverModel.rotationNotice = "\(host.value): 회전을 시작하지 못함"
+        }
+        refreshPopoverModel()
+    }
+
+    private func copyPending(host: HostName) {
+        do {
+            try SecretClipboard.copyPending(rotation, host: host)
+            AppLog.result("rotate-copy", host: host, code: "ok")
+            popoverModel.rotationNotice = "\(host.value): 새 암호를 다시 복사함 (60초 뒤 지움)"
+        } catch {
+            AppLog.result("rotate-copy", host: host, code: LogCode(error: error))
+            popoverModel.rotationNotice = "\(host.value): 보류 암호를 읽지 못함"
+        }
+    }
+
+    private func confirm(host: HostName) {
+        do {
+            try rotation.confirm(host: host)
+            AppLog.result("rotate-confirm", host: host, code: "ok")
+            popoverModel.rotationNotice = "\(host.value): 새 암호로 확정함"
+        } catch {
+            AppLog.result("rotate-confirm", host: host, code: LogCode(error: error))
+            popoverModel.rotationNotice = "\(host.value): 확정하지 못함 (지금 암호 유지)"
+        }
+        refreshPopoverModel()
+    }
+
+    private func cancel(host: HostName) {
+        do {
+            try rotation.cancel(host: host)
+            AppLog.result("rotate-cancel", host: host, code: "ok")
+            popoverModel.rotationNotice = "\(host.value): 회전을 취소함 (지금 암호 유지)"
+        } catch {
+            AppLog.result("rotate-cancel", host: host, code: LogCode(error: error))
+            popoverModel.rotationNotice = "\(host.value): 취소하지 못함"
         }
         refreshPopoverModel()
     }
