@@ -9,6 +9,7 @@
  * 대화 기록 파일만 임시 디렉토리에 둔다. 그래서 명령 · git 설정의 `~` · 전역 git 설정 · 표면 오버레이는 실제 세션과 같게 풀리고,
  * 사용자 HOME 에는 쓰지 않는다. 명령은 실행하지 않는다. 다른 가드는 끄고, 대화 기록은 빈 파일이라
  * 기록이 있으면 판정은 늘 누락(missed)이고 훅은 거부를 낸다. 볼 것은 기록 여부 · 표면 · 본문 줄 수다.
+ * 판정본 대조(bodyMatch, #1402)는 경유일 때만 값이 있어, 빈 대화 기록에서는 늘 n/a 다.
  * push 는 지정한 레포의 지금 ref(로컬 브랜치 · 원격 추적 브랜치)로 센다. 지난 push 를 볼 때는 그 push 직전 상태를 되살린 레포를 준다.
  * 레포의 ref · 작업 트리 · 스테이징 내용은 바꾸지 않는다.
  * Bash 명령만 받는다. mcp 도구 표면은 이 도구로 볼 수 없다.
@@ -57,7 +58,7 @@ export function probe(command, repo, extraEnv = {}) {
     if (!existsSync(dir)) return [];
     return readdirSync(dir).filter(f => /^expert-route-\d{4}-\d{2}\.jsonl$/.test(f))
       .flatMap(f => readFileSync(join(dir, f), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)))
-      .map(r => ({ surface: r.surface, bodyLines: r.bodyLines ?? null }));
+      .map(r => ({ surface: r.surface, bodyLines: r.bodyLines ?? null, bodyMatch: r.bodyMatch ?? null }));
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
