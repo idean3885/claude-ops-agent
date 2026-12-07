@@ -1320,5 +1320,71 @@ repoCase('판정본 대조: push-md', ({ home, transcript, r, add }) => {
   }
 }
 
+// ─── 체크 칸만 다른 본문 (#1443) ───
+// 이 세션에서 통과한 본문과 체크 칸 상태만 다르면 판정 없이 통과한다. 글자가 하나라도 다르면 다시 판정받는다
+{
+  const TODO = '## Todo\n\n- [ ] 첫 일\n- [ ] 둘째 일\n';
+  const CHECKED = TODO.replace('- [ ] 첫 일', '- [x] 첫 일');
+  const EDITED = CHECKED.replace('둘째 일', '둘째 일 고침');
+  const OTHER = '## 다른 글\n\n본문\n';
+  const run = (home, transcript, body) => { writeBoth(home, 'body.md', body); return runHook(home, { input: { command: PR_CREATE }, transcript }); };
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, judged(passFor(TODO)).map(l => l + '\n').join(''));
+    const first = run(home, transcript, TODO);
+    const checked = run(home, transcript, CHECKED);
+    const unchecked = run(home, transcript, TODO);
+    const edited = run(home, transcript, EDITED);
+    const recs = records(home);
+    check('통과한 본문의 체크 칸만 바꾸면 판정 없이 경유 (checkbox-only)',
+      !denied(first) && !denied(checked) && recs[1].verdict === 'via' && recs[1].reason === 'checkbox-only' && recs[1].bodyMatch === 'checkbox-only' && recs[1].blocked === false, JSON.stringify(recs[1]));
+    check('체크를 되돌려도 경유', !denied(unchecked) && recs[2].bodyMatch === 'checkbox-only', JSON.stringify(recs[2]));
+    check('체크 칸 밖의 글자가 바뀌면 막는다', denied(edited) && recs[3].verdict === 'missed' && recs[3].blocked === true, JSON.stringify(recs[3]));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+  const home2 = newHome();
+  try {
+    // 체크 칸 쓰기는 판정 흔적을 소비하지 않는다. 그 사이 받은 다른 본문의 판정은 그 본문이 쓴다
+    const transcript = join(home2, 'transcript.jsonl');
+    writeFileSync(transcript, judged(passFor(TODO)).map(l => l + '\n').join(''));
+    run(home2, transcript, TODO);
+    appendFileSync(transcript, [agentCall('t2', TC_PROMPT), syncResult('t2', passFor(OTHER))].map(l => l + '\n').join(''));
+    const checked = run(home2, transcript, CHECKED);
+    const other = run(home2, transcript, OTHER);
+    const recs = records(home2);
+    check('체크 칸 쓰기는 다른 본문의 판정을 소비하지 않는다',
+      !denied(checked) && !denied(other) && recs[1].bodyMatch === 'checkbox-only' && recs[2].verdict === 'via' && recs[2].bodyMatch === 'match' && recs[2].stale === false, JSON.stringify(recs));
+  } finally {
+    rmSync(home2, { recursive: true, force: true });
+  }
+  const home4 = newHome();
+  try {
+    // 한 호출에서 앞 표면은 일치하고 뒤 표면이 막히면 호출 전체가 막히고, 앞 표면의 본문도 통과 본문으로 남지 않는다
+    const transcript = join(home4, 'transcript.jsonl');
+    writeFileSync(transcript, judged(passFor(TODO)).map(l => l + '\n').join(''));
+    writeBoth(home4, 'other.md', OTHER);
+    writeBoth(home4, 'body.md', TODO);
+    const both = runHook(home4, { input: { command: 'gh pr edit 12 --body-file body.md && gh pr comment 12 --body-file other.md' }, transcript });
+    writeBoth(home4, 'body.md', CHECKED);
+    const after = runHook(home4, { input: { command: 'gh pr edit 12 --body-file body.md' }, transcript });
+    check('막힌 호출의 앞 표면 본문은 통과 본문으로 남지 않는다', denied(both) && denied(after), JSON.stringify(records(home4)));
+  } finally {
+    rmSync(home4, { recursive: true, force: true });
+  }
+  const home3 = newHome();
+  try {
+    // 통과한 적 없는 본문은 체크 칸만 다른 것이 아니다. 막힌 쓰기는 통과 본문으로 남지 않는다
+    const transcript = join(home3, 'transcript.jsonl');
+    writeFileSync(transcript, '');
+    const blockedFirst = run(home3, transcript, TODO);
+    const again = run(home3, transcript, CHECKED);
+    check('막힌 본문은 통과 본문으로 남지 않는다', denied(blockedFirst) && denied(again), JSON.stringify(records(home3)));
+  } finally {
+    rmSync(home3, { recursive: true, force: true });
+  }
+}
+
 console.log(failed ? `\n실패 ${failed}건` : '\n전부 통과');
 process.exit(failed ? 1 : 0);

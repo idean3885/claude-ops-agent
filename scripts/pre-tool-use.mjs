@@ -72,7 +72,7 @@ import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from '.
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { analyzePushes } from './push-scope.mjs';
-import { bodyHash } from './body-hash.mjs';
+import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
@@ -2473,10 +2473,13 @@ function recordExpertRoute() {
     const lines = [];
     const before = new Map();
     for (const found of surfaces) {
-      const judged = matchJudgedBody(found, judgeExpertRoute(hookInput));
+      let judged = matchJudgedBody(found, judgeExpertRoute(hookInput));
+      // 체크 칸만 다른 본문 (#1443). 이 세션에서 통과한 본문과 체크 칸 상태만 다르면 판정 없이 통과하고 흔적을 소비하지 않는다
+      const checkboxOnly = routeBlocks(found, judged) && passedCheckboxOnly(found, judged);
+      if (checkboxOnly) judged = { ...judged, verdict: 'via', reason: 'checkbox-only', bodyMatch: 'checkbox-only' };
       lines.push({ found, judged });
       // 범위를 모르는 push 는 표면인지 모르므로 흔적을 소비하지 않는다
-      if (found.rangeUnknown) continue;
+      if (found.rangeUnknown || checkboxOnly) continue;
       for (const c of judged.consume || []) {
         try {
           const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
@@ -2497,9 +2500,42 @@ function recordExpertRoute() {
         } catch { /* 되돌리지 못하면 다음 쓰기가 누락으로 막혀 판정을 다시 받는다 */ }
       }
     }
+    if (!blocking) for (const l of lines) rememberPassedBodies(l.found, l.judged);
     for (const l of lines) appendRouteLine(hookInput, l.found, l.judged, !!blocking);
     return blocking ? routeDenyMessage(blocking.found, blocking.judged, surfaces.length) : '';
   } catch { return ''; /* 판정 실패가 쓰기를 막지 않는다 */ }
+}
+
+// 통과한 본문 (#1443). 흔적 캐시(세션 · 서브에이전트마다)의 passedBodies 에 [체크 칸 중립 해시, 마지막으로 쓴 본문 해시] 를
+// 최근 50개 둔다. 면제는 중립 해시가 같고 본문 해시가 마지막으로 쓴 것과 다를 때, 곧 체크 칸만 바뀌었을 때다.
+// 같은 본문을 다시 쓰는 것은 체크 칸 변경이 아니라 판정 재사용이라 면제하지 않는다(직전 쓰기 소비 규칙 그대로).
+// 상단 실행 중에 불리므로 상수를 함수 밖 const 로 두지 않는다(TDZ)
+function routeBodyPairs(found) {
+  return Array.isArray(found.bodies) && found.bodies.length ? found.bodies.map(b => [checkboxNeutralHash(b), bodyHash(b)]) : null;
+}
+
+function passedCheckboxOnly(found, judged) {
+  const pairs = routeBodyPairs(found);
+  if (!pairs || found.rangeUnknown) return false;
+  const last = new Map();
+  for (const c of judged.consume || []) {
+    try { for (const [n, h] of JSON.parse(readFileSync(c.cacheFile, 'utf8')).passedBodies || []) last.set(n, h); } catch { /* 캐시 없음 */ }
+  }
+  return pairs.every(([n, h]) => last.has(n) && last.get(n) !== h);
+}
+
+function rememberPassedBodies(found, judged) {
+  if (judged.bodyMatch !== 'match' && judged.bodyMatch !== 'checkbox-only') return;
+  const pairs = routeBodyPairs(found);
+  if (!pairs) return;
+  const neutral = pairs.map(([n]) => n);
+  for (const c of judged.consume || []) {
+    try {
+      const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
+      st.passedBodies = [...(st.passedBodies || []).filter(([n]) => !neutral.includes(n)), ...pairs].slice(-50);
+      writeFileSync(c.cacheFile, JSON.stringify(st));
+    } catch { /* 남기지 못하면 다음 체크 변경이 판정을 다시 받는다 */ }
+  }
 }
 
 // 막는가. 판정 불가(대화 기록 없음 · 예산 · 전문가 스킬만)는 막지 않는다. 인라인만 판정 불가 가운데 막는다(ADR-0043 열린 질문 첫 항목의 결정).

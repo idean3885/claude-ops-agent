@@ -28,6 +28,12 @@ export function bodyHash(text) {
   return createHash('sha256').update(normalizeBody(text), 'utf8').digest('hex');
 }
 
+// 체크 칸 상태를 지운 해시 (#1443). 목록 항목의 `[ ]` · `[x]` · `[X]` 를 `[ ]` 로 맞춘 뒤 bodyHash 다.
+// 전문가 경유 가드가 통과한 본문마다 남기고, 체크 칸만 다른 본문은 판정 없이 통과시킨다
+export function checkboxNeutralHash(text) {
+  return bodyHash(String(text).replace(/^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[[ xX]\]/gm, '$1[ ]'));
+}
+
 // 설치본은 링크 경로로 불릴 수 있어 실제 경로로 비교한다 (expert-route-probe.mjs 와 같다, #1193)
 const isEntry = (() => {
   try { return realpathSync(process.argv[1] || '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
