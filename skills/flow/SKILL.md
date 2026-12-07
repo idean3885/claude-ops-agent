@@ -134,6 +134,18 @@ provider의 이슈 조회 API로 현재 이슈 상태를 확인한다.
 - 머지 완료 → 정리 진행
 - 정리 끝에 레포에 `scripts/post-merge-sync.sh` 가 있으면 실행하고 결과를 보고한다. 플러그인 · 도구 레포가 머지한 버전을 로컬에 받는 자리다. 레포 규칙에만 적어 두면 정리 단계를 따르는 동안 빠진다 (#1102)
 
+## 조직 컨벤션 적용 순서
+
+브랜치 접두 · 베이스, 커밋 표기, PR 본문 형식은 아래 순서로 정한다. 조직 컨벤션이 그 항목을 정하면 그것만 따르고, ops-agent 기본값(provider 패턴 · 기본 본문 형식)은 섞지 않는다 ([ADR-0031](../../docs/adr/0031-collaboration-flow-follows-what-everyone-reads.md) 개정, #1439).
+
+1. **조직 컨벤션**: 아래 가운데 그 항목을 정한 것
+   - 선언 슬롯: 해석기(`resolve-manifest.mjs`)가 찾은 매니페스트의 `conventions` 키 ([docs/conventions-slot.md](../../docs/conventions-slot.md))
+   - 레포 문서: 레포 `CLAUDE.md` · `CONTRIBUTING.md` · `.github/PULL_REQUEST_TEMPLATE.md`
+   - 설치된 조직 컨벤션 스킬: 세션의 스킬 목록에 있는 조직의 Git · PR 컨벤션 스킬
+2. **ops-agent 기본값**: 조직 컨벤션이 그 항목을 정하지 않았을 때만 provider 정의와 각 가이드의 기본값
+
+조직 컨벤션끼리 다르면 레포 쪽(선언 슬롯의 레포 선언 · 레포 문서)이 이긴다. 커밋 표기의 세부 순서는 [commit 가이드 「표기 판정 순서」](guides/commit.md#표기-판정-순서) 다.
+
 ## Provider 연동
 
 - provider는 session-start 훅에서 감지됨. 조직 매니페스트가 `providers.issue` 를 지정하면 그 어댑터가 이긴다 ([guides/multi-repo.md](guides/multi-repo.md#provider-지정)).

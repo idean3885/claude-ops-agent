@@ -68,7 +68,7 @@ import { homedir, tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { scanWhatViolations, snippet } from './what-guard-rules.mjs';
 import { findIntrusions } from './han-intrusion.mjs';
-import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch, resolveDefaultBranch } from './git-guard-rules.mjs';
+import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { analyzePushes } from './push-scope.mjs';
@@ -2765,7 +2765,8 @@ function blankHeredocBodies(command) {
 
 // push 가 미는 커밋들의 범위 안 md 추가 · 변경 줄 합 (#1400). 파일 경로는 돌려주지 않는다.
 // { lines } 범위 안 md 가 있으면 줄 합, 없으면 lines null(표면 아님). 미는 범위를 구하지 못하면 { unknown: true }.
-// 범위는 refspec 마다 「원격 추적 브랜치...미는 커밋」이다. 원격 추적 브랜치가 없으면(새 브랜치) 원격 기본 브랜치 대비로 본다.
+// 범위는 refspec 마다 「원격 추적 브랜치...미는 커밋」이다. 원격 추적 브랜치가 없으면(새 브랜치) 원격 어느 브랜치에도 없는 커밋만 본다 (#1439).
+// 원격 기본 브랜치 대비로 세면 기본 브랜치와 베이스가 다른 정상 흐름(릴리즈 → hotfix)에서 베이스에 이미 있는 커밋까지 센다.
 // 미는 커밋이 없는 push(--dry-run · --help · --delete · 지우기 refspec)는 표면이 아니다.
 function pushDocLines(push, baseCwd) {
   if (push.noop) return { lines: null };
@@ -2792,14 +2793,16 @@ function pushDocLines(push, baseCwd) {
     if (!head) return { unknown: true };
     const dst = spec.dst === 'HEAD' ? current : spec.dst.replace(/^refs\/heads\//, '');
     let base = dst && verify(`refs/remotes/${remoteName}/${dst}`) ? `refs/remotes/${remoteName}/${dst}` : null;
-    if (!base) {
-      const sym = git(['symbolic-ref', '--quiet', `refs/remotes/${remoteName}/HEAD`]);
-      const name = sym ? sym.replace(`refs/remotes/${remoteName}/`, '')
-        : resolveDefaultBranch(a => git(a.split(' ')));
-      if (name && verify(`refs/remotes/${remoteName}/${name}`)) base = `refs/remotes/${remoteName}/${name}`;
-    }
-    if (!base) return { unknown: true };
-    ranges.push(`${base}...${head}`);
+    if (base) { ranges.push(`${base}...${head}`); continue; }
+    // 새 브랜치: 원격 추적 브랜치 어디에도 없는 커밋이 미는 커밋이다. 원격 추적 브랜치가 하나도 없으면 범위를 모른다
+    if (!git(['for-each-ref', '--count=1', '--format=%(refname)', `refs/remotes/${remoteName}/`])) return { unknown: true };
+    const fresh = git(['rev-list', '--reverse', '--topo-order', head, '--not', `--remotes=${remoteName}`]);
+    if (fresh === null) return { unknown: true };
+    if (!fresh) continue; // 원격에 이미 있는 커밋만 미는 push 는 표면이 아니다
+    const first = fresh.split('\n')[0];
+    const parent = verify(`${first}^`);
+    if (!parent) return { unknown: true };
+    ranges.push(`${parent}..${head}`);
   }
   const lines = docLinesInRanges(ranges, cwd);
   return lines === undefined ? { unknown: true } : { lines };

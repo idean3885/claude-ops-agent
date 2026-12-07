@@ -505,7 +505,22 @@ repoCase('push 모양', ({ home, r }) => {
 repoCase('원격 추적 브랜치가 없는 새 브랜치', ({ home, r }) => {
   r.write('docs/new.md', '가\n나\n'); r.commit();
   const got = probe('git push -u origin HEAD', r.repo, { HOME: home });
-  check('원격 추적 브랜치가 없으면 원격 기본 브랜치 대비로 미는 md 를 센다', got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 2, JSON.stringify(got));
+  check('원격 추적 브랜치가 없으면 원격에 없는 커밋의 md 를 센다', got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 2, JSON.stringify(got));
+}, { tracking: false });
+// 기본 브랜치가 아닌 브랜치(릴리즈)에서 갈라 처음 미는 새 브랜치(hotfix)는 그 브랜치에 이미 있는 md 를 세지 않는다 (#1439)
+repoCase('기본 브랜치가 아닌 브랜치에서 갈라 처음 미는 새 브랜치', ({ home, r }) => {
+  r.git('checkout', '-q', '-b', 'release/1.0', 'main');
+  r.write('docs/release-note.md', '가\n나\n다\n'); r.commit('release doc');
+  r.git('push', '-q', 'origin', 'release/1.0');
+  r.git('checkout', '-q', '-b', 'hotfix/1', 'release/1.0');
+  r.write('src/fix.mjs', 'export {};\n'); r.commit('code fix');
+  let got = probe('git push -u origin HEAD', r.repo, { HOME: home });
+  check('베이스에 이미 있는 md 는 새 브랜치 push 의 범위가 아니다 (코드만 미는 push 는 기록 없음)', got.length === 0, JSON.stringify(got));
+  r.write('docs/fix.md', '라\n'); r.commit('fix doc');
+  got = probe('git push -u origin HEAD', r.repo, { HOME: home });
+  check('새 브랜치 push 는 자기 커밋의 md 만 센다', got.length === 1 && got[0].surface === 'push-md' && got[0].bodyLines === 1, JSON.stringify(got));
+  got = probe('git push origin release/1.0:refs/heads/hotfix/2', r.repo, { HOME: home });
+  check('원격에 이미 있는 커밋만 새 브랜치로 미는 push 는 기록하지 않는다', got.length === 0, JSON.stringify(got));
 }, { tracking: false });
 repoCase('미는 범위를 구하지 못하는 push', ({ home, transcript, r, add }) => {
   add(VIA);
@@ -709,27 +724,27 @@ withOverlay(JSON.stringify({ surfaces: [{ name: 'bad', tool: '^mcp__', pattern: 
     execFileSync('git', ['init', '-q', '--bare', join(fakeHome, 'probe-remote.git')], { stdio: 'ignore', env: gitEnv });
     git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't'); git('config', 'commit.gpgsign', 'false');
     writeFileSync(join(repo, 'seed.txt'), 'seed\n'); git('add', '.'); git('commit', '-q', '-m', 'seed');
-    // 기본 브랜치 이름은 원격 HEAD 없이 사용자 git 설정(init.defaultBranch)으로만 알 수 있게 둔다
+    // 원격 이름은 사용자 전역 git 설정(remote.<이름>.url)으로만 알 수 있게 둔다. 원격 추적 브랜치는 직접 만든다
     git('branch', '-M', 'trunk');
-    git('remote', 'add', 'origin', join(fakeHome, 'probe-remote.git')); git('push', '-q', 'origin', 'trunk');
+    git('update-ref', 'refs/remotes/up/trunk', 'HEAD');
     git('checkout', '-q', '-b', 'feat');
     writeFileSync(join(repo, 'note.md'), '# 메모\n'); git('add', '.'); git('commit', '-q', '-m', 'docs');
     writeFileSync(join(fakeHome, 'transcript.jsonl'), '사용자 파일\n');
-    // 원격 추적 브랜치가 없는 새 브랜치는 기본 브랜치 대비로 센다. 기본 브랜치를 사용자 전역 설정으로만 알 수 있다
-    writeFileSync(join(fakeHome, '.gitconfig'), '[init]\n\tdefaultBranch = trunk\n');
-    const global = probe('git push -u origin HEAD', repo, env);
-    check('판별 도구는 사용자 전역 git 설정을 따른다(기본 브랜치 대비로 미는 md 를 센다)', global.length === 1 && global[0].surface === 'push-md' && global[0].bodyLines === 1, JSON.stringify(global));
+    const remoteUrl = join(fakeHome, 'probe-remote.git');
+    writeFileSync(join(fakeHome, '.gitconfig'), `[remote "up"]\n\turl = ${remoteUrl}\n`);
+    const global = probe('git push -u up HEAD', repo, env);
+    check('판별 도구는 사용자 전역 git 설정을 따른다(원격에 없는 커밋의 md 를 센다)', global.length === 1 && global[0].surface === 'push-md' && global[0].bodyLines === 1, JSON.stringify(global));
     // includeIf "gitdir:~/…" 조건도 사용자 HOME 기준으로 풀린다
     writeFileSync(join(fakeHome, '.gitconfig'), '[includeIf "gitdir:~/work/"]\n\tpath = ~/.gitconfig-work\n');
-    writeFileSync(join(fakeHome, '.gitconfig-work'), '[init]\n\tdefaultBranch = trunk\n');
-    const cond = probe('git push -u origin HEAD', repo, env);
+    writeFileSync(join(fakeHome, '.gitconfig-work'), `[remote "up"]\n\turl = ${remoteUrl}\n`);
+    const cond = probe('git push -u up HEAD', repo, env);
     check('판별 도구는 includeIf "gitdir:~/…" 조건을 사용자 HOME 기준으로 푼다', cond.length === 1 && cond[0].bodyLines === 1, JSON.stringify(cond));
     rmSync(join(fakeHome, '.gitconfig'));
-    const shown = probe('git push -u origin HEAD', repo, env);
+    const shown = probe('git push -u up HEAD', repo, env);
     check('전역 설정이 없으면 같은 push 는 범위 모름이다(앞 검사의 대조)', shown.length === 1 && shown[0].surface === 'push-md' && shown[0].bodyLines === null, JSON.stringify(shown));
-    writeFileSync(join(fakeHome, '.gitconfig'), '[init]\n\tdefaultBranch = trunk\n');
+    writeFileSync(join(fakeHome, '.gitconfig'), `[remote "up"]\n\turl = ${remoteUrl}\n`);
     // 명령의 ~ 경로
-    const tilde = probe('cd ~/work/probe-repo && git push -u origin HEAD', fakeHome, env);
+    const tilde = probe('cd ~/work/probe-repo && git push -u up HEAD', fakeHome, env);
     check('판별 도구는 명령의 ~ 를 사용자 HOME 으로 푼다', tilde.length === 1 && tilde[0].surface === 'push-md' && tilde[0].bodyLines === 1, JSON.stringify(tilde));
     // 표면 오버레이
     mkdirSync(join(fakeHome, '.claude', 'ops-agent'), { recursive: true });
