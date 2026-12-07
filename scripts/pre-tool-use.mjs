@@ -73,6 +73,7 @@ import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { analyzePushes } from './push-scope.mjs';
 import { bodyHash } from './body-hash.mjs';
+import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
 import {
@@ -2460,6 +2461,15 @@ function recordExpertRoute() {
     // 한 호출에 표면이 여럿이면 표면마다 한 줄이다. 판정 · 소비는 명령 순서대로 해서, 앞 표면이 소비한 흔적은 뒤 표면에서 stale 이다.
     const surfaces = detectRouteSurfaces(hookInput);
     if (!surfaces.length) return '';
+    // 금지 표현 사전 대조 (#1442). 판정과 상관없이 결정적으로 막는다. 막힌 쓰기는 판정 흔적을 소비하지 않는다
+    const forbidden = surfaces.flatMap(f => (Array.isArray(f.bodies) ? f.bodies : []).flatMap(b => findForbidden(b)));
+    if (forbidden.length) {
+      for (const found of surfaces) appendRouteLine(hookInput, found, { verdict: 'forbidden', reason: 'forbidden-words' }, true);
+      return `${ROUTE_DENY_HEADER} 공유 표면 쓰기(${surfaces[0].surface})의 본문에 금지 표현이 있습니다 (config/style-rules/forbidden-words.json):\n`
+        + `${formatForbidden(forbidden)}\n`
+        + '본문을 고친 뒤 고친 본문으로 판정받고 다시 씁니다. 판정은 소비되지 않았습니다.\n'
+        + '비활성: 사람이 세션 환경에서 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (명령 앞 대입은 차단)';
+    }
     const lines = [];
     const before = new Map();
     for (const found of surfaces) {

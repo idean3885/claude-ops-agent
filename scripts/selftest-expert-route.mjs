@@ -1286,5 +1286,39 @@ repoCase('판정본 대조: push-md', ({ home, transcript, r, add }) => {
   }
 }
 
+// ─── 금지 표현 사전 대조 (#1442) ───
+// 판정을 통과한 본문이어도 사전에 걸리면 막는다. 전문가가 놓친 표기를 결정적으로 잡는 자리다
+{
+  const BAD = '## 요약\n\n대상 3종을 고친다\n';
+  const CODE_ONLY = '## 요약\n\n`3종` 표기는 쓰지 않는다\n\n```\n대상 3종\n```\n\n~~~\n대상 4종\n~~~\n';
+  bodyCase('pass 본문이라도 금지 표현이 있으면 막는다', { lines: judged(passFor(BAD)), setup: home => writeBoth(home, 'body.md', BAD) },
+    { verdict: 'forbidden', reason: 'forbidden-words', blocked: true }, '「3종」 → 대상 이름 나열');
+  bodyCase('코드 · 인라인 코드 안의 금지 표현은 대조하지 않는다', { lines: judged(passFor(CODE_ONLY)), setup: home => writeBoth(home, 'body.md', CODE_ONLY) },
+    { verdict: 'via', bodyMatch: 'match', blocked: false });
+  const home = newHome();
+  try {
+    // 사전으로 막힌 쓰기는 판정을 소비하지 않는다. 같은 판정이 판정한 다른(고친) 본문은 그대로 쓴다
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, judged(passFor(BAD, BODY_MD)).map(l => l + '\n').join(''));
+    writeBoth(home, 'body.md', BAD);
+    const first = runHook(home, { input: { command: PR_CREATE }, transcript });
+    writeBoth(home, 'body.md', BODY_MD);
+    const second = runHook(home, { input: { command: PR_CREATE }, transcript });
+    const recs = records(home);
+    check('사전으로 막힌 쓰기는 판정을 소비하지 않는다',
+      denied(first) && !denied(second) && recs.length === 2 && recs[0].reason === 'forbidden-words' && recs[1].verdict === 'via' && recs[1].stale === false, JSON.stringify(recs));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'body-hash-'));
+  try {
+    writeFileSync(join(dir, 'b.md'), BAD);
+    const r = spawnSync('node', [join(here, 'body-hash.mjs'), join(dir, 'b.md')], { encoding: 'utf8' });
+    check('판정본 해시 도구: 금지 표현을 표준 오류로 알리고 해시는 그대로 낸다', r.status === 0 && r.stdout === `${bodyHash(BAD)}\n` && r.stderr.includes('「3종」'), JSON.stringify(r));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 console.log(failed ? `\n실패 ${failed}건` : '\n전부 통과');
 process.exit(failed ? 1 : 0);
