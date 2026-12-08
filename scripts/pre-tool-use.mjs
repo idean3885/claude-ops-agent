@@ -53,6 +53,8 @@
  *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (기록과 차단 모두).
  * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
  *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
+ * 12. 자격 가드 (#1448, ADR-0052): 도구 입력의 GitHub 토큰 값, 토큰 환경 변수 대입, 정적 토큰 로그인 · 평문 보관 · 만료 끄기,
+ *    서버 폐기를 건너뛰는 로그아웃, 토큰 값 출력을 차단한다. 하한이라 비활성 변수가 없다. 규칙은 credential-guard-rules.mjs.
  *
  * 키워드 소스: ~/.claude/ops-agent/confidential-keywords.local.json
  * 드라이런: OPS_AGENT_CONFIDENTIAL_DRYRUN=1 설정 시 차단 대신 경고만 출력
@@ -71,6 +73,7 @@ import { findIntrusions } from './han-intrusion.mjs';
 import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
+import { findCredentialViolation } from './credential-guard-rules.mjs';
 import { analyzePushes } from './push-scope.mjs';
 import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
@@ -437,6 +440,26 @@ if (!CRED_URL_GUARD_DISABLE) {
           + '상태 코드만 출력합니다:\n'
           + "  curl -s -o /dev/null -w '%{http_code}\\n' -u <자격> <URL>\n"
           + '비활성: 사람이 세션 환경에서 OPS_AGENT_CRED_URL_GUARD_DISABLE=1 (명령 앞 대입은 차단)' },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 자격 가드 (#1448, ADR-0052) ───
+// 만료 경로가 있는 권한에 정적 자격을 들이거나 토큰 값을 노출하는 도구 입력을 막는다. 하한이라 해제 변수가 없다.
+// 다른 가드의 비활성 플래그와 무관하게 돈다. 판정은 정규식 수준이라 예산을 쓰지 않는다.
+{
+  let reason = null;
+  try {
+    const hookInput = JSON.parse(input);
+    reason = findCredentialViolation(hookInput.tool_name || '', hookInput.tool_input);
+  } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
+  if (reason) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+        permissionDecisionReason: `[ops-agent 자격 가드 · 차단] ${reason}.\n`
+          + '만료 경로가 있는 권한에는 정적 자격을 쓰지 않습니다 (ADR-0052). 자격 종류 점검: bash ~/.claude/ops-agent/current/scripts/credential-check.sh\n'
+          + '이 가드는 하한이라 해제 변수가 없습니다 (docs/action-gate.md 「자격 가드」).' },
     }));
     process.exit(0);
   }

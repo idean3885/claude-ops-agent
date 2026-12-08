@@ -666,6 +666,42 @@ Edit · Write · MultiEdit · NotebookEdit 는 경로 끝이 `.ops-agent/repo-ty
 
 ---
 
+## 자격 가드
+
+만료 경로가 있는 권한에 정적 자격을 들이거나 토큰 값을 노출하는 에이전트 도구 입력을 막습니다 (#1448, [ADR-0052](adr/0052-static-credential-banned-where-expiring-path-exists.md)). 금지 기준은 [외부 인증 「금지와 예외」](external-auth.md#금지와-예외)이고, 이 가드는 그 하한의 검증 장치입니다.
+
+| 막는 것 | 막지 않는 것 |
+|---------|--------------|
+| 도구 입력(Bash 명령 · Write · Edit 내용 등)에 든 GitHub 토큰 값. 접두(`ghp_` · `gho_` · `ghu_` · `ghs_` · `ghr_` · `github_pat_`)와 길이가 맞아야 값으로 봅니다 | 접두만 언급한 글, 무작위 부분의 글자 종류가 10개 미만인 명백한 더미 값 |
+| 토큰 환경 변수(`GH_TOKEN` · `GITHUB_TOKEN` · `GH_ENTERPRISE_TOKEN` · `GITHUB_ENTERPRISE_TOKEN`) 대입. 명령 머리 · `export` · `env` · `declare -x` | 따옴표 안 언급, 워크플로 파일의 잡 토큰 참조(`${{ github.token }}`) |
+| `gh auth login` 의 `--with-token` · `--insecure-storage` · `--expiring=false` | `gh auth login --expiring` |
+| `gh auth logout --no-revoke` (서버 토큰이 살아 남는다) | `gh auth logout` |
+| 토큰 값을 화면에 내는 `gh auth status --show-token`(`-t`), 단독 `gh auth token` | 파이프 · 리다이렉션 · 명령 대체로 받은 `gh auth token` |
+
+막을 때 사유에는 토큰 값을 싣지 않고 접두만 적습니다. 이미 발급된 자격은 이 가드가 보지 못하므로 점검 명령으로 봅니다.
+
+```bash
+bash ~/.claude/ops-agent/current/scripts/credential-check.sh   # 호스트마다 종류 · 만료 판정, 금지가 있으면 종료 코드 1
+```
+
+다른 가드의 비활성 플래그와 무관하게 돕니다. 하한이라 비활성 변수가 없습니다 (ADR-0052 결정 3).
+
+### 한계
+
+- 에이전트 도구 입력만 봅니다. 사람의 터미널과 다른 프로세스에서 일어나는 발급 · 유출은 보지 못합니다.
+- 따옴표 안을 보지 않으므로 `bash -c "GH_TOKEN=…"` 처럼 문자열로 넘긴 명령 안의 대입은 막지 않습니다. 값이 들어 있으면 값 검사가 막습니다.
+- GitHub 외 서비스의 정적 키는 값 모양이 정해져 있지 않아 보지 않습니다. 발급 기록이 맡습니다.
+- `--expiring` 없는 `gh auth login` 은 막지 않습니다. 로그인은 사람이 본인 터미널에서 하고, 받은 자격이 만료 없는 토큰이면 점검 명령이 금지로 판정합니다.
+- 호스트를 가리지 않습니다. 조건부 허용 갈래(엔터프라이즈 서버 3.23 미만)에서도 토큰 직접 입력과 환경 변수 대입은 막히고, 자격은 본인 터미널의 `gh auth login` 으로 받습니다.
+
+| 항목 | 값 |
+|------|-----|
+| 판정 | `scripts/credential-guard-rules.mjs` (훅 `scripts/pre-tool-use.mjs` 가 부름) |
+| 자체 점검 | `node scripts/selftest-action-gate.mjs` (실제 훅) |
+| 비활성 | 없음 |
+
+---
+
 ## 플래그
 
 오탐 조정과 파이프라인 실행용입니다. 상시 사용을 전제하지 않습니다. 비활성 플래그는 사람이 세션 환경에서 켭니다. 어시스턴트가 명령 앞 · `env` · `export` 로 대입하면 「가드 해제 대입 차단」이 막습니다.
