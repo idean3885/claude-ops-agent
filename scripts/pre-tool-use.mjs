@@ -61,7 +61,7 @@
 import { execSync, execFileSync } from 'child_process';
 import {
   readFileSync, existsSync, readdirSync, mkdirSync, appendFileSync, writeFileSync, openSync, readSync, closeSync, statSync,
-  mkdtempSync, rmSync,
+  mkdtempSync, rmSync, unlinkSync,
 } from 'fs';
 import { join, dirname, basename, resolve as resolvePath } from 'path';
 import { homedir, tmpdir } from 'os';
@@ -2473,6 +2473,7 @@ function recordExpertRoute() {
     }
     const lines = [];
     const before = new Map();
+    const after = new Map();
     for (const found of surfaces) {
       let judged = matchJudgedBody(found, judgeExpertRoute(hookInput));
       // 체크 칸만 다른 본문 (#1443). 이 세션에서 통과한 본문과 체크 칸 상태만 다르면 판정 없이 통과하고 흔적을 소비하지 않는다
@@ -2486,6 +2487,7 @@ function recordExpertRoute() {
           const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
           if (!before.has(c.cacheFile)) before.set(c.cacheFile, st.lastWrite);
           st.lastWrite = c.offset;
+          after.set(c.cacheFile, c.offset);
           writeFileSync(c.cacheFile, JSON.stringify(st));
         } catch { /* 캐시가 없으면 다음 쓰기가 이 흔적을 다시 본다 */ }
       }
@@ -2501,10 +2503,28 @@ function recordExpertRoute() {
         } catch { /* 되돌리지 못하면 다음 쓰기가 누락으로 막혀 판정을 다시 받는다 */ }
       }
     }
+    // 소비 전 위치를 호출 ID 로 남긴다 (#1447). 명령이 실패로 끝나면 PostToolUseFailure 훅이 이 기록으로 소비를 원래대로 돌린다
+    if (!blocking && before.size) rememberConsumption(hookInput.tool_use_id, before, after);
     if (!blocking) for (const l of lines) rememberPassedBodies(l.found, l.judged);
     for (const l of lines) appendRouteLine(hookInput, l.found, l.judged, !!blocking);
     return blocking ? routeDenyMessage(blocking.found, blocking.judged, surfaces.length) : '';
   } catch { return ''; /* 판정 실패가 쓰기를 막지 않는다 */ }
+}
+
+// 소비 기록 (#1447). 호출 ID 마다 [흔적 캐시, 소비 전 위치, 소비 뒤 위치] 를 남긴다. 실패 훅(post-tool-use-failure.mjs)이
+// 읽고 지운다. 성공한 호출의 기록은 실패 훅이 오지 않아 남으므로, 하루 지난 기록은 여기서 지운다
+function rememberConsumption(toolUseId, before, after) {
+  if (!toolUseId || !/^[\w-]+$/.test(toolUseId)) return;
+  try {
+    const dir = join(expertRouteBase(), '.cache', 'expert-route', 'pending');
+    mkdirSync(dir, { recursive: true });
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    for (const f of readdirSync(dir)) {
+      try { if (statSync(join(dir, f)).mtimeMs < cutoff) unlinkSync(join(dir, f)); } catch { /* 다른 호출이 지웠다 */ }
+    }
+    const entries = [...before].map(([cacheFile, lastWrite]) => [cacheFile, lastWrite, after.get(cacheFile)]);
+    writeFileSync(join(dir, `${toolUseId}.json`), JSON.stringify(entries));
+  } catch { /* 남기지 못하면 실패한 쓰기 뒤 판정을 다시 받는다 (지금까지와 같다) */ }
 }
 
 // 통과한 본문 (#1443). 흔적 캐시(세션 · 서브에이전트마다)의 passedBodies 에 [체크 칸 중립 해시, 마지막으로 쓴 본문 해시] 를
