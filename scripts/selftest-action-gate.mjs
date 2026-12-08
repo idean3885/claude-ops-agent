@@ -713,6 +713,9 @@ const ISSUE_CASES = [
   // -R 의 사내 호스트로 internal 표면이 잡힌다. 개인 환경 흔적은 막고, 사내 용어는 통과한다.
   ['어댑터 -R 사내 호스트 + 개인 환경 흔적', 'deny', `${ADAPTER} create --title "x" --body-file ${homeWordBody} --type feat -R ghe.selftest.internal/o/r --start`, { reasonHas: '사내 공유 표면 쓰기에서 개인 환경 흔적 히트' }],
   ['어댑터 -R 사내 호스트 + 사내 용어', 'pass', `${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat -R ghe.selftest.internal/o/r --start`],
+  // GH_HOST 뒤 셸 구분자는 호스트가 아니다 (#1446). 세미콜론 · && 로 이어도 사내 표면으로 잡혀 사내 용어가 통과한다.
+  ['export GH_HOST=사내; 뒤 어댑터 + 사내 용어', 'pass', `export GH_HOST=ghe.selftest.internal; ${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat --start`],
+  ['export GH_HOST=사내&& 뒤 어댑터 + 사내 용어', 'pass', `export GH_HOST=ghe.selftest.internal&& ${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat --start`],
 ];
 for (const [name, want, command, opts] of ISSUE_CASES) issueCase(name, want, command, opts);
 
@@ -1042,6 +1045,64 @@ for (const [name, want, command, env = {}] of CRED_URL_CASES) {
   console.log(`${ok ? '  OK' : '  XX'}  인증 URL 출력: ${name} — want ${want}, got ${got}${reason ? ` · ${reason.split('\n')[0]}` : ''}`);
 }
 rmSync(credHome, { recursive: true, force: true });
+
+// 자격 가드 (#1448, ADR-0052). 실제 훅으로 돌린다. 토큰 모양 값은 실행 중에 만들어, 이 파일 자체가 토큰 값을 담지 않게 한다.
+// 판정은 이 가드가 막았는가만 본다(다른 가드의 차단은 통과로 센다). 해제 변수가 없으므로 끄는 경우는 없다.
+const CRED_GUARD_DENY = '[ops-agent 자격 가드 · 차단]';
+const rnd = n => { const a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; let o = ''; for (let i = 0; i < n; i++) o += a[(i * 7 + 3) % a.length]; return o; };
+const tok = prefix => `${prefix}${rnd(prefix === 'github_' + 'pat_' ? 82 : 36)}`;
+const CLASSIC = tok('gh' + 'p_');
+const FINE = tok('github_' + 'pat_');
+const OAUTH = tok('gh' + 'o_');
+const DUMMY = 'gh' + 'p_' + 'x'.repeat(36);
+const CRED_GUARD_CASES = [
+  // 토큰 값
+  ['명령 안의 클래식 PAT 값', 'deny', 'Bash', { command: `curl -H "Authorization: token ${CLASSIC}" https://api.github.com/user` }],
+  ['명령 안의 fine-grained PAT 값', 'deny', 'Bash', { command: `echo ${FINE}` }],
+  ['파일에 쓰는 OAuth 토큰 값', 'deny', 'Write', { file_path: '/tmp/x.env', content: `TOKEN=${OAUTH}\n` }],
+  ['편집에 든 토큰 값', 'deny', 'Edit', { file_path: '/tmp/a.md', old_string: 'a', new_string: `b ${CLASSIC}` }],
+  ['명백한 더미 값은 통과', 'pass', 'Write', { file_path: '/tmp/doc.md', content: `예: ${DUMMY}\n` }],
+  ['접두만 언급한 문서는 통과', 'pass', 'Write', { file_path: '/tmp/doc.md', content: 'ghp_ · github_pat_ · gho_ 접두를 쓴다\n' }],
+  // 토큰 환경 변수 대입
+  ['명령 머리 GH_TOKEN 대입', 'deny', 'Bash', { command: 'GH_TOKEN=abc gh api user' }],
+  ['export GITHUB_TOKEN', 'deny', 'Bash', { command: 'export GITHUB_TOKEN=$(cat t.txt)' }],
+  ['체인 뒤 env GH_ENTERPRISE_TOKEN', 'deny', 'Bash', { command: 'cd /tmp && env GH_ENTERPRISE_TOKEN=x gh api user' }],
+  ['따옴표 안 언급은 통과', 'pass', 'Bash', { command: 'grep -n "GH_TOKEN=" docs/a.md' }],
+  ['CI 잡 토큰을 쓰는 워크플로 작성은 통과', 'pass', 'Write', { file_path: '/tmp/w.yml', content: 'env:\n  GH_TOKEN: ${{ github.token }}\n' }],
+  // gh auth
+  ['로그인 --with-token', 'deny', 'Bash', { command: 'gh auth login --hostname github.com --with-token < t.txt' }],
+  ['로그인 --insecure-storage', 'deny', 'Bash', { command: 'gh auth login --insecure-storage' }],
+  ['로그인 --expiring=false', 'deny', 'Bash', { command: 'gh auth login --expiring=false' }],
+  ['로그인 --expiring 은 통과', 'pass', 'Bash', { command: 'gh auth login --expiring' }],
+  ['로그아웃 --no-revoke', 'deny', 'Bash', { command: 'gh auth logout --hostname github.com --no-revoke' }],
+  ['로그아웃은 통과', 'pass', 'Bash', { command: 'gh auth logout --hostname github.com' }],
+  ['status --show-token', 'deny', 'Bash', { command: 'gh auth status --show-token' }],
+  ['status 는 통과', 'pass', 'Bash', { command: 'gh auth status' }],
+  ['단독 gh auth token', 'deny', 'Bash', { command: 'gh auth token -h github.com' }],
+  ['체인 뒤 단독 gh auth token', 'deny', 'Bash', { command: 'cd /tmp && gh auth token' }],
+  ['파이프로 받은 gh auth token 은 통과', 'pass', 'Bash', { command: 'gh auth token -h github.com | cut -c1-4' }],
+  ['명령 대체로 받은 gh auth token 은 통과', 'pass', 'Bash', { command: 'curl -s -o /dev/null -w "%{http_code}" -H "Authorization: token $(gh auth token)" https://api.github.com/user' }],
+];
+const credGuardHome = mkdtempSync(join(tmpdir(), 'cred-guard-selftest-'));
+for (const [name, want, tool, toolInput] of CRED_GUARD_CASES) {
+  const res = spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: tool, cwd: credGuardHome, session_id: 'selftest', tool_input: toolInput }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: credGuardHome },
+  });
+  let reason = '';
+  try {
+    const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput;
+    if (hs && hs.permissionDecision === 'deny') reason = hs.permissionDecisionReason || '';
+  } catch { /* 출력 없음 = 통과 */ }
+  const got = reason.startsWith(CRED_GUARD_DENY) ? 'deny' : 'pass';
+  // 막을 때 사유에 토큰 값이 실리지 않아야 한다
+  const leaks = [CLASSIC, FINE, OAUTH].some(t => reason.includes(t));
+  const ok = got === want && !leaks;
+  if (!ok) failed++;
+  console.log(`${ok ? '  OK' : '  XX'}  자격 가드: ${name} — want ${want}, got ${got}${leaks ? ' · 사유에 값 노출' : ''}`);
+}
+rmSync(credGuardHome, { recursive: true, force: true });
 
 rmSync(fakeGhDir, { recursive: true, force: true });
 

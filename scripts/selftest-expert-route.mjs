@@ -93,8 +93,9 @@ function newHome() {
   return home;
 }
 
-function runHook(home, { tool = 'Bash', input, transcript, session = 's1', agentId, env = {} }) {
+function runHook(home, { tool = 'Bash', input, transcript, session = 's1', agentId, toolUseId, env = {} }) {
   const payload = { tool_name: tool, tool_input: input, session_id: session, cwd: join(home, 'work', 'my-repo') };
+  if (toolUseId) payload.tool_use_id = toolUseId;
   if (transcript) payload.transcript_path = transcript;
   if (agentId) { payload.agent_id = agentId; payload.agent_type = 'general-purpose'; }
   return spawnSync('node', [hook], {
@@ -221,6 +222,36 @@ scenario('대화 기록이 없으면 판정 불가, 기록만 한다', [], { ver
 scenario('대화 기록 경로가 없는 호출(자체 점검 · 수동 실행)은 세지 않는다', [], null, { transcript: '' });
 scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t1', TC_PROMPT), syncResult('t1', PASS)],
   { verdict: 'unknown', reason: 'budget', blocked: false }, { env: { OPS_AGENT_HOOK_BUDGET_MS: '200' } });
+
+// ─── 실패한 쓰기는 소비를 원래대로 돌린다 (#1447) ───
+// PreToolUse 에서 소비한 흔적은 그 호출이 실패로 끝나면(PostToolUseFailure) 소비 전 위치로 돌아간다. 같은 본문을 다시 쓰면 경유다
+{
+  const failHook = join(dirname(hook), 'post-tool-use-failure.mjs');
+  const runFail = (home, id) => spawnSync('node', [failHook], {
+    input: JSON.stringify({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_use_id: id, error: 'Exit code 1' }),
+    encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home, OPS_AGENT_EXPERT_ROUTE_DIR: '' },
+  });
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, [agentCall('t1', TC_PROMPT), syncResult('t1', PASS)].map(l => l + '\n').join(''));
+    runHook(home, { input: { command: 'gh issue edit 999999 --body-file body.md' }, transcript, toolUseId: 'tu-fail' });
+    const res = existsSync(failHook) ? runFail(home, 'tu-fail') : { status: -1 };
+    check('실패 훅은 0 으로 끝난다', res.status === 0, `exit ${res.status} ${res.stderr || ''}`);
+    appendFileSync(transcript, mainText('이슈 번호가 없어 실패했습니다') + '\n');
+    runHook(home, { input: { command: 'gh issue edit 12 --body-file body.md' }, transcript, toolUseId: 'tu-retry' });
+    let recs = records(home);
+    check('실패한 쓰기 뒤 같은 본문 재시도는 경유', recs[1] && recs[1].verdict === 'via' && recs[1].stale === false, JSON.stringify(recs[1]));
+    // 성공한 쓰기는 소비가 남는다: 실패 훅이 오지 않은 호출 뒤에는 누락 · stale
+    appendFileSync(transcript, mainText('이슈를 고쳤습니다') + '\n');
+    runHook(home, { input: { command: 'gh issue edit 13 --body-file body.md' }, transcript, toolUseId: 'tu-next' });
+    recs = records(home);
+    check('성공한 쓰기 뒤에는 소비가 남는다', recs[2] && recs[2].verdict === 'missed' && recs[2].stale === true, JSON.stringify(recs[2]));
+    check('모르는 호출의 실패는 아무것도 하지 않는다', !existsSync(failHook) || runFail(home, 'tu-unknown').status === 0, '');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 
 // ─── 직전 쓰기보다 앞선 흔적 ───
 {

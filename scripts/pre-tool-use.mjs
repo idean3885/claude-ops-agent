@@ -53,6 +53,8 @@
  *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (기록과 차단 모두).
  * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
  *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
+ * 12. 자격 가드 (#1448, ADR-0052): 도구 입력의 GitHub 토큰 값, 토큰 환경 변수 대입, 정적 토큰 로그인 · 평문 보관 · 만료 끄기,
+ *    서버 폐기를 건너뛰는 로그아웃, 토큰 값 출력을 차단한다. 하한이라 비활성 변수가 없다. 규칙은 credential-guard-rules.mjs.
  *
  * 키워드 소스: ~/.claude/ops-agent/confidential-keywords.local.json
  * 드라이런: OPS_AGENT_CONFIDENTIAL_DRYRUN=1 설정 시 차단 대신 경고만 출력
@@ -61,7 +63,7 @@
 import { execSync, execFileSync } from 'child_process';
 import {
   readFileSync, existsSync, readdirSync, mkdirSync, appendFileSync, writeFileSync, openSync, readSync, closeSync, statSync,
-  mkdtempSync, rmSync,
+  mkdtempSync, rmSync, unlinkSync,
 } from 'fs';
 import { join, dirname, basename, resolve as resolvePath } from 'path';
 import { homedir, tmpdir } from 'os';
@@ -71,6 +73,7 @@ import { findIntrusions } from './han-intrusion.mjs';
 import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from './git-guard-rules.mjs';
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
+import { findCredentialViolation } from './credential-guard-rules.mjs';
 import { analyzePushes } from './push-scope.mjs';
 import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
@@ -437,6 +440,26 @@ if (!CRED_URL_GUARD_DISABLE) {
           + '상태 코드만 출력합니다:\n'
           + "  curl -s -o /dev/null -w '%{http_code}\\n' -u <자격> <URL>\n"
           + '비활성: 사람이 세션 환경에서 OPS_AGENT_CRED_URL_GUARD_DISABLE=1 (명령 앞 대입은 차단)' },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 자격 가드 (#1448, ADR-0052) ───
+// 만료 경로가 있는 권한에 정적 자격을 들이거나 토큰 값을 노출하는 도구 입력을 막는다. 하한이라 해제 변수가 없다.
+// 다른 가드의 비활성 플래그와 무관하게 돈다. 판정은 정규식 수준이라 예산을 쓰지 않는다.
+{
+  let reason = null;
+  try {
+    const hookInput = JSON.parse(input);
+    reason = findCredentialViolation(hookInput.tool_name || '', hookInput.tool_input);
+  } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
+  if (reason) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+        permissionDecisionReason: `[ops-agent 자격 가드 · 차단] ${reason}.\n`
+          + '만료 경로가 있는 권한에는 정적 자격을 쓰지 않습니다 (ADR-0052). 자격 종류 점검: bash ~/.claude/ops-agent/current/scripts/credential-check.sh\n'
+          + '이 가드는 하한이라 해제 변수가 없습니다 (docs/action-gate.md 「자격 가드」).' },
     }));
     process.exit(0);
   }
@@ -1518,7 +1541,8 @@ function resolveTarget(command, cwd, internalHosts) {
   const isInternalHost = host => hosts.some(h => host === h || host.endsWith('.' + h));
 
   // 1. gh 명령: GH_HOST 환경 변수 접두어 우선
-  const ghHostMatch = command.match(/\bGH_HOST=([^\s'"]+)/);
+  // 호스트는 셸 구분자(; & | 괄호) 앞에서 끝난다 (#1446). 구분자까지 읽으면 사내 호스트가 공개로 오판된다
+  const ghHostMatch = command.match(/\bGH_HOST=([^\s'";&|()]+)/);
   // 어댑터 호출(gh-issue.sh)의 -R 도 같이 읽는다. 안 읽으면 4번 기본값(public)으로 떨어져
   // 사내 호스트 레포의 이슈 본문이 공개 표면으로 오판된다.
   const ghRepoMatch = command.match(/\b(?:gh|gh-issue\.sh)\s+\S+[^&|;]*?\s(?:-R|--repo)[\s=]+["']?([^\s"']+)/);
@@ -2472,6 +2496,7 @@ function recordExpertRoute() {
     }
     const lines = [];
     const before = new Map();
+    const after = new Map();
     for (const found of surfaces) {
       let judged = matchJudgedBody(found, judgeExpertRoute(hookInput));
       // 체크 칸만 다른 본문 (#1443). 이 세션에서 통과한 본문과 체크 칸 상태만 다르면 판정 없이 통과하고 흔적을 소비하지 않는다
@@ -2485,6 +2510,7 @@ function recordExpertRoute() {
           const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
           if (!before.has(c.cacheFile)) before.set(c.cacheFile, st.lastWrite);
           st.lastWrite = c.offset;
+          after.set(c.cacheFile, c.offset);
           writeFileSync(c.cacheFile, JSON.stringify(st));
         } catch { /* 캐시가 없으면 다음 쓰기가 이 흔적을 다시 본다 */ }
       }
@@ -2500,10 +2526,28 @@ function recordExpertRoute() {
         } catch { /* 되돌리지 못하면 다음 쓰기가 누락으로 막혀 판정을 다시 받는다 */ }
       }
     }
+    // 소비 전 위치를 호출 ID 로 남긴다 (#1447). 명령이 실패로 끝나면 PostToolUseFailure 훅이 이 기록으로 소비를 원래대로 돌린다
+    if (!blocking && before.size) rememberConsumption(hookInput.tool_use_id, before, after);
     if (!blocking) for (const l of lines) rememberPassedBodies(l.found, l.judged);
     for (const l of lines) appendRouteLine(hookInput, l.found, l.judged, !!blocking);
     return blocking ? routeDenyMessage(blocking.found, blocking.judged, surfaces.length) : '';
   } catch { return ''; /* 판정 실패가 쓰기를 막지 않는다 */ }
+}
+
+// 소비 기록 (#1447). 호출 ID 마다 [흔적 캐시, 소비 전 위치, 소비 뒤 위치] 를 남긴다. 실패 훅(post-tool-use-failure.mjs)이
+// 읽고 지운다. 성공한 호출의 기록은 실패 훅이 오지 않아 남으므로, 하루 지난 기록은 여기서 지운다
+function rememberConsumption(toolUseId, before, after) {
+  if (!toolUseId || !/^[\w-]+$/.test(toolUseId)) return;
+  try {
+    const dir = join(expertRouteBase(), '.cache', 'expert-route', 'pending');
+    mkdirSync(dir, { recursive: true });
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    for (const f of readdirSync(dir)) {
+      try { if (statSync(join(dir, f)).mtimeMs < cutoff) unlinkSync(join(dir, f)); } catch { /* 다른 호출이 지웠다 */ }
+    }
+    const entries = [...before].map(([cacheFile, lastWrite]) => [cacheFile, lastWrite, after.get(cacheFile)]);
+    writeFileSync(join(dir, `${toolUseId}.json`), JSON.stringify(entries));
+  } catch { /* 남기지 못하면 실패한 쓰기 뒤 판정을 다시 받는다 (지금까지와 같다) */ }
 }
 
 // 통과한 본문 (#1443). 흔적 캐시(세션 · 서브에이전트마다)의 passedBodies 에 [체크 칸 중립 해시, 마지막으로 쓴 본문 해시] 를
