@@ -39,6 +39,7 @@ struct StatusPopoverActions {
 
 struct StatusPopoverView: View {
     @ObservedObject var model: StatusPopoverModel
+    @ObservedObject var rules: RuleSelection
     let actions: StatusPopoverActions
 
     var body: some View {
@@ -98,6 +99,7 @@ struct StatusPopoverView: View {
         GlassCard {
             Text(hostsTitle)
                 .font(.subheadline.weight(.semibold))
+            RulePickerRow(selection: rules)
             if let notice = model.accessNotice {
                 Label(notice, systemImage: "exclamationmark.shield")
                     .font(.caption)
@@ -220,7 +222,7 @@ private struct HostRow: View {
                 icon("xmark.circle", help: "회전 취소 (지금 암호 유지)") { actions.cancel(host) }
                 icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
             } else {
-                icon("arrow.triangle.2.circlepath", help: "회전: 새 암호를 만들어 복사") { actions.rotate(host) }
+                icon("arrow.triangle.2.circlepath", help: "회전: 선택한 생성 규칙으로 새 암호를 만들어 복사") { actions.rotate(host) }
                 icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
                 icon("trash", help: "삭제") { actions.delete(host) }
             }

@@ -20,7 +20,7 @@ public struct Rotation {
 
     /// 새 암호를 만들어 보류에 두고 그 값을 돌려준다. 이미 보류 중이면 새 값으로 바꾼다.
     @discardableResult
-    public func start(host: HostName, generate: () -> String = PasswordGenerator.make) throws -> String {
+    public func start(host: HostName, generate: () -> String = { PasswordGenerator.make() }) throws -> String {
         guard let entry = try current.get(host: host) else { throw Failure.notRegistered }
         let password = generate()
         try pending.put(CredentialEntry(host: host, username: entry.username, password: password))

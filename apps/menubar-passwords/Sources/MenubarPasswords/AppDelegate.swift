@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 키체인을 쓰는 팝오버 버튼 동작 동안 팝오버를 닫지 않는다 (#1424).
     private var panelHold = PanelHold()
     private let popoverModel = StatusPopoverModel()
+    private let ruleSelection = RuleSelection()
     private var registerWindow: RegisterWindowController?
     private var picker: PickerController?
     private let hotKey = GlobalHotKey()
@@ -57,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             update: { [weak self] in self?.launchUpdate() },
             quit: { NSApp.terminate(nil) }
         )
-        let panel = StatusPanel(rootView: StatusPopoverView(model: popoverModel, actions: actions))
+        let panel = StatusPanel(rootView: StatusPopoverView(model: popoverModel, rules: ruleSelection, actions: actions))
         NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
         ) { [weak self] _ in self?.closePanel() }
@@ -106,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 팝오버를 열 때마다 목록 · 권한 상태 · 플러그인 설치본의 버전을 새로 읽는다. 등록 윈도우의 저장 · 삭제는 다음 열기에 보인다.
     private func refreshPopoverModel() {
         repairWidenedAccess()
+        ruleSelection.reload()
         popoverModel.accessibilityTrusted = Accessibility.isTrusted(prompt: false)
         popoverModel.update = updateState == .idle ? AppUpdater.check() : nil
         do {
@@ -150,8 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openRegister(_ form: RegisterForm) {
         closePanel()
         if registerWindow == nil {
-            registerWindow = RegisterWindowController(store: store) { [weak self] host in self?.discardPending(host: host) }
+            registerWindow = RegisterWindowController(store: store, rules: ruleSelection) { [weak self] host in self?.discardPending(host: host) }
         }
+        ruleSelection.reload()
         NSApp.activate(ignoringOtherApps: true)
         registerWindow?.present(form)
     }
@@ -190,9 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 회전 시작: 새 암호를 보류에 두고 클립보드로 넘긴다. 지금 암호는 확정 전까지 그대로다 (#1422).
     private func rotate(host: HostName) {
         do {
-            try SecretClipboard.startRotation(rotation, host: host)
+            try SecretClipboard.startRotation(rotation, host: host, rule: ruleSelection.selected)
             AppLog.result("rotate-start", host: host, code: "ok")
-            popoverModel.rotationNotice = "\(host.value): 새 암호를 복사함 (60초 뒤 지움). 웹에서 바꾼 뒤 확정"
+            popoverModel.rotationNotice = "\(host.value): 새 암호를 복사함 (\(ruleSelection.selected.name) 규칙 · 60초 뒤 지움). 웹에서 바꾼 뒤 확정"
         } catch {
             AppLog.result("rotate-start", host: host, code: LogCode(error: error))
             popoverModel.rotationNotice = "\(host.value): 회전을 시작하지 못함"

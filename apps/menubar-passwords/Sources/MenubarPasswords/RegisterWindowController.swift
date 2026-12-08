@@ -17,14 +17,18 @@ final class RegisterWindowController: NSWindowController {
     /// 저장한 뒤 부른다. 그 호스트의 회전 보류를 지운다 (#1422).
     private let saved: (HostName) -> Void
     private let model = RegisterModel()
+    /// 「생성」이 쓰는 규칙. 팝오버의 회전과 같은 선택이다 (#1458).
+    private let rules: RuleSelection
 
-    init(store: CredentialStore, saved: @escaping (HostName) -> Void) {
+    init(store: CredentialStore, rules: RuleSelection, saved: @escaping (HostName) -> Void) {
         self.store = store
+        self.rules = rules
         self.saved = saved
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let view = RegisterView(model: model,
+                                rules: rules,
                                 generate: { [weak self] in self?.generate() },
                                 save: { [weak self] in self?.save() })
         let hosting = NSHostingView(rootView: view)
@@ -50,7 +54,7 @@ final class RegisterWindowController: NSWindowController {
 
     /// 처음 등록할 때도 새 암호를 앱이 만든다. 웹에서 바꾼 뒤 누르는 저장이 확정이다 (#1422).
     private func generate() {
-        model.password = SecretClipboard.copyNewPassword()
+        model.password = SecretClipboard.copyNewPassword(rule: rules.selected)
     }
 
     private func save() {
@@ -100,6 +104,7 @@ final class RegisterWindowController: NSWindowController {
 /// 등록 · 교체 화면. 팝오버와 같은 여백(14) · 카드(GlassCard) · 글꼴을 쓴다.
 private struct RegisterView: View {
     @ObservedObject var model: RegisterModel
+    @ObservedObject var rules: RuleSelection
     let generate: () -> Void
     let save: () -> Void
 
@@ -119,9 +124,10 @@ private struct RegisterView: View {
                     HStack(spacing: 6) {
                         SecureField("", text: $model.password)
                         Button("생성", action: generate)
-                            .help("새 암호를 만들어 암호 칸과 클립보드에 넣는다 (60초 뒤 지움). 웹에서 바꾼 뒤 저장")
+                            .help("선택한 생성 규칙으로 새 암호를 만들어 암호 칸과 클립보드에 넣는다 (60초 뒤 지움). 저장하지 않고 닫아도 클립보드에는 남는다")
                     }
                 }
+                RulePickerRow(selection: rules)
             }
             HStack {
                 Spacer()
