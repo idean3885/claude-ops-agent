@@ -10,15 +10,15 @@ enum SecretClipboard {
     private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     /// 처음 등록할 때: 새 암호를 만들어 복사하고 그 값을 돌려준다(등록 화면의 암호 칸에 넣는다).
-    static func copyNewPassword() -> String {
-        let password = PasswordGenerator.make()
+    static func copyNewPassword(rule: PasswordRule) -> String {
+        let password = PasswordGenerator.make(rule: rule)
         write(password)
         return password
     }
 
     /// 회전 시작: 새 암호를 보류에 두고 복사한다.
-    static func startRotation(_ rotation: Rotation, host: HostName) throws {
-        write(try rotation.start(host: host))
+    static func startRotation(_ rotation: Rotation, host: HostName, rule: PasswordRule) throws {
+        write(try rotation.start(host: host) { PasswordGenerator.make(rule: rule) })
     }
 
     /// 보류 암호를 다시 복사한다.

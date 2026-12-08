@@ -39,6 +39,7 @@ struct StatusPopoverActions {
 
 struct StatusPopoverView: View {
     @ObservedObject var model: StatusPopoverModel
+    @ObservedObject var rules: RuleSelection
     let actions: StatusPopoverActions
 
     var body: some View {
@@ -50,7 +51,8 @@ struct StatusPopoverView: View {
             footer
         }
         .padding(14)
-        .frame(width: 320)
+        // 320 이면 사이트 이름만 가운데 다른 긴 호스트가 가운데 생략으로 같아 보였다. 40자 안팎이 한 줄에 들어가는 폭이다 (#1457).
+        .frame(width: 420)
     }
 
     private var header: some View {
@@ -97,6 +99,7 @@ struct StatusPopoverView: View {
         GlassCard {
             Text(hostsTitle)
                 .font(.subheadline.weight(.semibold))
+            RulePickerRow(selection: rules)
             if let notice = model.accessNotice {
                 Label(notice, systemImage: "exclamationmark.shield")
                     .font(.caption)
@@ -205,6 +208,8 @@ private struct HostRow: View {
                 .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                // 그래도 잘리는 긴 이름은 마우스를 올리면 전체가 보인다 (#1457).
+                .help(host.value)
             if isPending {
                 Text("보류")
                     .font(.caption2.weight(.semibold))
@@ -217,7 +222,7 @@ private struct HostRow: View {
                 icon("xmark.circle", help: "회전 취소 (지금 암호 유지)") { actions.cancel(host) }
                 icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
             } else {
-                icon("arrow.triangle.2.circlepath", help: "회전: 새 암호를 만들어 복사") { actions.rotate(host) }
+                icon("arrow.triangle.2.circlepath", help: "회전: 선택한 생성 규칙으로 새 암호를 만들어 복사") { actions.rotate(host) }
                 icon("square.and.pencil", help: "교체: 아이디 · 암호 다시 입력") { actions.replace(host) }
                 icon("trash", help: "삭제") { actions.delete(host) }
             }
