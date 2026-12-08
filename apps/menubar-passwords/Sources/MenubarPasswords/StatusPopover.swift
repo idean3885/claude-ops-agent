@@ -50,7 +50,8 @@ struct StatusPopoverView: View {
             footer
         }
         .padding(14)
-        .frame(width: 320)
+        // 320 이면 사이트 이름만 가운데 다른 긴 호스트가 가운데 생략으로 같아 보였다. 40자 안팎이 한 줄에 들어가는 폭이다 (#1457).
+        .frame(width: 420)
     }
 
     private var header: some View {
@@ -205,6 +206,8 @@ private struct HostRow: View {
                 .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                // 그래도 잘리는 긴 이름은 마우스를 올리면 전체가 보인다 (#1457).
+                .help(host.value)
             if isPending {
                 Text("보류")
                     .font(.caption2.weight(.semibold))
