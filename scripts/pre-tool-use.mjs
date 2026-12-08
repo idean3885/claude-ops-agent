@@ -34,6 +34,8 @@
  *    읽지 않은(missed) 세션의 PR 생성은 차단한다. 서브에이전트는 자기 대화 기록으로 본다. 비활성 OPS_AGENT_FLOW_ENTRY_DISABLE=1.
  * 6. 초안 PR (#876): `gh pr create` 에 초안 플래그가 없으면 차단한다. 가이드를 읽었는지가 아니라 규칙을 본다.
  *    드라이런 OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1 · 비활성 OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1.
+ * 6-1. 체인지로그 누락 (#1451): HEAD 의 CHANGELOG.md 에 Unreleased 가 있는 레포에서, 머지 베이스 대비 새 항목이 없고
+ *    본문에 `체인지로그 없음: <사유>` 줄도 없는 `gh pr create` 를 차단한다. 규칙은 changelog-guard-rules.mjs. 비활성 OPS_AGENT_CHANGELOG_GUARD_DISABLE=1.
  * 7. 레포 허용 목록 (#969): 도구 호출이 닿는 레포를 원격 주소로 식별해 ~/.claude/ops-agent/repo-allowlist.local.json
  *    과 대조한다. 판정 호스트의 레포가 목록에 없으면 읽기부터, 읽기 전용이면 쓰기를 막는다. 목록 파일은 사람이 쓴다.
  *    다른 가드의 비활성 플래그와 무관하게 돈다. 목록 파일이 없으면 판정하지 않는다. 규칙은 repo-allowlist-rules.mjs.
@@ -74,6 +76,7 @@ import { detectGitRiskActions, stripGitGlobalOptions, pushTargetBranch } from '.
 import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { findCredentialViolation } from './credential-guard-rules.mjs';
+import { changelogVerdict } from './changelog-guard-rules.mjs';
 import { analyzePushes } from './push-scope.mjs';
 import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
@@ -172,6 +175,7 @@ const GH_API_PARAM_FLAGS = /^(?:-f|--raw-field|-F|--field|--input)(?:=|$)/;
 // 초안 PR 가드 (#876): `gh pr create` 에 초안 플래그가 없으면 거부한다. PR 가이드는 초안 생성을 정해 두었고,
 // 플로우 진입 가드(#773)는 가이드를 읽었는지로 추정해 진입 문서만 읽은 세션을 통과시켰다. 규칙을 명령에서 직접 본다.
 const PR_DRAFT_GUARD_DISABLE = process.env.OPS_AGENT_PR_DRAFT_GUARD_DISABLE === '1';
+const CHANGELOG_GUARD_DISABLE = process.env.OPS_AGENT_CHANGELOG_GUARD_DISABLE === '1';
 const PR_DRAFT_GUARD_DRYRUN = process.env.OPS_AGENT_PR_DRAFT_GUARD_DRYRUN === '1';
 // 최상위 생성 명령. `env` 접두와 `create` 앞의 -R/--repo 도 같은 생성이다. 판정은 detectNonDraftPrCreate.
 const PR_CREATE_RE = /^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+pr\s+(?:(?:-R|--repo)(?:=\S+|\s+\S+)\s+)*create\b/;
@@ -863,6 +867,26 @@ if (!DISABLE) {
             }));
             process.exit(0);
           }
+        }
+      }
+
+      // 체인지로그 누락 가드 (#1451): Unreleased 를 쓰는 레포에서 항목 없는 PR 생성을 막는다.
+      // 항목이 필요 없는 PR 은 본문의 `체인지로그 없음: <사유>` 줄로 통과한다.
+      if (!CHANGELOG_GUARD_DISABLE && remainingMs() > 0) {
+        for (const seg of gateSegments(command)) {
+          if (!PR_CREATE_RE.test(seg)) continue;
+          const { cwd, ok } = resolveCommandCwd(command, hookInput.cwd);
+          const root = ok ? findRepoRoot(cwd) : null;
+          if (!root) continue;
+          const v = changelogVerdict({ root, seg, cwd });
+          if (!v) continue;
+          const msg = `[ops-agent 체인지로그 가드 · 차단] ${v.reason}\n` +
+            `Unreleased 에 항목을 커밋 · push 한 뒤 다시 만듭니다. 항목이 필요 없는 PR 이면 본문에 \`체인지로그 없음: <사유>\` 줄을 둡니다.\n` +
+            `비활성: 사람이 세션 환경에서 OPS_AGENT_CHANGELOG_GUARD_DISABLE=1 (명령 앞 대입은 차단)`;
+          process.stdout.write(JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
+          }));
+          process.exit(0);
         }
       }
 
