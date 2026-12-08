@@ -713,6 +713,9 @@ const ISSUE_CASES = [
   // -R 의 사내 호스트로 internal 표면이 잡힌다. 개인 환경 흔적은 막고, 사내 용어는 통과한다.
   ['어댑터 -R 사내 호스트 + 개인 환경 흔적', 'deny', `${ADAPTER} create --title "x" --body-file ${homeWordBody} --type feat -R ghe.selftest.internal/o/r --start`, { reasonHas: '사내 공유 표면 쓰기에서 개인 환경 흔적 히트' }],
   ['어댑터 -R 사내 호스트 + 사내 용어', 'pass', `${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat -R ghe.selftest.internal/o/r --start`],
+  // GH_HOST 뒤 셸 구분자는 호스트가 아니다 (#1446). 세미콜론 · && 로 이어도 사내 표면으로 잡혀 사내 용어가 통과한다.
+  ['export GH_HOST=사내; 뒤 어댑터 + 사내 용어', 'pass', `export GH_HOST=ghe.selftest.internal; ${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat --start`],
+  ['export GH_HOST=사내&& 뒤 어댑터 + 사내 용어', 'pass', `export GH_HOST=ghe.selftest.internal&& ${ADAPTER} create --title "x" --body-file ${internalWordBody} --type feat --start`],
 ];
 for (const [name, want, command, opts] of ISSUE_CASES) issueCase(name, want, command, opts);
 

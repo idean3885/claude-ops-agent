@@ -1518,7 +1518,8 @@ function resolveTarget(command, cwd, internalHosts) {
   const isInternalHost = host => hosts.some(h => host === h || host.endsWith('.' + h));
 
   // 1. gh 명령: GH_HOST 환경 변수 접두어 우선
-  const ghHostMatch = command.match(/\bGH_HOST=([^\s'"]+)/);
+  // 호스트는 셸 구분자(; & | 괄호) 앞에서 끝난다 (#1446). 구분자까지 읽으면 사내 호스트가 공개로 오판된다
+  const ghHostMatch = command.match(/\bGH_HOST=([^\s'";&|()]+)/);
   // 어댑터 호출(gh-issue.sh)의 -R 도 같이 읽는다. 안 읽으면 4번 기본값(public)으로 떨어져
   // 사내 호스트 레포의 이슈 본문이 공개 표면으로 오판된다.
   const ghRepoMatch = command.match(/\b(?:gh|gh-issue\.sh)\s+\S+[^&|;]*?\s(?:-R|--repo)[\s=]+["']?([^\s"']+)/);
