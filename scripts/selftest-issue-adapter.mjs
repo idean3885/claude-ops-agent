@@ -41,6 +41,11 @@ const BODY_CASES = [
   ['ISS5 금지 절', 'iss5', ISS5_OK + '\n## 구현 방안\n- x\n', ['forbidden-section']],
   ['ISS5 줄글', 'iss5', ISS5_OK + '\n배경이 있다. 그래서 바꾼다.\n', ['prose']],
   ['ISS5 불릿 두 문장 (L7)', 'iss5', ISS5_OK.replace('- 사실 1\n', '- 사실이 있다. 그래서 바꾼다.\n'), ['bullet-two-sentences']],
+  // #1460: 불릿은 끝 마침표를 찍지 않으므로(PN7) 마지막 문장에 종결 부호가 없어도 문장으로 집계한다
+  ['ISS5 불릿 두 문장, 끝 마침표 없음 (L7)', 'iss5', ISS5_OK.replace('- 사실 1\n', '- 사실이 있다. 그래서 바꾼다\n'), ['bullet-two-sentences']],
+  ['ISS5 불릿 괄호 뒤 종결 + 끝 마침표 없음 (L7)', 'iss5', ISS5_OK.replace('- 사실 1\n', '- 함께 옮긴다 (ADR-0004). 직군은 태그로 단다\n'), ['bullet-two-sentences']],
+  ['ISS5 불릿 한 문장, 끝 마침표 없음은 통과', 'iss5', ISS5_OK.replace('- 사실 1\n', '- 버전 1.2 이후 바꾼다\n'), []],
+  ['ISS5 불릿 한 문장, 끝 마침표 있음은 통과', 'iss5', ISS5_OK.replace('- 사실 1\n', '- 사실이 있다.\n'), []],
   ['ISS5 코드 블록 안 문장은 제외', 'iss5', ISS5_OK + '\n```\n첫 문장이다. 둘째 문장이다.\n```\n', []],
   ['ISS5 표 줄은 제외', 'iss5', ISS5_OK + '\n| a | b |\n|---|---|\n| 한다. | 된다. |\n', []],
   ['ISS5 What 없음', 'iss5', '## Why\n- 1\n- 2\n- 기존 기록: 없음 · x\n', ['section']],
