@@ -59,8 +59,14 @@ export const STRUCTURES = {
 export const WHY_MIN = 1;
 export const WHY_MAX = 5;
 
+// 불릿은 끝 마침표를 찍지 않으므로(PN7) 마지막 종결 뒤에 글자가 남으면 그것도 한 문장으로 집계한다.
+// 종결이 하나도 없는 줄은 한 문장 이하라 두 문장 검사에 걸리지 않으므로 0 그대로 둔다 (#1460).
 function countSentences(line) {
-  return (line.match(SENT) || []).length;
+  const ends = [...line.matchAll(SENT)];
+  if (ends.length === 0) return 0;
+  const last = ends[ends.length - 1];
+  const rest = line.slice(last.index + last[0].length);
+  return ends.length + (/[\p{L}\p{N}]/u.test(rest) ? 1 : 0);
 }
 
 // 코드 블록 안은 검사하지 않는다. 명령 · 재현 절차는 문장 규칙의 대상이 아니다.
