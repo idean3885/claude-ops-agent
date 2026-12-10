@@ -1,0 +1,86 @@
+import AppKit
+import NookCore
+import SwiftUI
+
+/// 상단 바 아이콘에 붙는 말풍선 패널 (#1396). 위쪽 꼬리가 아이콘 가운데를 가리키고 꼬리 끝이 상단 바 바로 아래에 닿는다.
+/// 배경은 시스템 반투명 재질(팝오버 재질)이고, 말풍선 모양은 재질 뷰의 마스크로 자른다.
+final class StatusPanel: NSPanel {
+    private let hostingView: NSHostingView<StatusPopoverView>
+    private let glass = NSVisualEffectView()
+    private var arrowX: CGFloat = 0
+    /// 마지막으로 띄운 아이콘 위치. 열린 채 내용이 바뀌면(지문으로 열기 · 잠그기 · 삭제) 이 자리에서 크기를 다시 맞춘다.
+    private var anchor: NSRect?
+
+    init(rootView: StatusPopoverView) {
+        hostingView = NSHostingView(rootView: rootView)
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .popUpMenu
+        collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        isReleasedWhenClosed = false
+
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        glass.addSubview(hostingView)
+        NSLayoutConstraint.activate([
+            hostingView.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: glass.topAnchor, constant: BubbleLayout.arrowHeight),
+            hostingView.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
+        ])
+        contentView = glass
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    /// anchor(상단 바 아이콘의 화면 좌표) 바로 아래에 말풍선으로 띄운다.
+    func show(below anchor: NSRect) {
+        self.anchor = anchor
+        place(below: anchor)
+        makeKeyAndOrderFront(nil)
+    }
+
+    /// 열려 있는 동안 내용 크기가 바뀌었으면 같은 자리에서 크기를 다시 맞춘다.
+    /// 처음 연 크기에 고정되면, 잠긴 채 열고 지문으로 열었을 때 목록이 한 줄 높이로 눌려 보였다 (#1483).
+    func refit() {
+        guard isVisible, let anchor else { return }
+        place(below: anchor)
+    }
+
+    private func place(below anchor: NSRect) {
+        hostingView.layoutSubtreeIfNeeded()
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor.origin) }) ?? NSScreen.main
+        let layout = BubbleLayout(anchor: anchor, content: hostingView.fittingSize, visible: screen?.visibleFrame ?? .zero)
+        arrowX = layout.arrowX
+        setFrame(layout.frame, display: false)
+        glass.maskImage = bubbleMask(size: layout.frame.size)
+        hasShadow = false
+        hasShadow = true
+    }
+
+    /// 꼬리 달린 둥근 사각형 마스크. 이미지 좌표는 아래가 0 이라 꼬리는 위쪽(height) 에 있다.
+    private func bubbleMask(size: NSSize) -> NSImage {
+        let arrowX = self.arrowX
+        return NSImage(size: size, flipped: false) { rect in
+            let body = NSRect(x: 0, y: 0, width: rect.width, height: rect.height - BubbleLayout.arrowHeight)
+            let path = NSBezierPath(roundedRect: body, xRadius: BubbleLayout.cornerRadius, yRadius: BubbleLayout.cornerRadius)
+            let tail = NSBezierPath()
+            tail.move(to: NSPoint(x: arrowX - BubbleLayout.arrowHalfWidth, y: body.maxY - 1))
+            tail.curve(to: NSPoint(x: arrowX, y: rect.height),
+                       controlPoint1: NSPoint(x: arrowX - BubbleLayout.arrowHalfWidth / 2, y: body.maxY),
+                       controlPoint2: NSPoint(x: arrowX - 2, y: rect.height))
+            tail.curve(to: NSPoint(x: arrowX + BubbleLayout.arrowHalfWidth, y: body.maxY - 1),
+                       controlPoint1: NSPoint(x: arrowX + 2, y: rect.height),
+                       controlPoint2: NSPoint(x: arrowX + BubbleLayout.arrowHalfWidth / 2, y: body.maxY))
+            tail.close()
+            NSColor.black.setFill()
+            path.fill()
+            tail.fill()
+            return true
+        }
+    }
+}

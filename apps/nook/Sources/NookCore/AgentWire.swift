@@ -1,0 +1,218 @@
+import CryptoKit
+import Foundation
+
+/// 에이전트 경로의 통신 규약 (ADR-0053 「컨테이너 다이어그램」 nook 명령 → XPC → 앱, #1468).
+/// 요청은 「항목으로 명령 실행」 · 「칸 이름 목록」 · 「항목 목록」(#1483) 셋뿐이고, 값을 돌려주는 요청은 없다.
+public enum AgentWire {
+    /// 앱이 여는 XPC 서비스 이름. install.sh 의 LaunchAgent 가 MachServices 로 등록한다.
+    public static let machServiceName = "io.github.idean3885.nook.agent"
+
+    public static func serviceInterface() -> NSXPCInterface {
+        NSXPCInterface(with: NookAgentService.self)
+    }
+
+    public static func outputInterface() -> NSXPCInterface {
+        NSXPCInterface(with: NookAgentOutput.self)
+    }
+
+    /// 연결 서명 요건: 앱 자신을 서명한 인증서(잎 인증서)로 서명한 호출자만 붙는다(실측 3).
+    /// 인증서가 없으면(애드혹 서명) 요건을 만들 수 없어 nil 이고, 앱은 리스너를 열지 않는다.
+    public static func signingRequirement(leafCertificate: Data?) -> String? {
+        guard let leafCertificate, !leafCertificate.isEmpty else { return nil }
+        let digest = Insecure.SHA1.hash(data: leafCertificate).map { String(format: "%02X", $0) }.joined()
+        return "certificate leaf = H\"\(digest)\""
+    }
+}
+
+/// 앱이 내보내는 요청. 셋뿐이다. 값을 돌려주는 요청을 더하지 않는다(ADR-0053 「결정과 근거」).
+@objc public protocol NookAgentService {
+    /// 항목으로 명령 실행. request 는 AgentRunRequest 의 JSON 이다.
+    /// 출력은 호출자의 NookAgentOutput 으로 흘려보내고, 끝나면 종료 코드를 답한다. 거부면 사유 문구를 함께 답한다.
+    func run(_ request: Data, reply: @escaping (Int32, String?) -> Void)
+    /// 칸 이름 목록. 이름과 환경 변수 이름만 답한다(AgentField 배열의 JSON).
+    func fields(_ item: String, reply: @escaping (Data?, String?) -> Void)
+    /// 항목 목록 (#1483). 항목마다 이름 · 키 이름 · 메모 · SSH 위임 상태만 답한다(AgentListedItem 배열의 JSON).
+    func list(reply: @escaping (Data?, String?) -> Void)
+}
+
+/// 명령줄 도구가 내보내는, 가린 출력을 받는 자리.
+@objc public protocol NookAgentOutput {
+    /// stream 은 AgentOutputStream 의 원시 값이다.
+    func write(_ data: Data, stream: Int)
+}
+
+public enum AgentOutputStream: Int {
+    case standardOutput = 1
+    case standardError = 2
+}
+
+/// 「항목으로 명령 실행」 요청. 환경과 작업 디렉토리는 명령줄 도구의 것이다.
+public struct AgentRunRequest: Codable, Equatable {
+    public var item: String
+    /// 명령 이름과 인자. 첫 칸이 명령이다.
+    public var command: [String]
+    public var environment: [String: String]
+    public var workingDirectory: String
+    /// nook run --write (#1483). 이전 명령줄 도구의 요청에는 없고, 없으면 조회 실행이다.
+    public var write: Bool?
+
+    public init(item: String, command: [String], environment: [String: String], workingDirectory: String,
+                write: Bool? = nil) {
+        self.item = item
+        self.command = command
+        self.environment = environment
+        self.workingDirectory = workingDirectory
+        self.write = write
+    }
+
+    public var isWrite: Bool { write == true }
+}
+
+/// 「칸 이름 목록」의 한 줄. 값은 없다.
+public struct AgentField: Codable, Equatable {
+    public let name: String
+    public let environmentName: String?
+    /// 파일 키면 true. 환경 변수에는 값이 아니라 실행 동안의 임시 파일 경로가 들어간다 (#1479). 이전 앱 응답에는 없다.
+    public let isFile: Bool?
+
+    public init(name: String, environmentName: String?, isFile: Bool? = nil) {
+        self.name = name
+        self.environmentName = environmentName
+        self.isFile = isFile
+    }
+}
+
+/// 「항목 목록」의 한 항목 (#1483). 값을 담을 자리가 없다: 칸은 이름 · 종류 · 환경 변수 이름뿐이다.
+/// 메모는 사람이 AI 에게 보이려고 적는 부가 정보다(등록 화면 안내: 비밀 값은 적지 않는다).
+public struct AgentListedItem: Codable, Equatable {
+    public let reference: String
+    public let fields: [AgentField]
+    public let memo: String?
+    /// 파일 키 항목의 SSH 위임 상태. 파일 키가 없으면 nil.
+    public let ssh: AgentListedDelegation?
+
+    public init(reference: String, fields: [AgentField], memo: String?, ssh: AgentListedDelegation?) {
+        self.reference = reference
+        self.fields = fields
+        self.memo = memo
+        self.ssh = ssh
+    }
+
+    /// 금고 항목에서 값을 빼고 만든다. now 는 쓰기 위임의 남은 분을 잰다.
+    public init(_ item: VaultItem, now: Date) {
+        reference = item.reference
+        fields = item.fields.map(AgentField.init)
+        let memo = item.memo?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.memo = memo.isEmpty ? nil : memo
+        ssh = item.hasFileKey ? AgentListedDelegation(item.delegation, now: now) : nil
+    }
+}
+
+/// 「항목 목록」의 SSH 위임 상태. 쓰기는 켜진 동안 남은 분만 보인다.
+public struct AgentListedDelegation: Codable, Equatable {
+    public let read: Bool
+    public let writeMinutesLeft: Int?
+
+    public init(read: Bool, writeMinutesLeft: Int?) {
+        self.read = read
+        self.writeMinutesLeft = writeMinutesLeft
+    }
+
+    public init(_ delegation: SSHDelegation, now: Date) {
+        read = delegation.read
+        writeMinutesLeft = delegation.writeMinutesLeft(at: now)
+    }
+}
+
+extension AgentField {
+    /// 금고 칸에서 이름 · 환경 변수 이름 · 파일 키 여부만 꺼낸다.
+    public init(_ field: VaultItem.Field) {
+        self.init(name: field.name, environmentName: field.effectiveEnvironmentName, isFile: field.isFile ? true : nil)
+    }
+}
+
+/// `nook list` 의 출력 (#1483). 항목마다 「환경/이름」 줄 아래에 키 · 메모 · SSH 위임을 들여 쓴다.
+public enum AgentListing {
+    public static func render(_ items: [AgentListedItem]) -> String {
+        guard !items.isEmpty else { return "항목이 없다" }
+        return items.map(render).joined(separator: "\n")
+    }
+
+    static func render(_ item: AgentListedItem) -> String {
+        var lines = [item.reference]
+        for field in item.fields {
+            let name = field.environmentName ?? "(환경 변수 이름 없음)"
+            let kind = field.isFile == true ? "파일 키, 인자에 {{\(name)}}" : "텍스트"
+            lines.append("  키: \(field.name)\t\(name)\t\(kind)")
+        }
+        if let memo = item.memo {
+            let memoLines = memo.split(separator: "\n", omittingEmptySubsequences: false)
+            lines.append("  메모: " + memoLines.joined(separator: "\n        "))
+        }
+        if let ssh = item.ssh {
+            let read = ssh.read ? "조회 켬" : "조회 끔"
+            let write = ssh.writeMinutesLeft.map { "쓰기 켬(남은 \($0)분)" } ?? "쓰기 끔"
+            lines.append("  SSH 위임: \(read) · \(write)")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// 명령줄 도구 `nook` 의 인자 (#1468, #1483).
+///   nook run [--write] <항목> -- <명령> [인자...]
+///   nook fields <항목>
+///   nook list
+/// 값을 출력하는 하위 명령은 두지 않는다.
+public enum AgentCommandLine: Equatable {
+    case run(item: String, command: [String], write: Bool)
+    case fields(item: String)
+    case list
+    case help
+
+    public enum Failure: Error, Equatable {
+        case usage
+    }
+
+    public static let usage = """
+    사용법:
+      nook list                            항목마다 이름 · 키 이름 · 메모 · SSH 위임 상태를 보인다(값은 없다)
+      nook run <항목> -- <명령> [인자...]   항목의 칸 값을 환경 변수로 넣어 허용된 명령을 실행한다(출력의 값은 가린다)
+      nook run --write <항목> -- <명령> ... 파일 키 항목의 쓰기 실행. 사람이 등록 화면에서 쓰기를 켠 동안만, 매번 지문을 받는다
+      nook fields <항목>                   항목의 칸 이름과 환경 변수 이름을 보인다(값은 없다)
+    항목은 「환경/이름」 또는 이름(하나뿐일 때)이다.
+    """
+
+    /// arguments 는 실행 파일 이름을 뺀 인자다.
+    public static func parse(_ arguments: [String]) throws -> AgentCommandLine {
+        switch arguments.first {
+        case nil, "help", "-h", "--help":
+            guard arguments.count <= 1 else { throw Failure.usage }
+            return .help
+        case "run":
+            let write = arguments.count > 1 && arguments[1] == "--write"
+            let rest = Array(arguments.dropFirst(write ? 2 : 1))
+            guard rest.count >= 3, !rest[0].isEmpty, rest[0] != "--", rest[1] == "--", !rest[2].isEmpty else {
+                throw Failure.usage
+            }
+            return .run(item: rest[0], command: Array(rest[2...]), write: write)
+        case "list":
+            guard arguments.count == 1 else { throw Failure.usage }
+            return .list
+        case "fields":
+            guard arguments.count == 2, !arguments[1].isEmpty else { throw Failure.usage }
+            return .fields(item: arguments[1])
+        default:
+            throw Failure.usage
+        }
+    }
+}
+
+/// 명령줄 도구의 종료 코드. 명령을 실행했으면 그 명령의 종료 코드를 그대로 쓴다.
+public enum AgentExitCode {
+    /// 인자가 사용법과 다르다 (sysexits EX_USAGE).
+    public static let usage: Int32 = 64
+    /// 앱에 연결하지 못했다 (EX_UNAVAILABLE).
+    public static let unavailable: Int32 = 69
+    /// 앱이 거부했다: 허용 목록 밖 · 승인 취소 · 항목 없음 (EX_NOPERM).
+    public static let denied: Int32 = 77
+}
