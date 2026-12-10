@@ -16,7 +16,7 @@ requires:
 
 [`infra-experiment`](../infra-experiment/SKILL.md) 와 대상이 다르다. 그쪽은 만들고 부수는 실험 구성이고, 이쪽은 계속 돌고 있는 것이다. 실험 구성은 틀리면 지우면 되지만 돌고 있는 것은 그럴 수 없다.
 
-진입하기 전에 `requires:` 를 확인한다. 미충족이면 [`bootstrap`](../bootstrap/SKILL.md) 의 미충족 보고를 내고 멈춘다. 절반만 동작하는 것은 없는 것보다 나쁘다.
+진입하기 전에 `requires:` 를 확인한다. 미충족이면 [`bootstrap`](../bootstrap/SKILL.md) 의 미충족 보고를 내고 멈춘다.
 
 ## 읽기만 한다
 

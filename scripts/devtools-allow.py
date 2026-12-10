@@ -6,8 +6,7 @@ DevTools MCP(chrome-devtools-mcp) 등록의 `--allowedUrlPattern` 에 패턴을 
 브라우저를 띄우므로 고정 프로필은 한 세션만 잡을 수 있다.
 설정 파일을 직접 고치지 않고 Claude Code 공식 CLI(`claude mcp remove` → `claude mcp add-json`)
 로 같은 범위에 다시 등록한다. 실행과 다시 연결(`/mcp` → chrome-devtools → Reconnect)은
-사용자 몫이다. 에이전트는 이 명령을 만들어 건넨다 (docs/working-principles.md
-「브라우저는 DevTools MCP 로만 쓴다」).
+사용자 몫이다. 에이전트는 이 명령을 만들어 건넨다 (docs/browser.md).
 
 사용법:
   devtools-allow.py [--project <dir>] [--server <name>] [--dry-run] [<pattern>...]
