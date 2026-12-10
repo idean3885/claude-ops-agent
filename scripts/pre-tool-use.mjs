@@ -587,7 +587,9 @@ function gateRequestPending(transcriptPath) {
 // 지표는 가드가 아니라 대외비 가드를 끈 세션에서도 기록한다. 끄는 것은 경유 지표 비활성 변수 하나다.
 try {
   const hookInput = JSON.parse(input);
-  if (!EXPERT_ROUTE_DISABLE && /^(?:Bash|mcp__.+)$/.test(hookInput.tool_name || '')) routeInput = hookInput;
+  // 긴급 갈래(emergency)가 열려 있으면 경유 기록과 차단을 모두 건너뛴다 (#1471). 사람만 연다. 대외비 · 한시 권한 가드는 그대로다.
+  if (!EXPERT_ROUTE_DISABLE && !emergencyOpen(hookInput.session_id)
+    && /^(?:Bash|mcp__.+)$/.test(hookInput.tool_name || '')) routeInput = hookInput;
 } catch { /* 입력을 읽지 못하면 기록할 호출이 없다 */ }
 
 if (!DISABLE) {
@@ -815,7 +817,8 @@ if (!DISABLE) {
         // 기본값은 드래프트 필수다. 선언을 빠뜨렸을 때 피해가 작은 쪽이다 (방화벽식 디폴트 디나이).
         const skipDraft = draftSkipDeclared(command, hookInput.cwd);
         const prHits = skipDraft ? [] : detectNonDraftPrCreate(command);
-        const readyHits = skipDraft ? [] : detectPrReady(command);
+        // 긴급 갈래가 열려 있으면 사용자가 지시한 준비 완료 전환을 어시스턴트가 실행한다 (#1471). 초안 생성 강제는 그대로다.
+        const readyHits = skipDraft || emergencyOpen(hookInput.session_id) ? [] : detectPrReady(command);
         if (readyHits.length) {
           const header = PR_DRAFT_GUARD_DRYRUN
             ? '[ops-agent 초안 PR 가드 · 드라이런]'
@@ -2134,6 +2137,14 @@ function needsAccessEmergency(command, cwd) {
     const v = findAccessViolation(list, command, cwd || process.cwd());
     return !!v && v.reason !== 'stopped';
   } catch { return false; }
+}
+
+// 긴급 모드 갈래 (#1471). all 에 포함되지 않는다: 머지 · 강제 푸시를 열려고 all 을 연 세션이 전문가 판정까지 건너뛰면
+// 사람이 의도하지 않은 범위가 열린다. 환경변수 전체 허용(OPS_AGENT_ACTION_GATE_ALLOW)도 이 갈래를 열지 않는다.
+// 상수로 두지 않는다: 이 함수는 파일 앞쪽의 최상위 코드가 부르므로, 뒤에 선언한 const 는 그 시점에 아직 초기화 전이다.
+function emergencyOpen(sessionId) {
+  if (process.env.OPS_AGENT_ACTION_GATE_ALLOW === '1' || process.env.OPS_AGENT_CLUSTER_WRITE_ALLOW === '1') return false;
+  try { return allowedScopes(sessionId).has('emergency'); } catch { return false; }
 }
 
 // 마커가 담은 허용 갈래 집합. 비어 있으면 아무것도 열려 있지 않다.

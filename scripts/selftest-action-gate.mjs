@@ -452,6 +452,30 @@ pushCase('선언 없음 일반 push 는 닫힘', 'deny', null, 'git push origin 
 pushCase('storage 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push --force origin main');
 pushCase('storage +refspec 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push origin +HEAD:main');
 // S4: 개방 스크립트 경고. 개방은 막지 않는다.
+// 긴급 모드 갈래 (#1471): 준비 완료 전환만 풀린다. 초안 생성 강제 · 한시 권한 갈래(머지)는 그대로다.
+function emergencyGateCase(name, want, command, { scopes = ['emergency'], expiresIn = 600000, env = {} } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'emergency-gate-'));
+  const cache = join(home, '.claude', 'ops-agent', '.cache');
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, 'action-gate-allow.json'), JSON.stringify({ expiresAt: Date.now() + expiresIn, scopes }));
+  const res = spawnSync('node', [hook], {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: storageRepo, session_id: 'selftest', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '', OPS_AGENT_CLUSTER_WRITE_ALLOW: '',
+      OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_CONFIDENTIAL_CONFIG_PATH: issueCfg, ...env },
+  });
+  rmSync(home, { recursive: true, force: true });
+  let got = 'pass';
+  let reason = '';
+  try {
+    const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput;
+    if (hs && hs.permissionDecision === 'deny') { got = 'deny'; reason = hs.permissionDecisionReason || ''; }
+  } catch { /* 출력 없음 = 통과 */ }
+  const ok = got === want;
+  if (!ok) failed++;
+  console.log(`${ok ? '  OK' : '  XX'}  긴급 모드: ${name} — want ${want}, got ${got}${reason ? ` · ${reason.split('\n')[0]}` : ''}`);
+}
+
 function allowCase(name, decl, scopes, wantWarn) {
   const ctx = typeRepo(decl);
   const res = spawnSync('bash', [join(here, 'action-gate-allow.sh'), 'on', scopes], {
@@ -797,6 +821,12 @@ const PR_DRAFT_CASES = [
   ['선언 없는 레포에서 생략 레포로 cd 없이 생성', 'deny', 'gh pr create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
 ];
 for (const [name, want, command, opts] of PR_DRAFT_CASES) issueCase(name, want, command, { ...opts, label: PR_DRAFT_DENY, env: { OPS_AGENT_FLOW_ENTRY_DISABLE: '1', ...(opts?.env || {}) } });
+emergencyGateCase('열려 있으면 준비 완료 전환 통과', 'pass', 'gh pr ready 12');
+emergencyGateCase('all 로는 전환이 열리지 않는다', 'deny', 'gh pr ready 12', { scopes: ['all'] });
+emergencyGateCase('만료되면 전환이 다시 막힌다', 'deny', 'gh pr ready 12', { expiresIn: -1000 });
+emergencyGateCase('환경변수 전체 허용은 긴급 갈래가 아니다', 'deny', 'gh pr ready 12', { scopes: [], env: { OPS_AGENT_ACTION_GATE_ALLOW: '1' } });
+emergencyGateCase('초안 없는 PR 생성은 그대로 막는다', 'deny', 'gh pr create --title "x" --body "y"');
+emergencyGateCase('머지는 한시 권한 갈래가 따로 필요하다', 'deny', 'gh pr merge 12 --merge');
 
 // 드래프트 생략 선언 레포의 드래프트 생성은 막고 기록한다 (#1178 · #1295). 임시 HOME 의 지표 파일로 본다.
 {

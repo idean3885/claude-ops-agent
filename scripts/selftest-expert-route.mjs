@@ -1417,5 +1417,30 @@ repoCase('판정본 대조: push-md', ({ home, transcript, r, add }) => {
   }
 }
 
+// ─── 긴급 모드 갈래 (#1471) ───
+// 사람이 연 emergency 갈래가 살아 있으면 경유 기록 · 차단을 모두 건너뛴다. all · 만료 · 환경변수 전체 허용은 이 갈래가 아니다.
+function emergencyCase(name, { scopes, expiresIn = 600000, env = {} }, wantBlocked) {
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, line({ type: 'user', message: { role: 'user', content: '긴급 배포' } }) + '\n');
+    const cache = join(home, '.claude', 'ops-agent', '.cache');
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, 'action-gate-allow.json'), JSON.stringify({ expiresAt: Date.now() + expiresIn, scopes }));
+    const res = runHook(home, { input: { command: PR_CREATE }, transcript, env });
+    const recs = records(home);
+    const blocked = /"permissionDecision":"deny"/.test(res.stdout || '');
+    check(`긴급 모드: ${name}`, blocked === wantBlocked && (wantBlocked ? recs.length === 1 : recs.length === 0),
+      `거부 ${blocked} · 기록 ${recs.length}건`);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+emergencyCase('emergency 갈래가 열려 있으면 판정 없이 통과하고 기록하지 않는다', { scopes: ['emergency'] }, false);
+emergencyCase('다른 갈래와 함께 열어도 통과', { scopes: ['repo-merge', 'emergency'] }, false);
+emergencyCase('all 은 긴급 갈래가 아니다', { scopes: ['all'] }, true);
+emergencyCase('만료된 긴급 갈래는 닫힌 것이다', { scopes: ['emergency'], expiresIn: -1000 }, true);
+emergencyCase('환경변수 전체 허용은 긴급 갈래를 열지 않는다', { scopes: ['emergency'], env: { OPS_AGENT_ACTION_GATE_ALLOW: '1' } }, true);
+
 console.log(failed ? `\n실패 ${failed}건` : '\n전부 통과');
 process.exit(failed ? 1 : 0);

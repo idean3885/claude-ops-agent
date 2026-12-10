@@ -253,6 +253,7 @@ DB 클라이언트(`mysql` · `mariadb` · `mysqldump` · `mysqlsh`)를 실행�
 | 자체 점검 | `node scripts/selftest-expert-route.mjs` |
 | 기록 자리 바꾸기 | `OPS_AGENT_EXPERT_ROUTE_DIR=<디렉토리>` 면 기록 · 캐시를 `~/.claude/ops-agent` 아래가 아니라 `<디렉토리>/metrics/` · `<디렉토리>/.cache/` 에 둔다. 판별 도구가 실제 HOME 그대로 훅을 실행하면서 사용자 지표를 건드리지 않으려고 쓴다. |
 | 비활성 | `OPS_AGENT_EXPERT_ROUTE_DISABLE=1` (기록과 차단 모두). 대외비 가드 비활성(`OPS_AGENT_CONFIDENTIAL_DISABLE=1`)과 무관하게 돈다. |
+| 긴급 모드 | 사람이 한시 권한의 `emergency` 갈래를 열면 그동안 기록과 차단을 모두 건너뛴다. 만료되거나 닫으면 원래대로 돌아온다 (#1471). |
 
 **표면 오버레이**: 사용자 워크플로우의 문서 도구(MCP 도구 · 명령줄 도구 등)는 `~/.claude/ops-agent/route-surfaces.local.json` 으로 더합니다. 예시는 `config/route-surfaces.example.json` 입니다. 파일이 없으면 내장 표면만 보고, 깨졌거나 정규식이 틀리면 알림 한 줄을 내고 내장 표면만 봅니다. 오버레이는 Bash · `mcp__` 도구 호출에서만 읽습니다.
 
