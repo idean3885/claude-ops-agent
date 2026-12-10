@@ -309,9 +309,9 @@ main ────────────────●─────
   ```bash
   python3 scripts/selftest-cluster-scope-check.py
   ```
-- [ ] **`apps/menubar-passwords/` 를 고쳤으면 앱 버전을 올리고(`bash apps/menubar-passwords/scripts/bump.sh <patch|minor|major> "한 줄"`, 롤포워드) 자체 점검을 실행한다.** 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
+- [ ] **`apps/nook/` 를 고쳤으면 앱 버전을 올리고(`bash apps/nook/scripts/bump.sh <patch|minor|major> "한 줄"`, 롤포워드) 자체 점검을 실행한다.** 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
   ```bash
-  bash scripts/selftest-menubar-passwords.sh
+  bash scripts/selftest-nook.sh
   ```
 - [ ] CLAUDE.md 템플릿 부분과 프로젝트 부분 구분 유지
 - [ ] 적용 사례 레포에서 스킬이 정상 동작하는지 확인

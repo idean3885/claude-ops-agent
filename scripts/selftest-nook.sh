@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# apps/nook 셀프테스트 (ADR-0051, ADR-0053).
+#
+# 테스트 · 하드닝 런타임 서명 · 값 로그 금지 · 클립보드 금지를 한 번에 본다.
+# 서명이 runtime 을 잃거나 값이 로그 호출에 들어가도 앱은 그대로 동작해 신호가 없다.
+#   bash scripts/selftest-nook.sh
+#   NOOK_PKG=<패키지 경로>  다른 사본을 검사할 때(검출력 확인용)
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PKG="${NOOK_PKG:-$ROOT/apps/nook}"
+SOURCES="$PKG/Sources"
+DIST="$(mktemp -d)"
+trap 'rm -rf "$DIST"' EXIT
+
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); echo "OK   $1"; }
+fail() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
+
+# 1. 단위 테스트 (정규화 · 앞 앱 대조 · 마스킹 · 항목 모델 · 금고 파일 봉인 · 회전 · 임시 키체인 왕복)
+TEST_LOG="$DIST/swift-test.log"
+if (cd "$PKG" && swift test >"$TEST_LOG" 2>&1); then ok "swift test"; else fail "swift test"; fi
+grep -E "Executed [0-9]+ tests|error:|failed" "$TEST_LOG" | tail -3
+
+# 2. 애드혹 서명으로 번들 빌드 (build.sh 의 서명 검증 포함)
+APP="$DIST/Nook.app"
+if NOOK_SIGN_ID=- NOOK_DIST="$DIST" bash "$PKG/scripts/build.sh" >/dev/null 2>&1; then
+  ok "build.sh (애드혹)"
+else
+  fail "build.sh (애드혹)"
+fi
+
+# 3. 하드닝 런타임 플래그 (build.sh 와 따로 본다). 앱과 번들 안 명령줄 도구(nook, #1468) 둘 다 본다.
+# 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 codesign 이 SIGPIPE 로 끝나 pipefail 에 걸린다
+SIGN_DETAILS="$( [ -d "$APP" ] && codesign -d --verbose=4 "$APP" 2>&1 )"
+if printf '%s\n' "$SIGN_DETAILS" | grep -Eq '^CodeDirectory .*flags=.*runtime'; then
+  ok "서명 runtime 플래그"
+else
+  fail "서명 runtime 플래그"
+fi
+CLI_BIN="$APP/Contents/Helpers/nook"
+CLI_DETAILS="$( [ -f "$CLI_BIN" ] && codesign -d --verbose=4 "$CLI_BIN" 2>&1 )"
+if printf '%s\n' "$CLI_DETAILS" | grep -Eq '^CodeDirectory .*flags=.*runtime' && [ "$(ls "$APP/Contents/MacOS" 2>/dev/null)" = "Nook" ] \
+  && codesign --verify --strict "$CLI_BIN" 2>/dev/null; then
+  ok "명령줄 도구 Contents/Helpers/nook 서명 runtime 플래그"
+else
+  fail "명령줄 도구 Contents/Helpers/nook 이 없거나 runtime 서명이 아니다"
+fi
+
+# 4. 아이디 · 암호 변수와 금고 칸 값(value)이 로그 호출 인자에 들어가지 않는다 (한 줄 단위 검사)
+LOG_CALL='(\b(print|debugPrint|dump|NSLog|os_log)|\b[A-Za-z_]*(logger|Logger|log|Log)(\([^)]*\))?\.[a-z]+)[[:space:]]*\('
+VIOLATIONS="$(grep -rnE --include='*.swift' "$LOG_CALL" "$SOURCES" | grep -iE "$LOG_CALL.*\b[A-Za-z_.]*(password|username)" || true)"
+# 금고 항목의 칸 값은 이름이 value 다(#1466). macOS grep 은 위 패턴의 \b 와 갈래를 함께 쓰면 놓쳐 따로 본다.
+VALUE_VIOLATIONS="$(grep -rnE --include='*.swift' "$LOG_CALL" "$SOURCES" | grep -iE "$LOG_CALL(.*[^A-Za-z_])?value([^A-Za-z_]|\$)" || true)"
+if [ -z "$VIOLATIONS$VALUE_VIOLATIONS" ]; then
+  ok "로그 호출에 아이디 · 암호 · 칸 값 없음"
+else
+  fail "로그 호출에 아이디 · 암호 · 칸 값:"; echo "$VIOLATIONS$VALUE_VIOLATIONS"
+fi
+
+# 4b. 앱 로그 통로를 허용 목록으로 고정한다. 문자열 값을 받는 통로가 하나라도 더해지면
+#     아이디 · 암호를 넘겨도 컴파일이 통과하므로, 통로의 모양을 센다.
+#     - AppLog.swift 의 func 는 result 하나(static · 자유 함수 · 접근 수식어 무관)이고 인자는 StaticString · HostName? · LogCode 다
+#     - LogCode 의 생성자는 정해진 넷(접근 수식어 포함해 그대로)이고 text 는 let 이다
+#     - Sources 어디에도 AppLog · LogCode 의 extension 이 없다
+#     - Logger 는 AppLog.swift 에 한 번, os_log · NSLog 는 0번이고 AppLog.swift 밖에서는 셋 다 쓰지 않는다
+#     - AppLog.result 호출의 host 인자는 nil 이나 이미 정규화된 변수 host 뿐이다(여러 줄 호출 포함)
+APPLOG="$SOURCES/Nook/AppLog.swift"
+FUNCS="$(grep -cE '(^|[^A-Za-z_])func[[:space:]]' "$APPLOG" || true)"
+INITS="$(grep -E '^[[:space:]]*([a-z]+[[:space:]]+)*init[?!]?[[:space:]]*\(' "$APPLOG" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ \{.*$//' | sort | tr '\n' '|')"
+EXPECTED_INITS='init(_ outcome: KeyTyper.Outcome)|init(error: Error)|init(status: OSStatus)|init(stringLiteral value: StaticString)|'
+EXTENSIONS="$(grep -rnE --include='*.swift' 'extension[[:space:]]+(AppLog|LogCode)\b' "$SOURCES" || true)"
+LOGGER_IN="$(grep -cE '\bLogger[[:space:]]*\(' "$APPLOG" || true)"
+RAW_IN="$(grep -cE '\b(os_log|NSLog)[[:space:]]*\(' "$APPLOG" || true)"
+OUTSIDE="$(grep -rnE --include='*.swift' '\bLogger[[:space:]]*\(|\bos_log[[:space:]]*\(|\bNSLog[[:space:]]*\(' "$SOURCES" | grep -v '/AppLog.swift:' || true)"
+CALLS_TOTAL="$(cat "$SOURCES"/Nook/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(/g; print $n')"
+CALLS_OK="$(cat "$SOURCES"/Nook/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(\s*"[^"]*"\s*,\s*host:\s*(?:nil|host)\s*,/g; print $n')"
+if [ "$FUNCS" = "1" ] \
+  && grep -Eq 'static func result\(_ action: StaticString, host: HostName\?, code: LogCode\)' "$APPLOG" \
+  && [ "$INITS" = "$EXPECTED_INITS" ] \
+  && grep -Eq '^[[:space:]]*let text: String' "$APPLOG" && ! grep -Eq '\bvar text\b' "$APPLOG" \
+  && ! grep -q 'ExpressibleByStringInterpolation' "$APPLOG" \
+  && [ -z "$EXTENSIONS" ] && [ "$LOGGER_IN" = "1" ] && [ "$RAW_IN" = "0" ] && [ -z "$OUTSIDE" ] \
+  && [ "$CALLS_TOTAL" -gt 0 ] && [ "$CALLS_TOTAL" = "$CALLS_OK" ]; then
+  ok "앱 로그 통로가 허용 목록과 같음"
+else
+  fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL"; echo "$EXTENSIONS$OUTSIDE"
+fi
+
+# 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
+#    입구는 허용 목록 둘이다: 생성한 새 암호(copyNewPassword) · 선택 창에서 고른 금고 항목의 칸(copyField).
+#    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
+CLIP="$SOURCES/Nook/SecretClipboard.swift"
+PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -v '/Nook/SecretClipboard.swift$' || true)"
+CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CLIP" 2>/dev/null || true)"
+# 문자열을 받는 함수는 private 이어야 한다. 화면에 입력 중인 값(String)을 넘길 길이 없게 한다.
+CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
+# private 이 아닌 함수의 시그니처가 허용 목록과 같아야 한다. 입구가 하나 더 생기면 여기서 걸린다.
+CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 's/^[[:space:]]+//; s/[[:space:]]*\{.*$//' | sort | tr '\n' '|')"
+EXPECTED_CLIP_ENTRIES='static func copyField(_ field: VaultItem.Field)|static func copyNewPassword(rule: PasswordRule) -> String|'
+if [ -z "$PASTEBOARD" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
+  && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
+  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
+  ok "클립보드는 허용한 두 입구만 (새 암호 · 금고 칸, 숨김 표시 · 지움 · 읽기 없음)"
+else
+  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN"
+fi
+
+# 6. 버전 원천은 VERSION 하나다. X.Y.Z 형식이고, CHANGELOG 맨 위 항목과 빌드한 번들의 버전이 같다.
+VER="$(tr -d '[:space:]' < "$PKG/VERSION" 2>/dev/null || true)"
+TOP="$(grep -m1 -E '^## [0-9]+\.[0-9]+\.[0-9]+ ' "$PKG/CHANGELOG.md" 2>/dev/null | awk '{print $2}')"
+BUNDLE_VER="$( [ -f "$APP/Contents/Info.plist" ] && /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+if [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$TOP" = "$VER" ] && [ "$BUNDLE_VER" = "$VER" ]; then
+  ok "버전 $VER (VERSION · CHANGELOG · 번들 일치)"
+else
+  fail "버전 불일치: VERSION=$VER CHANGELOG=$TOP 번들=$BUNDLE_VER"
+fi
+
+# 7. 스크립트 문법과 업데이트 스크립트(update.sh, #1470). 터미널 창으로 열던 update.command 는 없어야 한다.
+SYNTAX_ERRORS=""
+for script in "$PKG"/scripts/*.sh; do
+  bash -n "$script" 2>/dev/null || SYNTAX_ERRORS="$SYNTAX_ERRORS $(basename "$script")"
+done
+if [ -z "$SYNTAX_ERRORS" ] && [ -f "$PKG/scripts/update.sh" ] && [ ! -e "$PKG/scripts/update.command" ]; then
+  ok "스크립트 문법 · 업데이트 스크립트 update.sh"
+else
+  fail "스크립트 문법 오류:${SYNTAX_ERRORS:- 없음} · update.sh $( [ -f "$PKG/scripts/update.sh" ] && echo 있음 || echo 없음) · update.command $( [ -e "$PKG/scripts/update.command" ] && echo 남음 || echo 없음)"
+fi
+
+# 8. 자식 프로세스는 실행기 파일 한 곳만 띄운다 (#1468). 자식은 앱의 손쉬운 사용 권한을 물려받으므로
+#    업데이트는 launchd 작업이 실행하고(11 · 12, #1470), 에이전트의 허용된 명령만 실행기가 띄운다.
+#    실행기 밖(앱 · 명령줄 도구 · 다른 NookCore 파일)에 프로세스 생성이 하나라도 있으면 실패, 실행기에 Process 가 없어도 실패다.
+RUNNER="$SOURCES/NookCore/ChildProcessRunner.swift"
+SPAWN_PATTERN='\bposix_spawn|\bProcess[[:space:]]*(\(|\.[[:space:]]*(run|launchedProcess)\b)|\bNSTask\b|\bfork[[:space:]]*\(|\bexec[lv]p?e?[[:space:]]*\(|(^|[^.A-Za-z_])system[[:space:]]*\('
+SPAWN="$(grep -rnE --include='*.swift' "$SPAWN_PATTERN" "$SOURCES" | grep -v '/NookCore/ChildProcessRunner.swift:' || true)"
+RUNNER_SPAWNS="$(grep -cE "$SPAWN_PATTERN" "$RUNNER" 2>/dev/null || true)"
+if [ -z "$SPAWN" ] && [ "${RUNNER_SPAWNS:-0}" -ge 1 ]; then
+  ok "실행기 파일 한 곳만 자식 프로세스를 띄움"
+else
+  fail "실행기 밖 자식 프로세스 생성(또는 실행기 없음: $RUNNER_SPAWNS):"; echo "$SPAWN"
+fi
+
+# 9. 빌드 산출물(번들 · 컴파일 캐시)의 기본 자리는 플러그인 설치본 밖이다. 업데이트의 출처 대조가 설치본 안 산출물을 보지 않기 때문이다.
+#    swift build 호출(앱 · 명령줄 도구 · 경로 조회)은 모두 같은 컴파일 캐시 자리를 쓴다.
+BUILD_SH="$ROOT/apps/nook/scripts/build.sh"
+SWIFT_BUILDS="$(grep -cE '^[^#]*swift build' "$BUILD_SH")"
+if grep -qF 'DIST="${NOOK_DIST:-$HOME/Library/Caches/Nook/dist}"' "$BUILD_SH" \
+  && [ "$SWIFT_BUILDS" -ge 2 ] && [ "$(grep -cE '^[^#]*swift build.*--scratch-path "\$SCRATCH"' "$BUILD_SH")" -eq "$SWIFT_BUILDS" ]; then
+  ok "빌드 산출물 기본 자리가 설치본 밖"
+else
+  fail "build.sh 의 번들 · 컴파일 캐시 기본 자리가 설치본 밖이 아니다"
+fi
+
+# 10. 에이전트 XPC 리스너는 AgentListener.swift 한 곳에서만 만들고, 연결 서명 요건을 건 뒤에 연다 (ADR-0053 실측 3, #1468).
+#     요건을 만들 수 없으면(애드혹) 열지 않는 분기가 있어야 한다.
+AGENT_LISTENER="$SOURCES/Nook/AgentListener.swift"
+LISTENERS="$(grep -rnE --include='*.swift' 'NSXPCListener[[:space:]]*\(' "$SOURCES" | grep -v '/Nook/AgentListener.swift:' || true)"
+if [ -z "$LISTENERS" ] && [ -f "$AGENT_LISTENER" ] \
+  && grep -q 'listener.setConnectionCodeSigningRequirement(requirement)' "$AGENT_LISTENER" \
+  && grep -q 'guard let requirement = AgentWire.signingRequirement' "$AGENT_LISTENER"; then
+  ok "에이전트 XPC 리스너는 서명 요건을 건 한 곳에서만 연다"
+else
+  fail "에이전트 XPC 리스너가 서명 요건 없이 열리거나 다른 곳에 있다:"; echo "$LISTENERS"
+fi
+
+# 11. 앱은 설치 명령 · 터미널을 띄우지 않고 트리거 파일에 요청만 쓴다 (#1470).
+#     주석 줄을 뺀 앱 소스에 터미널 · 다른 앱으로 파일 열기 · 스크립트 실행 · launchctl · 설치 스크립트 이름이 없어야 하고,
+#     업데이트 실행기는 UpdateTrigger 로 요청을 쓴다. 프로세스 생성은 8 이 따로 본다.
+LAUNCH_PATTERN='withApplicationAt|openApplication|com\.apple\.Terminal|NSAppleScript|OSAScript|launchctl|open\(URL\(fileURLWithPath|install\.sh|update\.(sh|command)|/scripts/'
+LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -z "$LAUNCHES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/Nook/AppUpdater.swift" 2>/dev/null; then
+  ok "앱은 설치 명령 · 터미널을 띄우지 않고 업데이트 작업을 깨우기만 함"
+else
+  fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES"
+fi
+
+# 12. 업데이트 작업 (#1470). install.sh 대신 가짜 명령(NOOK_UPDATE_INSTALL)으로 업데이트 스크립트를 실제로 돌린다.
+#     HOME 을 임시 폴더로 바꿔 실제 설정 폴더 · 플러그인 캐시를 건드리지 않는다.
+#     - 성공: 트리거를 지우고, 설치 명령이 도는 동안 상태가 running, 끝나면 succeeded 이고 소스 경로 · 작업 표시가 넘어간다
+#     - 실패: 설치 명령의 종료 코드로 failed
+#     - 캐시 밖 경로: 설치 명령을 실행하지 않고 failed(outside-plugin-cache)
+#     - 트리거 없음(지운 변경으로 다시 뜸): 상태를 건드리지 않는다
+#     install.sh 의 작업 등록은 트리거를 보고(WatchPaths) 로그로 내보내며 RunAtLoad · KeepAlive 가 없고, 작업 안에서는 자기 등록을 내리지 않는다.
+UPDATE_SH="$PKG/scripts/update.sh"
+FAKE_HOME="$(cd "$DIST" && pwd -P)/home"
+SUPPORT_DIR="$FAKE_HOME/Library/Application Support/Nook"
+FAKE_SOURCE="$FAKE_HOME/.claude/plugins/cache/ops-agent/ops-agent/10.12.0/apps/nook"
+OUTSIDE_SOURCE="$FAKE_HOME/git-project/ops-agent/apps/nook"
+mkdir -p "$SUPPORT_DIR" "$FAKE_SOURCE/scripts" "$OUTSIDE_SOURCE/scripts"
+FAKE_OK="$DIST/fake-install-ok"; FAKE_FAIL="$DIST/fake-install-fail"; SEEN="$DIST/fake-install-seen"
+cat > "$FAKE_OK" <<FAKE
+#!/usr/bin/env bash
+{ echo "source=\$1"; echo "job=\${NOOK_UPDATE_JOB:-}"; [ -e "$SUPPORT_DIR/update-request" ] && echo trigger=present || echo trigger=absent
+  cat "$SUPPORT_DIR/update-status.json"; } > "$SEEN"
+exit 0
+FAKE
+printf '#!/usr/bin/env bash\necho ran > "%s"\nexit 3\n' "$SEEN" > "$FAKE_FAIL"
+chmod +x "$FAKE_OK" "$FAKE_FAIL"
+request() {  # request <소스>
+  printf '{"requestedAt":"2027-01-15T08:00:00Z","source":"%s","version":"0.12.0"}' "$1" > "$SUPPORT_DIR/update-request"
+}
+run_update() {  # run_update <가짜 설치 명령>
+  rm -f "$SEEN"
+  HOME="$FAKE_HOME" NOOK_UPDATE_INSTALL="$1" bash "$UPDATE_SH" >>"$DIST/update.out" 2>&1
+}
+status_has() { grep -q "$1" "$SUPPORT_DIR/update-status.json" 2>/dev/null; }
+UPDATE_FAILS=""
+request "$FAKE_SOURCE"; run_update "$FAKE_OK"
+grep -qx "source=$FAKE_SOURCE" "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:소스"
+grep -qx 'job=1' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:작업표시"
+grep -qx 'trigger=absent' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:트리거남음"
+grep -q '"state":"running"' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:running없음"
+{ status_has '"state":"succeeded"' && status_has '"request":"2027-01-15T08:00:00Z"' && status_has '"exitCode":0' \
+  && status_has "\"log\":\"$FAKE_HOME/Library/Logs/Nook/update.log\""; } || UPDATE_FAILS="$UPDATE_FAILS 성공:상태"
+[ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] || UPDATE_FAILS="$UPDATE_FAILS 성공:뒷정리"
+request "$FAKE_SOURCE"; run_update "$FAKE_FAIL"
+{ status_has '"state":"failed"' && status_has '"exitCode":3' && status_has '"reason":"install-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 실패:상태"
+request "$OUTSIDE_SOURCE"; run_update "$FAKE_OK"
+{ [ ! -e "$SEEN" ] && status_has '"reason":"outside-plugin-cache"'; } || UPDATE_FAILS="$UPDATE_FAILS 캐시밖"
+BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
+{ [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"
+INSTALL_SH="$PKG/scripts/install.sh"
+UPDATE_PLIST_BODY="$(sed -n '/<<UPDATE_PLIST$/,/^UPDATE_PLIST$/p' "$INSTALL_SH")"
+for key in WatchPaths '$UPDATE_TRIGGER' LimitLoadToSessionType StandardOutPath StandardErrorPath '$UPDATE_SCRIPT'; do
+  grep -qF "$key" <<<"$UPDATE_PLIST_BODY" || UPDATE_FAILS="$UPDATE_FAILS 등록:$key"
+done
+grep -qE 'RunAtLoad|KeepAlive' <<<"$UPDATE_PLIST_BODY" && UPDATE_FAILS="$UPDATE_FAILS 등록:RunAtLoad·KeepAlive"
+grep -q 'if \[ "${NOOK_UPDATE_JOB:-}" = 1 \]; then' "$INSTALL_SH" || UPDATE_FAILS="$UPDATE_FAILS 등록:작업안분기"
+if [ -z "$UPDATE_FAILS" ]; then
+  ok "업데이트 작업: 트리거 지움 · running → succeeded/failed · 캐시 밖 거부 · 재발화 무시 · 등록 모양"
+else
+  fail "업데이트 작업:$UPDATE_FAILS"; tail -5 "$DIST/update.out" 2>/dev/null
+fi
+
+# 13. 화면 디자인 (#1474). 화면 코드(Sources/Nook 중 Design/ 밖)는 여백 · 간격 · 모서리 · 글꼴 크기를 토큰 이름으로만 쓴다.
+#     숫자를 직접 쓰면 화면마다 값이 어긋나도 컴파일 · 테스트에 신호가 없다. 주석 줄은 보지 않는다.
+#     프레임 치수(윈도우 폭 · 목록 최대 높이 · 점 크기)는 화면 고유 레이아웃이라 보지 않는다(README 「화면 디자인」).
+#     카드 재질(SwiftUI 재질)은 Design/GlassCard.swift 한 곳에만 있고, 시스템 유리 효과(glassEffect)는 어디에도 쓰지 않는다
+#     (내용 카드에 걸면 크기가 바뀔 때 배경이 사라지고 뒤 글자가 비쳤다, #1474).
+APP_UI="$SOURCES/Nook"
+RAW_NUMBER='\.padding\([^)]*[0-9]|spacing:[[:space:]]*[0-9]|[Rr]adius:[[:space:]]*[0-9]|size:[[:space:]]*[0-9]|NSEdgeInsets\([^)]*[0-9]'
+RAW_NUMBERS="$(grep -rnE --include='*.swift' "$RAW_NUMBER" "$APP_UI" | grep -v "^$APP_UI/Design/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+GLASS='\.glassEffect[[:space:]]*\(|\.(ultraThin|thin|regular|thick|ultraThick|bar)Material\b'
+GLASS_OUTSIDE="$(grep -rnE --include='*.swift' "$GLASS" "$APP_UI" | grep -v "^$APP_UI/Design/GlassCard.swift:" || true)"
+GLASS_EFFECT="$(grep -rnE --include='*.swift' '\.glassEffect[[:space:]]*\(' "$APP_UI" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -f "$APP_UI/Design/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS_OUTSIDE" ] && [ -z "$GLASS_EFFECT" ]; then
+  ok "화면 코드는 토큰 이름만 쓰고 재질은 카드 부품 한 곳, 시스템 유리 효과 없음"
+else
+  fail "화면 코드에 숫자 직접 사용 또는 카드 밖 유리 효과:"; echo "$RAW_NUMBERS$GLASS_OUTSIDE$GLASS_EFFECT"
+fi
+
+echo "---"
+echo "PASS=$PASS FAIL=$FAIL"
+[ "$FAIL" -eq 0 ]
