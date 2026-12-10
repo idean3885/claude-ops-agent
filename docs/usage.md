@@ -36,7 +36,7 @@ claude plugin update ops-agent@ops-agent
 | SessionStart | git identity 를 provider 기준으로 설정 | 자동 적용 |
 | SessionStart | 작성 규칙을 `~/.claude/ops-agent/style-rules/` 로 미러 | 자동 적용 |
 | SessionStart | 시범 적용 규칙 주입 (`~/.claude/ops-agent/trials.local.json`, 세션 1회, 디렉토리 무관). 지표도 원인도 없는 시범은 주입하지 않고 「시범 미등록」 한 줄로 알림 | 자동 적용 |
-| SessionStart | 경로 요약 한 줄: 최근 7일 공유 표면 쓰기 경유 · 누락 · 판정 불가, 레슨 원인 「경로」, 플로우 진입 누락 ([hooks-config](hooks-config.md#세션-시작-경로-요약)) | 알림 |
+| SessionStart | 경로 요약 한 줄: 최근 7일 공유 표면 쓰기 경유 · 누락 · 판정 불가, 플로우 진입 누락 ([hooks-config](hooks-config.md#세션-시작-경로-요약)) | 알림 |
 | PreToolUse | 대외비 키워드가 공개 표면으로 전송되는 명령 | **실행 전 차단** |
 | PreToolUse | 커밋·PR·이슈 본문의 구현 세부 서술 | **실행 전 차단** |
 | PreToolUse | 커밋 메시지 · PR 제목 · 본문 · 코멘트에서 한글과 붙은 한자 | **실행 전 차단** |
@@ -106,7 +106,6 @@ flowchart LR
 | `/zero-base-review` | 맥락 없는 판단 모델 에이전트가 원천과 대조해 심각도(차단 · 권장 · 사소)를 붙인 지적만 낸다. 차단 0건까지 최대 3회. 연속 두 회차에서 차단이 줄지 않으면 멈춰 보고한다. 모든 작업이 끝난 뒤 사용자가 전체 조사로 부른다. 지적을 결함과 미결로 나눈다. | "제로베이스 검토", "제로베이스 체크" |
 | `/planning-sync` | 기획 최신화. 기획을 다시 읽어 스냅샷과 지문으로 증분 비교하고, 디프 드래프트에서 설계 · 기능 변경이 나오면 이슈로 올림 (기획은 읽기만). 부르지 않아도 기획 도메인의 설계 · 구현 착수와 화면 근거 답변 직전에 그 도메인만 돈다. | "기획 최신화", "기획 업데이트 확인" |
 | `/backlog-refinement` | 이슈 정리. 열린 이슈를 최신 main 기준으로 다시 판별해 반영된 것은 닫고, 판단이 필요 없는 것은 세션 묶음으로 고치고, 사람 판단 항목은 전문가 토론 결론과 플랜으로 한 번에 컨펌받는다. 실행마다 결과 한 줄을 남긴다. | "이슈 정리", "열린 이슈 정리", "백로그 정리" |
-| `/learn` | 세션 교정에서 사실·절차·취향만 골라 승격 ([레슨런 자산화](lessons.md)) | "learn", "레슨런", "레슨 정리", "교훈" |
 | `/re-pitch` | 전달되지 않은 답변을 다시 던진다 (요약이 아니라 재설명) | "무슨 말인지 모르겠다", "안 와닿는다", "다시 설명" |
 | `/infra-experiment` | 클라우드 구성을 만들고 부하를 올려 한계를 관측한 뒤 철거 | "부하 테스트", "인프라 검토", "인프라 설계", "샌드박스" |
 | `/cluster-check` | 살아 있는 클러스터를 조회해 판정하고 보고 (읽기만) | "클러스터 점검", "쿠베 체크", "파드 상태", "장애 조사" |
@@ -139,7 +138,6 @@ flowchart LR
 | 쌓아 둔 참조부터 보기 | "○○ 연동 작업 전에 참조 자산부터 찾아 주세요" | `/flow` 시작의 참조 자산 검색 ([PARA 참조 자산 배치](../templates/para/README.md)) |
 | 파악한 결과 남기기 | "오늘 파악한 ○○ 구조를 참조 자산으로 정리해 주세요", "○○ 연동 지식 보완" | 파악을 마친 세션의 등재. 같은 대상 파일이 있으면 갱신 |
 | 이슈로 시작하기 | "이거 이슈 만들어서 진행해 주세요" | `/flow` |
-| 세션 교정 남기기 | "레슨 정리" | `/learn` |
 | 기획 다시 읽기 | "○○ 기획 최신화" | `/planning-sync` |
 
 "○○" 자리에 환경 · 시스템 이름을 넣습니다. 참조 자산은 그 이름으로 찾습니다.
@@ -170,8 +168,6 @@ flowchart LR
 | `scripts/selftest-worktree-cleanup.sh` | 워크트리 정리의 안전장치(dirty 거부 · 정규 clone 보존 · bare clone 삭제) 자체 점검, 실제 git | [worktree.md](worktree.md) |
 | `scripts/devtools-allow.py` | DevTools MCP 허용 URL 추가(`scheme://호스트[:포트][/경로]` 형식 밖이거나 호스트가 고정되지 않은 패턴, node 의 URLPattern 이 못 만들거나 다르게 해석하는 패턴은 거부) · 격리 맞춤(고정 프로필 · 격리 끄기 인자를 걷음) · http 패턴이면 https 자동 전환을 끄는 인자 추가 · 끝이 `/` 인 패턴(셸이 `*` 를 지운 것) 거부 · 대화창에 친 한 줄은 사용자 입력 훅이 실행 · `--check` 로 격리가 아닌 등록 · https 자동 전환을 다 끄지 않은 http 등록 점검 · 패턴을 더하면 그 패턴만 걷는 복구 명령 출력 · `--remove` 로 작업 뒤 복구(마지막 패턴은 걷지 않음) (공식 CLI 로 같은 범위에 다시 등록, 실행 · 다시 연결은 사용자) | [working-principles.md](working-principles.md) |
 | `scripts/selftest-devtools-allow.py` | devtools-allow.py 자체 점검 (가짜 설정 · 가짜 CLI). node 의 URLPattern 필요(스크립트 판정과 대조 · node 없음 경로 점검) | [working-principles.md](working-principles.md) |
-| `scripts/usage-log.py` | 모델 사용량을 쓰는 작업의 비용 수집 · 역산. `install` · `uninstall` 로 상태줄 래퍼(`scripts/usage-statusline.sh`)를 켜고 끄며, `estimate` 가 윈도우별 한도 대비 % · 토큰 · 달러와 레슨런 몫을 낸다. | [hooks-config.md](hooks-config.md#사용량-지표) |
-| `scripts/selftest-usage-log.py` | 상태줄 래퍼 출력 보존 · 기록 실패 무시 · 변경 없을 때 · 설치 멱등 · 트랜스크립트 집계 · 단가 대조 · 역산 자체 점검 | [hooks-config.md](hooks-config.md#사용량-지표) |
 | `scripts/terms.py` | 표준 용어 목록 검사(문장 시험 예문) · 세션 교정 줄 수집 · 정답률 집계(제거 후보) | [terms.md](../config/style-rules/base/terms.md) |
 | `scripts/selftest-terms.py` | terms.py 자체 점검 | [terms.md](../config/style-rules/base/terms.md) |
 | `scripts/selftest-transcribe-cleanup.py` | transcribe 교정(대응표 치환 · 원문 보존 · 덮어쓰기 거부) 자체 점검 | [transcribe](../skills/transcribe/SKILL.md) |

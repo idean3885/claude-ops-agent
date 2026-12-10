@@ -387,7 +387,7 @@ const VALUE_FLAGS = new Set([
 ]);
 
 let truncationNotice = '';
-// 통과하는 호출에 붙이는 조치 한 줄 (도구 경계 로드, docs/lessons.md 「도구 경계에서 로드한다」).
+// 통과하는 호출에 붙이는 조치 한 줄 (도구 경계 로드, docs/hooks-config.md 「도구 경계에서 로드한다」).
 let passNotice = '';
 const ROADMAP_NOTICE = '[ops-agent 이슈 생성 · 알림] 진행 중인 로드맵 이슈에 담을 일이면 새 이슈가 아니라 그 이슈의 항목(체크박스)으로 더한다. 원칙: docs/working-principles.md 「이슈는 그 이슈만으로 착수된다」';
 const ISSUE_ADAPTER_CREATE_RE = /\bgh-issue\.sh\s+create\b/;
@@ -633,7 +633,7 @@ if (!DISABLE) {
       }
     }
     // DB 클라이언트 경계: 클라이언트 실행 · 그 실행을 담은 스크립트 작성 직전에 소비 환경의 접속 자산을 가리킨다 (#1197).
-    // 주입까지다. 막지 않고, 뒤 가드의 판정도 바꾸지 않는다 (docs/lessons.md 「도구 경계에서 로드한다」).
+    // 주입까지다. 막지 않고, 뒤 가드의 판정도 바꾸지 않는다 (docs/hooks-config.md 「도구 경계에서 로드한다」).
     if (!DB_CLIENT_NOTICE_DISABLE) {
       const dbNotice = dbClientNotice(hookInput.tool_name || '', hookInput.tool_input);
       if (dbNotice) passNotice = (passNotice ? passNotice + '\n' : '') + dbNotice;

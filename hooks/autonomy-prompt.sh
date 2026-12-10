@@ -28,7 +28,7 @@ fi
 
 [[ -n "$MATCHED" ]] || exit 0
 
-# 세션 식별자는 발동한 턴에만 뽑는다 (#1154). 지표를 그 세션의 정답률과 잇는 열쇠이고, 영숫자 · - · _ 밖은 걷는다
+# 세션 식별자는 발동한 턴에만 뽑는다 (#1154). 지표를 그 세션의 기록과 잇는 열쇠이고, 영숫자 · - · _ 밖은 걷는다
 SESSION_ID=$(printf '%s' "$INPUT" | python3 -c 'import json,re,sys
 try:
     print(re.sub(r"[^A-Za-z0-9_-]", "", str(json.load(sys.stdin).get("session_id") or "")))

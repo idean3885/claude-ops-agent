@@ -1,6 +1,6 @@
 # ADR-0050: 레슨 재료는 모든 세션에서 토큰 없이 수집하고, 판정은 상한 안에서 최근 세션부터 돌린다
 
-- 상태: accepted
+- 상태: superseded by [ADR-0053](0053-lesson-path-retired-session-wrap-is-issue-cleanup.md) (레슨런 경로 폐기, 2026-12-10)
 - 일시: 2026-11-27
 - 관련: #1289, [ADR-0037](0037-lessons-judged-off-work-time-measured-by-accuracy.md)(작업 시간 밖 판정 · 정답률), [ADR-0047](0047-lesson-approval-opens-at-session-wrap-with-caps.md)(결정 4 의 만료 기점을 대체)
 
