@@ -436,7 +436,7 @@ function assembleGlobalClaudeMd() {
 // 시범이라도 호출형이 아니라 상시형이다. 사용자가 「확인」을 부르지 않는다.
 // 지표: jsonl 의 groupBy 필드 값별 줄 수, 또는 ratio [분자 필드, 분모 필드] 의 합 비율 (#1154).
 // since 가 없으면 trial 의 started 이후 ts 만 집계한다.
-// 지표도 원인(cause)도 없는 시범은 주입하지 않고 블록 끝 한 줄로 이름만 알린다 (ADR-0043 결정 4).
+// 지표가 없는 시범은 주입하지 않고 블록 끝 한 줄로 이름만 알린다 (ADR-0043 결정 4, #1477 로 원인 갈래 제거).
 // 파일 없음 · 형식 오류는 조용히 건너뛴다 (세션 시작을 막지 않는다).
 const METRIC_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -473,7 +473,6 @@ const isRatio = m => Array.isArray(m.ratio) && m.ratio.length === 2 && m.ratio.e
 // source · groupBy 는 비지 않은 문자열, ratio 는 필드 이름 둘이어야 유효하다. 다른 타입은 집계가 조용히 「기록 없음」이 된다
 const nonEmptyString = v => typeof v === 'string' && v.length > 0;
 const isValidMetric = m => !!(m && nonEmptyString(m.source) && (nonEmptyString(m.groupBy) || isRatio(m)));
-const TRIAL_CAUSES = { content: '내용', level: '수준', path: '경로' };
 
 function buildMetricText(m, started) {
   try {
@@ -550,8 +549,8 @@ function buildTrialsContext() {
     if (!existsSync(path)) return '';
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
     const live = (parsed.trials || []).filter(t => t && t.name && !t.ended);
-    // 지표도 원인도 없는 시범은 어시스턴트가 스스로 적는 기록에만 기대 판정 근거가 없다. 적용하지 않고 이름만 알린다
-    const registered = t => Object.hasOwn(TRIAL_CAUSES, t.cause) || (Array.isArray(t.metrics) && t.metrics.some(isValidMetric));
+    // 지표가 없는 시범은 어시스턴트가 스스로 적는 기록에만 기대 판정 근거가 없다. 적용하지 않고 이름만 알린다
+    const registered = t => Array.isArray(t.metrics) && t.metrics.some(isValidMetric);
     const active = live.filter(registered);
     const unregistered = live.filter(t => !registered(t)).map(t => t.name);
     if (live.length === 0) return '';
@@ -563,7 +562,6 @@ function buildTrialsContext() {
       if (t.review) lines.push(`  검토 조건: ${t.review}`);
       // 지표 · 기준 · 판정일: trial 당 최대 4줄
       const metricTexts = (Array.isArray(t.metrics) ? t.metrics : []).map(m => buildMetricText(m, t.started)).filter(Boolean);
-      const hasCause = Object.hasOwn(TRIAL_CAUSES, t.cause);
       if (metricTexts.length) lines.push(`  지표: ${metricTexts.join(' / ')}`);
       const criteria = (Array.isArray(t.criteria) ? t.criteria : []).filter(c => typeof c === 'string' && c);
       if (criteria.length) lines.push(`  기준: ${criteria.join(' / ')}`);
@@ -574,18 +572,10 @@ function buildTrialsContext() {
           lines.push('  판정일 도래: 기준과 지표를 대조해 정식 도입 · 폐기 · 재검토를 사용자에게 묻는다');
         }
       }
-      if (hasCause) {
-        const causeName = TRIAL_CAUSES[t.cause];
-        lines.push(`  효과: 원인 「${causeName}」 정답률을 시작일 전 기준선과 비교 (scripts/lessons-judge.py report --split ${t.started || '<시작일>'})`);
-      }
-      // why: 판정은 원인별 정답률만 낸다. 검토 조건이 log 관찰 항목을 정한 시범은 cause 가 있어도 마무리에서 log 에 적는다 (#1170)
-      const observes = typeof t.review === 'string' && /log\s*에/.test(t.review);
-      if (!hasCause || observes) {
-        lines.push(`  산출물·관찰은 ${path} 의 log 에 한 줄씩 더한다`);
-      }
+      lines.push(`  산출물·관찰은 ${path} 의 log 에 한 줄씩 더한다`);
     }
     if (unregistered.length) {
-      lines.push(`[시범 미등록] ${unregistered.join(' · ')}: metrics 또는 cause 가 없어 적용하지 않는다 (docs/hooks-config.md 「시범 적용」)`);
+      lines.push(`[시범 미등록] ${unregistered.join(' · ')}: metrics 가 없어 적용하지 않는다 (docs/hooks-config.md 「시범 적용」)`);
     }
     return lines.join('\n');
   } catch {
@@ -595,8 +585,8 @@ function buildTrialsContext() {
 
 // --- 경로 요약 (#1154, ADR-0043 결정 5) ---
 // 불렀어야 할 스킬 · 전문가를 거쳤는지를 세션마다 한 줄로 보인다. 원천은 기계 기록 셋이고 모두 최근 7일이다.
-// 공유 표면 쓰기 경유(pre-tool-use 전문가 경유 지표) · 레슨 원인 「경로」(정답률 판정, 세션 시각 기준 · 세션마다 마지막 판정)
-// · 플로우 진입 누락(커밋 · push. PR 생성 누락은 차단된다). 원천이 없는 항목은 빼고, 셋 다 없으면 줄을 내지 않는다.
+// 공유 표면 쓰기 경유(pre-tool-use 전문가 경유 지표) · 플로우 진입 누락(커밋 · push. PR 생성 누락은 차단된다)
+// · 세션 묶음 위반. 원천이 없는 항목은 빼고, 모두 없으면 줄을 내지 않는다.
 const ROUTE_DAYS = 7;
 
 function readJsonRows(file) {
@@ -621,19 +611,6 @@ function buildRouteSummary() {
       const n = { via: 0, missed: 0, unknown: 0 };
       for (const row of routeFiles.flatMap(readJsonRows)) if (recent(row) && Object.hasOwn(n, row.verdict)) n[row.verdict]++;
       parts.push(`공유 표면 쓰기 경유 ${n.via} · 누락 ${n.missed} · 판정 불가 ${n.unknown}`);
-    }
-    const judgments = join(opsAgentGlobal, 'lessons', 'judgments.jsonl');
-    if (existsSync(judgments)) {
-      // 쉬었다 이어 쓴 세션은 다시 판정된다. 세션마다 마지막 판정만 세고, 기간은 처음 판정한 세션 시각으로 본다 (lessons-judge.py 와 같다)
-      const last = new Map();
-      for (const row of readJsonRows(judgments)) last.set(row.transcript, row);
-      let path = 0;
-      for (const row of last.values()) {
-        const at = Number(row.first_mtime || row.mtime) * 1000;
-        if (!(at >= cutoff)) continue;
-        path += (Array.isArray(row.corrections) ? row.corrections : []).filter(c => c && c.cause === 'path').length;
-      }
-      parts.push(`레슨 원인 「경로」 ${path}건`);
     }
     const flow = join(opsAgentGlobal, 'metrics', 'flow-entry.jsonl');
     if (existsSync(flow)) {
@@ -664,7 +641,7 @@ function buildAutoMemoryNotice() {
     const settings = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
     if (settings && settings.autoMemoryEnabled === false) return '';
   } catch { /* 읽을 수 없으면 꺼졌다고 확인할 수 없다. 알린다 */ }
-  return ['', `[자동 메모리 켜짐] ${join(homedir(), '.claude', 'settings.json')} 에 "autoMemoryEnabled": false 가 없다. 메모리에는 아무것도 남기지 않는다(교정은 사례 기록 · 이슈 · 레슨런으로 원천에). 끄도록 사용자에게 한 번 알린다.`].join('\n');
+  return ['', `[자동 메모리 켜짐] ${join(homedir(), '.claude', 'settings.json')} 에 "autoMemoryEnabled": false 가 없다. 메모리에는 아무것도 남기지 않는다(교정은 사례 기록 · 이슈 · 원천 문서로). 끄도록 사용자에게 한 번 알린다.`].join('\n');
 }
 
 // --- Sync marketplace metadata to latest remote (prevents stale version path) ---

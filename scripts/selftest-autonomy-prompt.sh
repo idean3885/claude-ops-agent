@@ -2,7 +2,7 @@
 # hooks/autonomy-prompt.sh 발동 조건 · 지표 셀프테스트 (#649 · #1154).
 #
 # 자율 위임 문장에서만 계획 · 권한 선취 절차를 주입한다.
-# 지표 줄에는 세션 식별자를 남겨 그 세션의 결과(정답률)와 잇는다.
+# 지표 줄에는 세션 식별자를 남겨 그 세션의 기록과 잇는다.
 #   bash scripts/selftest-autonomy-prompt.sh
 set -uo pipefail
 

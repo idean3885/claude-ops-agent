@@ -261,7 +261,7 @@ main ────────────────●─────
   ```bash
   bash scripts/selftest-session-wrap-prompt.sh
   ```
-- [ ] **`hooks/autonomy-prompt.sh` 를 고쳤으면 자체 점검을 실행한다.** 발동 조건이 넓어지면 위임이 아닌 턴에 절차가 끼어들고, 지표의 세션 식별자가 빠지면 발동한 세션의 결과(정답률)와 이을 수 없는데도 알려 주는 신호가 없다.
+- [ ] **`hooks/autonomy-prompt.sh` 를 고쳤으면 자체 점검을 실행한다.** 발동 조건이 넓어지면 위임이 아닌 턴에 절차가 끼어들고, 지표의 세션 식별자가 빠지면 발동한 세션의 기록과 이을 수 없는데도 알려 주는 신호가 없다.
   ```bash
   bash scripts/selftest-autonomy-prompt.sh
   ```
@@ -300,15 +300,6 @@ main ────────────────●─────
 - [ ] **`scripts/backlog-log.py` 를 고쳤으면 자체 점검을 실행한다.** 값 검사가 무너지면 처리 수가 정리 전 수를 넘는 줄이 쌓여 줄어든 비율이 틀린다.
   ```bash
   python3 scripts/selftest-backlog-log.py
-  ```
-- [ ] **`scripts/lessons-judge.py` 를 고쳤으면 자체 점검을 실행한다.** 판정은 작업 시간 밖에서 조용히 돌아 재귀 가드 · 대상 선정 · 고지 조건이 무너져도 신호가 없다.
-  ```bash
-  python3 scripts/selftest-lessons-judge.py
-  ```
-- [ ] **`scripts/usage-log.py` · `scripts/usage-statusline.sh` 를 고쳤으면 자체 점검을 실행한다.** 래퍼는 상태줄이 갱신될 때마다 돌아 출력이 깨지면 작업 화면이 깨지고, 기록 · 역산이 무너지면 판정 비용의 한도 몫이 신호 없이 틀린다.
-  ```bash
-  python3 scripts/selftest-usage-log.py
-  python3 scripts/selftest-lessons-judge.py
   ```
 - [ ] **`scripts/expert-format-check.mjs` 를 고쳤으면 자체 점검을 실행한다.** 전문가 반환의 표 형식 검사는 걸릴 때만 드러나, 판정이 무너지면 원천의 말을 건너뛴 낱말 판정과 요구사항을 채우지 못한 추천이 신호 없이 통과한다.
   ```bash

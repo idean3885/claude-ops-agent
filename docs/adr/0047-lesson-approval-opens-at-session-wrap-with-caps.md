@@ -1,6 +1,6 @@
 # ADR-0047: 레슨 승인 묶음은 세션 마무리 때 상한 안에서 열고, 올릴 것이 없는 대기는 기계가 닫는다
 
-- 상태: accepted
+- 상태: superseded by [ADR-0053](0053-lesson-path-retired-session-wrap-is-issue-cleanup.md) (레슨런 경로 폐기, 2026-12-10)
 - 일시: 2026-11-23
 - 관련: #1195, [ADR-0037](0037-lessons-judged-off-work-time-measured-by-accuracy.md)(결정 2 의 승인 시점 · 묶음 10건을 대체. 주 1회 고지는 보조로 남김), [ADR-0022](0022-lessons-keep-facts-procedures-tastes.md)(등재 조건), [ADR-0046](0046-claim-check-is-time-boxed-comparison.md)(시간 상한의 선례)
 

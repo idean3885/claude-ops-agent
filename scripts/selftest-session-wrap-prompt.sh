@@ -109,23 +109,15 @@ OUT=$(run_hook "세션 마무리" "sid-c")
 check "재료 파일이 있으면 그 경로를 낸다" grep -qF "컴팩트 재료: $HOME/.claude/state/compact/sid-c.md" <<<"$OUT"
 check "지표에 재료 유무를 남긴다" grep -q '"compact":true' "$HOME/.claude/ops-agent/metrics/session-wrap-prompt.jsonl"
 
-# 세션 식별자 (#1154): 문구 감지 지표를 그 세션의 결과(정답률)와 잇는다
+# 세션 식별자 (#1154): 문구 감지 지표를 그 세션의 기록과 잇는다
 check "지표에 세션 식별자를 남긴다" grep -q '"session":"sid-c"' "$HOME/.claude/ops-agent/metrics/session-wrap-prompt.jsonl"
 run_hook "세션 마무리" "../x" >/dev/null
 check "지표의 세션 식별자는 경로 문자를 걷는다" grep -q '"session":"x"' "$HOME/.claude/ops-agent/metrics/session-wrap-prompt.jsonl"
 
-# 레슨 승인 묶음 (ADR-0047): 올릴 대기가 있을 때만 한 줄을 낸다
-check "레슨 대기가 없으면 레슨 줄을 내지 않는다" test -z "$(grep '레슨 승인 대기' <<<"$OUT")"
-mkdir -p "$HOME/.claude/ops-agent/lessons"
-printf '{"ts":"%s","transcript":"t1","answers":3,"corrections":[{"answer":"A1","cause":"content","admit":"fact"}],"status":"pending"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$HOME/.claude/ops-agent/lessons/judgments.jsonl"
+# 필수 조치 (#1477): 레슨 승인 묶음 대신 이슈 정리 뒤 필수 조치를 안내한다
 OUT=$(run_hook "세션 마무리" "sid-l")
-check "레슨 대기가 있으면 승인 묶음 줄을 낸다" grep -q '레슨 승인 대기 1건' <<<"$OUT"
-
-BROKEN="$(mktemp -d)"; mkdir -p "$BROKEN/scripts"; printf 'raise SystemExit(3)\n' > "$BROKEN/scripts/lessons-judge.py"
-OUT=$(CLAUDE_PLUGIN_ROOT="$BROKEN" run_hook "세션 마무리" "sid-f"); RC=$?
-check "레슨 판정이 실패해도 마무리 안내는 나간다" grep -q '세션 마무리 감지' <<<"$OUT"
-check "레슨 판정이 실패해도 훅은 성공으로 끝난다" test "$RC" = 0
-rm -rf "$BROKEN"
+check "레슨 승인 줄을 내지 않는다" test -z "$(grep '레슨' <<<"$OUT")"
+check "이슈 정리 뒤 필수 조치를 안내한다" grep -q '필수 조치를 한 번에 한다: 용어 등재' <<<"$OUT"
 
 # 미커밋 잔여 (#1309): 설정한 워킹 카피의 미커밋 파일 중 이 세션 기록의 도구 입력에 경로가 나온 것만 한 줄로 낸다
 gitq() { git -c user.name=t -c user.email=t@example.invalid "$@"; }

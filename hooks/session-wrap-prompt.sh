@@ -47,12 +47,13 @@ mkdir -p "$(dirname "$METRICS_FILE")"
 # 압축 요약의 「마무리 때 할 것」과 함께 대상 출처로 가리킨다. 이슈 목록만 보이면 그 목록이 대상이 된다 (#1148)
 COMPACT=""
 [[ -n "$SESSION_ID" && -s "$HOME/.claude/state/compact/$SESSION_ID.md" ]] && COMPACT="$HOME/.claude/state/compact/$SESSION_ID.md"
-# 세션 식별자는 지표를 그 세션의 정답률과 잇는 열쇠다 (#1154, lessons-judge.py report --sessions-from)
+# 세션 식별자는 발동 지표를 그 세션의 기록과 잇는 열쇠다 (#1154)
 printf '{"ts":"%s","matched":"%s","compact":%s,"session":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$MATCHED" "$([[ -n "$COMPACT" ]] && echo true || echo false)" "$SESSION_ID" >>"$METRICS_FILE" 2>/dev/null || true
 
 cat <<EOF
 [세션 마무리 감지] 남은 일 없이 끝낸다. 절차는 $PLUGIN_ROOT/docs/working-principles.md 「세션 마무리는 남은 일 없이 끝낸다」를 읽고 따른다.
 단계: 1 대상 수집 → 2 잔여 처리 · 묶음 → 3 막힌 것의 자리 결정 → 4 판결(첫 줄 「세션 마무리 완료」 · 「세션 마무리 완료 · 남은 이슈는 사람 차례」 · 「세션 마무리 안 됨」)
+이슈 정리(1~4)를 확정한 뒤 필수 조치를 한 번에 한다: 용어 등재(필요하고 대외적으로 통하는 말은 표준 용어 목록, 사내 용어는 비공개 자리. 둘 다 확실하면 묻지 않고 등재하고 애매하면 버린다) · 본작업 중 미룬 비공개 자산 갱신. 본작업 중에는 하지 않는다.
 4 판결 전에 대상 이슈 · PR 의 열림 상태와 본문(기다리는 조건 · 푸는 사람)을 트래커에서 조회한다. 판결 기준과 닫힌 이슈의 미결 처리는 원칙 문서의 같은 절에 있다.
 1 대상 수집의 출처는 넷이고 모두 본다: 세션 인덱스(아래 이슈 목록) · 압축 요약에 적힌 「마무리 때 할 것」 · 컴팩트 재료 · 지금 대화. 이슈 목록은 최소 목록이지 대상 전체가 아니다.
 EOF
@@ -141,6 +142,3 @@ for repo, paths in dirty.items():
 PY
 fi
 
-# 레슨 승인 묶음: 올릴 대기가 있을 때만 한 줄. 판정 · 집계는 lessons-judge.py 가 하고 여기는 전달만 한다 (ADR-0047).
-# 실패해도 마무리 안내는 그대로 나간다.
-python3 "$PLUGIN_ROOT/scripts/lessons-judge.py" wrap 2>/dev/null || true
