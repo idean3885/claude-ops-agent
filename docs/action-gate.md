@@ -277,7 +277,8 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 | `git-default-push` | 기본 브랜치 직접 push. 저장소 유형 레포는 일반 push 를 판정하지 않는다. 강제 push 는 `git-force` 로 계속 막힌다 ([ADR-0049](adr/0049-default-branch-push-gate-follows-rollback.md)). |
 | `worktree-destructive` | `git reset --hard` · `clean`(`-n` · `--dry-run` 제외) · `branch -D` · `update-ref -d` · `restore` |
 | `access-emergency` | 접근 대상 허용 목록의 미등록 · 범위 밖 · 범위 미지정 조회. `all` 에 포함되지 않고, 이 갈래만 열면 기본 개방 시간이 15분입니다. 아래 「접근 대상 허용 목록」 |
-| `all` | 전부 (`access-emergency` 제외) |
+| `emergency` | 긴급 모드. 전문가 경유 게이트와 준비 완료 전환(`gh pr ready`) 가드만 건너뜁니다. 초안 생성 강제 · 대외비 · 인증정보 · 다른 갈래는 그대로 걸립니다. `all` · 환경변수 전체 허용에 포함되지 않습니다 (#1471) |
+| `all` | 전부 (`access-emergency` · `emergency` 제외) |
 
 갈래를 이 형태로 둔 판단입니다.
 

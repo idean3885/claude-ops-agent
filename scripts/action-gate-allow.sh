@@ -29,6 +29,7 @@
 #   git-default-push      기본 브랜치 직접 push
 #   worktree-destructive  git reset --hard · clean · branch -D · restore
 #   access-emergency      접근 대상 허용 목록의 미등록 · 범위 밖 조회 (all 에 포함되지 않음, 이 갈래만 열면 기본 15분)
+#   emergency             긴급 모드: 전문가 경유 게이트와 준비 완료 전환 가드만 건너뜀 (all 에 포함되지 않음, 대외비 · 인증 · 위 갈래는 그대로)
 #   all                   전부 (access-emergency 제외)
 #
 # 시간만으로 열면 열린 동안 승인 대상이 아니던 갈래까지 통과한다. 갈래를 함께 담는
@@ -53,6 +54,10 @@ warn_lost_scopes() {
     # all 은 긴급 조회 갈래를 담지 않는다 (#1327). 그 갈래만 잃는다
     if [ "${new_csv#*,access-emergency,}" = "$new_csv" ] && [ "${prev_scopes/access-emergency/}" != "$prev_scopes" ]; then
       echo "[action-gate-allow] 긴급 조회 갈래 access-emergency 는 all 에 포함되지 않아 닫힙니다. 함께 열려면 on all,access-emergency 형태로 실행하세요." >&2
+    fi
+    prev_items=",${prev_scopes},"
+    if [ "${new_csv#*,emergency,}" = "$new_csv" ] && [ "${prev_items#*,emergency,}" != "$prev_items" ]; then
+      echo "[action-gate-allow] 긴급 모드 갈래 emergency 는 all 에 포함되지 않아 닫힙니다. 함께 열려면 on all,emergency 형태로 실행하세요." >&2
     fi
     return 0
   fi
