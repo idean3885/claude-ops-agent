@@ -14,7 +14,6 @@
 | 한시 권한 | 되돌리기 어려운 행위 | 사용자가 권한을 연다 |
 | 최종 점검 통과 기록 | 통과 기록 없는 `gh pr merge` | `final-check.sh` 를 통과합니다. |
 | 플로우 진입 | 플로우 가이드를 읽지 않은 세션의 `gh pr create` · 이슈 시작(시작 어댑터 · 생성과 함께 시작) | 가이드를 읽습니다. 상세는 [hooks-config.md](hooks-config.md) 「플로우 진입 지표」 |
-| 초안 PR 가드 | 초안 플래그(`--draft` · `-d`) 없는 `gh pr create`, 어시스턴트의 준비 완료 전환(`gh pr ready` · GraphQL 전환. `--undo` 제외). 최상위 명령만 봅니다 (「한계」). | 초안으로 만듭니다. 전환은 작성자가 웹에서 하고, 리뷰 준비와 머지 준비는 초안 상태로 진행합니다 (#876 · #977). 드래프트 생략을 선언한 레포는 둘 다 통과합니다 (ADR-0044). |
 | 레포 허용 목록 | 사용자가 등록하지 않은 레포의 클론 · 읽기 · 쓰기, 읽기 전용 레포의 쓰기 | 사용자가 목록 파일에 등록합니다 (#969) |
 | 접근 대상 허용 목록 | 등록하지 않은 클러스터 · 원격 호스트 · DB 를 겨냥한 명령(조회 포함), 범위만 허용한 대상의 범위 밖 · 범위 미지정 조회 | 사용자가 목록 파일에 등록합니다. 긴급 조회는 사용자가 `access-emergency` 갈래를 엽니다 (#1327) |
 | 가드 해제 대입 차단 | 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하는 Bash 호출 | 대입을 뺍니다. 해제가 필요하면 사람이 세션 환경에서 켭니다 (#1142) |
@@ -277,7 +276,7 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 | `git-default-push` | 기본 브랜치 직접 push. 저장소 유형 레포는 일반 push 를 판정하지 않는다. 강제 push 는 `git-force` 로 계속 막힌다 ([ADR-0049](adr/0049-default-branch-push-gate-follows-rollback.md)). |
 | `worktree-destructive` | `git reset --hard` · `clean`(`-n` · `--dry-run` 제외) · `branch -D` · `update-ref -d` · `restore` |
 | `access-emergency` | 접근 대상 허용 목록의 미등록 · 범위 밖 · 범위 미지정 조회. `all` 에 포함되지 않고, 이 갈래만 열면 기본 개방 시간이 15분입니다. 아래 「접근 대상 허용 목록」 |
-| `emergency` | 긴급 모드. 전문가 경유 게이트와 준비 완료 전환(`gh pr ready`) 가드만 건너뜁니다. 초안 생성 강제 · 대외비 · 인증정보 · 다른 갈래는 그대로 걸립니다. `all` · 환경변수 전체 허용에 포함되지 않습니다 (#1471) |
+| `emergency` | 긴급 모드. 전문가 경유 게이트만 건너뜁니다. 대외비 · 인증정보 · 다른 갈래는 그대로 걸립니다. `all` · 환경변수 전체 허용에 포함되지 않습니다 (#1471) |
 | `all` | 전부 (`access-emergency` · `emergency` 제외) |
 
 갈래를 이 형태로 둔 판단입니다.
@@ -330,7 +329,7 @@ DB 쓰기를 한 줄 명령으로 건네는 절차는 [db-query](../skills/db-qu
 node scripts/selftest-action-gate.mjs
 ```
 
-훅 판정 23건 · 개방 안내 9건 · 최종 점검 끝 안내 4건 · 주장 검증 25건 · 이슈 생성 가드 19건 · 초안 PR 가드 21건을 포함해 164건을 봅니다. 훅 판정은 갈래를 전부 열어(`OPS_AGENT_ACTION_GATE_ALLOW=1`) 실행합니다. 동거 검사는 게이트가 열린 상태에서만 발동하고, 그 상태가 사고가 난 조건입니다. 이슈 생성 가드 케이스는 대외비 키워드 · 사내 호스트를 임시 설정(`OPS_AGENT_CONFIDENTIAL_CONFIG_PATH`)으로 주입해 사용자 로컬 설정에 기대지 않습니다.
+훅 판정 23건 · 개방 안내 9건 · 최종 점검 끝 안내 4건 · 주장 검증 25건 · 이슈 생성 가드 19건을 포함해 164건을 봅니다. 훅 판정은 갈래를 전부 열어(`OPS_AGENT_ACTION_GATE_ALLOW=1`) 실행합니다. 동거 검사는 게이트가 열린 상태에서만 발동하고, 그 상태가 사고가 난 조건입니다. 이슈 생성 가드 케이스는 대외비 키워드 · 사내 호스트를 임시 설정(`OPS_AGENT_CONFIDENTIAL_CONFIG_PATH`)으로 주입해 사용자 로컬 설정에 기대지 않습니다.
 
 어댑터 자체(본문 구조 · 계약 · 시작 체인)는 `node scripts/selftest-issue-adapter.mjs` 가 54건을 봅니다. 가짜 `gh` · `git` 을 PATH 앞에 두고 호출 기록으로 판정하며 네트워크를 쓰지 않습니다.
 
@@ -464,8 +463,7 @@ bash "$CLAUDE_PLUGIN_ROOT/scripts/final-check.sh" <PR번호> --notes <파일>
 
 | 항목 | 내용 |
 |------|------|
-| 선언 자리 | 레포 루트의 `.ops-agent/repo-type.json` = `{"type": "work" \| "principle" \| "storage"}`. 루트는 `.git` 이 있는 상위 디렉토리입니다. 선택 키 `"allow": ["skip-draft"]` 는 드래프트 PR 생략을 허용합니다. 그 밖의 값은 무시합니다. |
-| 드래프트 생략 | 드래프트 PR 은 모든 레포의 기본값입니다. `skip-draft` 를 선언한 레포만 드래프트 없는 생성과 준비 완료 전환이 통과합니다. 통과는 허용 목록으로 정합니다: 훅 cwd 가 선언 레포이고, 명령 하나가 단독으로 `gh pr create`(알려진 옵션만) 또는 `gh pr ready <번호>` 이고, 이스케이프 · `$` · 백틱이 없을 때뿐입니다. 그 밖(앞뒤 명령 · 환경 변수 접두 · 다른 레포 지정 · GraphQL 전환)은 기본값(드래프트 필수)을 따릅니다 ([ADR-0044](adr/0044-draft-pr-default-deny-with-repo-opt-out.md)). 선언 레포에서 드래프트 플래그를 단 생성은 막고, 드래프트 없는 단독 생성으로 다시 만들라고 안내합니다. 시도는 `~/.claude/ops-agent/metrics/draft-in-skip-repo.jsonl` 에 단독 · 묶음 형태와 함께 기록합니다 (#1178 · #1295). |
+| 선언 자리 | 레포 루트의 `.ops-agent/repo-type.json` = `{"type": "work" \| "principle" \| "storage"}`. 루트는 `.git` 이 있는 상위 디렉토리입니다. 그 밖의 키와 값은 무시합니다. |
 | 기본값 | 파일이 없거나 파싱에 실패하거나 모르는 값이면 `work` 로 봅니다. 잘못 분류해도 피해가 작은 쪽입니다. |
 | 편집 차단 | 어시스턴트가 이 파일을 쓰지 못합니다. 유형을 AI 가 선언하면 자기 자율의 범위를 스스로 정하게 됩니다. |
 | 병합 거부 | `work` · `principle` 레포의 `gh pr merge` 는 `repo-merge` 갈래가 열려 있어도 차단합니다. |
@@ -729,7 +727,6 @@ bash ~/.claude/ops-agent/current/scripts/credential-check.sh   # 호스트마다
 | 한자 섞임 가드 | 없음 | `OPS_AGENT_HAN_GUARD_DISABLE=1` (이슈 어댑터의 검사도 함께 끕니다) |
 | 글 판정 가드 | 없음 | `OPS_AGENT_BODY_LINT_DISABLE=1` (이슈 어댑터의 판정도 함께 끕니다) |
 | 이슈 생성 가드 | `OPS_AGENT_ISSUE_CREATE_GUARD_DRYRUN=1` | `OPS_AGENT_ISSUE_CREATE_GUARD_DISABLE=1` |
-| 초안 PR 가드 | `OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1` | `OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1` |
 | 한시 권한 | `OPS_AGENT_ACTION_GATE_DRYRUN=1` | `OPS_AGENT_ACTION_GATE_DISABLE=1` |
 | 최종 점검 통과 기록 | 없음 | `OPS_AGENT_FINAL_CHECK_DISABLE=1` |
 | 플로우 진입 | 없음 | `OPS_AGENT_FLOW_ENTRY_DISABLE=1` |

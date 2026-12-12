@@ -272,8 +272,9 @@ scenario('예산이 모자라면 판정 불가, 기록만 한다', [agentCall('t
     check('새 판정 뒤 쓰기는 다시 경유 (이 가드가 막은 쓰기는 흔적을 소비하지 않았다)', recs[2] && recs[2].verdict === 'via' && recs[2].stale === false, JSON.stringify(recs[2]));
     // 다른 가드에 막힌 쓰기는 기록하지 않고 흔적도 소비하지 않는다
     appendFileSync(transcript, [agentCall('t3', TC_PROMPT), syncResult('t3', PASS)].map(l => l + '\n').join(''));
-    const draftDenied = runHook(home, { input: { command: 'gh pr create --base main --title x --body-file body.md' }, transcript });
-    check('뒤 가드(초안 PR)에 막힌 쓰기는 기록하지 않는다', /deny/.test(draftDenied.stdout || '') && records(home).length === 3, `${records(home).length}건`);
+    // 제목의 한자는 한글과 붙은 \u5916\u90E8(외부)다. 이 파일을 다루는 셸 명령이 한자 섞임 가드에 걸리지 않게 이스케이프로 둔다.
+    const hanDenied = runHook(home, { input: { command: 'gh pr create --base main --title "\u5916\u90E8연동" --body-file body.md' }, transcript });
+    check('뒤 가드(한자 섞임)에 막힌 쓰기는 기록하지 않는다', /deny/.test(hanDenied.stdout || '') && /한자 섞임/.test(hanDenied.stdout || '') && records(home).length === 3, `${records(home).length}건`);
     runHook(home, { input: { command: PR_CREATE }, transcript });
     recs = records(home);
     check('막힌 쓰기는 흔적을 소비하지 않는다 (다시 만들면 경유)', recs[3] && recs[3].verdict === 'via' && recs[3].stale === false, JSON.stringify(recs[3]));

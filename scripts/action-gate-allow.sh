@@ -29,7 +29,7 @@
 #   git-default-push      기본 브랜치 직접 push
 #   worktree-destructive  git reset --hard · clean · branch -D · restore
 #   access-emergency      접근 대상 허용 목록의 미등록 · 범위 밖 조회 (all 에 포함되지 않음, 이 갈래만 열면 기본 15분)
-#   emergency             긴급 모드: 전문가 경유 게이트와 준비 완료 전환 가드만 건너뜀 (all 에 포함되지 않음, 대외비 · 인증 · 위 갈래는 그대로)
+#   emergency             긴급 모드: 전문가 경유 게이트만 건너뜀 (all 에 포함되지 않음, 대외비 · 인증 · 위 갈래는 그대로)
 #   all                   전부 (access-emergency 제외)
 #
 # 시간만으로 열면 열린 동안 승인 대상이 아니던 갈래까지 통과한다. 갈래를 함께 담는

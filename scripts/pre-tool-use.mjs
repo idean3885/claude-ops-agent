@@ -32,8 +32,6 @@
  *    비활성 OPS_AGENT_FINAL_CHECK_DISABLE=1.
  * 5. 플로우 진입 (#769 · #773 · #891 · #1114 · #1116): 커밋 · push · PR 생성 직전에 마지막 압축 뒤 플로우 가이드 읽음 여부를 기록하고,
  *    읽지 않은(missed) 세션의 PR 생성은 차단한다. 서브에이전트는 자기 대화 기록으로 본다. 비활성 OPS_AGENT_FLOW_ENTRY_DISABLE=1.
- * 6. 초안 PR (#876): `gh pr create` 에 초안 플래그가 없으면 차단한다. 가이드를 읽었는지가 아니라 규칙을 본다.
- *    드라이런 OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1 · 비활성 OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1.
  * 6-1. 체인지로그 누락 (#1451): HEAD 의 CHANGELOG.md 에 Unreleased 가 있는 레포에서, 머지 베이스 대비 새 항목이 없고
  *    본문에 `체인지로그 없음: <사유>` 줄도 없는 `gh pr create` 를 차단한다. 규칙은 changelog-guard-rules.mjs. 비활성 OPS_AGENT_CHANGELOG_GUARD_DISABLE=1.
  * 7. 레포 허용 목록 (#969): 도구 호출이 닿는 레포를 원격 주소로 식별해 ~/.claude/ops-agent/repo-allowlist.local.json
@@ -172,22 +170,9 @@ const GH_API_VALUE_FLAGS = new Set([
 ]);
 const GH_API_PARAM_FLAGS = /^(?:-f|--raw-field|-F|--field|--input)(?:=|$)/;
 
-// 초안 PR 가드 (#876): `gh pr create` 에 초안 플래그가 없으면 거부한다. PR 가이드는 초안 생성을 정해 두었고,
-// 플로우 진입 가드(#773)는 가이드를 읽었는지로 추정해 진입 문서만 읽은 세션을 통과시켰다. 규칙을 명령에서 직접 본다.
-const PR_DRAFT_GUARD_DISABLE = process.env.OPS_AGENT_PR_DRAFT_GUARD_DISABLE === '1';
 const CHANGELOG_GUARD_DISABLE = process.env.OPS_AGENT_CHANGELOG_GUARD_DISABLE === '1';
-const PR_DRAFT_GUARD_DRYRUN = process.env.OPS_AGENT_PR_DRAFT_GUARD_DRYRUN === '1';
-// 최상위 생성 명령. `env` 접두와 `create` 앞의 -R/--repo 도 같은 생성이다. 판정은 detectNonDraftPrCreate.
+// 최상위 생성 명령. `env` 접두와 `create` 앞의 -R/--repo 도 같은 생성이다.
 const PR_CREATE_RE = /^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+pr\s+(?:(?:-R|--repo)(?:=\S+|\s+\S+)\s+)*create\b/;
-const DRAFT_IN_SKIP_DENY = '이 레포는 드래프트 생략(skip-draft)을 선언했습니다. 드래프트로 만들지 않습니다. '
-  + '레포를 작업 위치로 두고 다른 명령과 묶지 않은 단독 `gh pr create`(드래프트 플래그 없이)로 다시 만듭니다. '
-  + '묶은 명령은 대상 레포를 알 수 없어 드래프트가 필수가 됩니다 (ADR-0044, #1295). 이 시도는 지표에 기록했습니다 (#1178).';
-
-// 준비 완료 전환(#977). 전환은 리뷰어에게 알림이 가는 행동이라 작성자가 웹에서 한다. 리뷰 준비와 머지 준비는 초안 상태로 진행한다.
-// `--undo`(초안으로 되돌림)는 대상이 아니다. GraphQL 전환 mutation 도 같은 전환이다. 판정은 detectPrReady.
-const PR_READY_RE = /^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+pr\s+(?:(?:-R|--repo)(?:=\S+|\s+\S+)\s+)*ready\b/;
-const PR_READY_GRAPHQL_RE = /^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+api\s+graphql\b.*\bmarkPullRequestReadyForReview\b/;
-
 const BUILD_GUARD_DISABLE = process.env.OPS_AGENT_BUILD_GUARD_DISABLE === '1';
 const DB_CLIENT_NOTICE_DISABLE = process.env.OPS_AGENT_DB_CLIENT_NOTICE_DISABLE === '1';
 
@@ -337,7 +322,7 @@ const FLOW_START_DENY = '[ops-agent 플로우 진입 · 차단] 이 세션은 �
   + '  ~/.claude/ops-agent/current/skills/flow/guides/issue.md\n'
   + '읽으면 다음 컨텍스트 압축 전까지 통과합니다. 비활성: 사람이 세션 환경에서 OPS_AGENT_FLOW_ENTRY_DISABLE=1 (명령 앞 대입은 차단)';
 const FLOW_PR_DENY = '[ops-agent 플로우 진입 · 차단] 이 세션은 플로우 가이드를 읽지 않고(또는 압축 뒤 다시 읽지 않고) PR 을 만듭니다 (#773 · #891).\n'
-  + 'PR 생성의 초안 · 본문 · 리뷰 요청 순서는 가이드에 있습니다. 먼저 읽고 가이드 절차(초안 생성)대로 다시 만듭니다:\n'
+  + 'PR 생성의 본문 · 리뷰 요청 순서는 가이드에 있습니다. 먼저 읽고 가이드 절차대로 다시 만듭니다:\n'
   + '  ~/.claude/ops-agent/current/skills/flow/guides/pr.md\n'
   + '읽으면 다음 컨텍스트 압축 전까지 통과합니다. 비활성: 사람이 세션 환경에서 OPS_AGENT_FLOW_ENTRY_DISABLE=1 (명령 앞 대입은 차단)';
 const finalCheckDir = () => join(homedir(), '.claude', 'ops-agent', '.cache', 'final-check');
@@ -642,7 +627,7 @@ if (!DISABLE) {
       const command = (hookInput.tool_input && hookInput.tool_input.command) || '';
       const cwd = hookInput.cwd || process.cwd();
       const flowEntry = recordFlowEntry(command, hookInput, cwd);
-      // PR 생성은 공유 표면에 알림이 나가 되돌릴 수 없다. 가이드(초안 생성 · 본문 규칙)를 읽지 않은 세션이면 막는다.
+      // PR 생성은 공유 표면에 알림이 나가 되돌릴 수 없다. 가이드(본문 규칙 · 리뷰 요청 순서)를 읽지 않은 세션이면 막는다.
       // 판정하지 못한 경우(unknown)는 막지 않는다. 커밋 · push 는 되돌릴 수 있어 세기만 한다 (#773).
       // 이슈 시작도 막는다. 착수 검증을 건너뛴 처방(실측 없는 원인 단정)이 이슈 · PR 로 퍼진다 (#1348).
       if (flowEntry && flowEntry.flow === 'missed' && (flowEntry.actions.includes('pr') || flowEntry.actions.includes('start'))) {
@@ -808,69 +793,6 @@ if (!DISABLE) {
         }
         // 어댑터 생성은 통과시키되 로드맵 이슈에 담을 일인지 조치 한 줄을 붙인다 (#1035).
         if (ISSUE_ADAPTER_CREATE_RE.test(command)) passNotice = (passNotice ? passNotice + '\n' : '') + ROADMAP_NOTICE;
-      }
-
-      // 초안 PR 가드: PR 은 초안으로 만든다 (#876). 준비 완료 전환(gh pr ready)은 작성자가 정하고 어시스턴트 호출은 막는다 (#977).
-      if (!PR_DRAFT_GUARD_DISABLE && remainingMs() <= 0) noteBudgetExceeded('초안 PR 가드');
-      if (!PR_DRAFT_GUARD_DISABLE && remainingMs() > 0) {
-        // 드래프트 생략을 선언한 레포는 드래프트 없는 생성과 준비 완료 전환을 통과시킨다 (#1166).
-        // 기본값은 드래프트 필수다. 선언을 빠뜨렸을 때 피해가 작은 쪽이다 (방화벽식 디폴트 디나이).
-        const skipDraft = draftSkipDeclared(command, hookInput.cwd);
-        const prHits = skipDraft ? [] : detectNonDraftPrCreate(command);
-        // 긴급 갈래가 열려 있으면 사용자가 지시한 준비 완료 전환을 어시스턴트가 실행한다 (#1471). 초안 생성 강제는 그대로다.
-        const readyHits = skipDraft || emergencyOpen(hookInput.session_id) ? [] : detectPrReady(command);
-        if (readyHits.length) {
-          const header = PR_DRAFT_GUARD_DRYRUN
-            ? '[ops-agent 초안 PR 가드 · 드라이런]'
-            : '[ops-agent 초안 PR 가드 · 차단]';
-          const msg = `${header} 준비 완료 전환은 작성자가 웹에서 합니다:\n${readyHits.map(h => `  - ${h}`).join('\n')}\n\n` +
-            `리뷰 준비와 머지 준비(머지 전 최종 점검)는 초안 상태 그대로 진행합니다. 초안이라서 못 하는 단계는 없습니다.\n` +
-            `가이드: ~/.claude/ops-agent/current/skills/flow/guides/pr.md 「초안으로 생성하고 작성자가 먼저 본다」\n` +
-            `드라이런: OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1 · 비활성: 사람이 세션 환경에서 OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1 (명령 앞 대입은 차단)`;
-          if (PR_DRAFT_GUARD_DRYRUN) {
-            process.stderr.write(msg + '\n');
-          } else {
-            process.stdout.write(JSON.stringify({
-              hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
-            }));
-            process.exit(0);
-          }
-        }
-        if (prHits.length) {
-          const header = PR_DRAFT_GUARD_DRYRUN
-            ? '[ops-agent 초안 PR 가드 · 드라이런]'
-            : '[ops-agent 초안 PR 가드 · 차단]';
-          const msg = `${header} PR 은 초안으로 만듭니다. 초안 플래그 없는 생성:\n${prHits.map(h => `  - ${h}`).join('\n')}\n\n` +
-            `  gh pr create --draft --base <타겟> --title "<제목>" --body-file <본문파일>\n` +
-            `준비 완료 전환(gh pr ready)과 리뷰 요청은 작성자가 웹에서 변경분을 본 뒤 합니다.\n` +
-            `가이드: ~/.claude/ops-agent/current/skills/flow/guides/pr.md 「초안으로 생성하고 작성자가 먼저 본다」\n` +
-            `드라이런: OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1 · 비활성: 사람이 세션 환경에서 OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1 (명령 앞 대입은 차단)`;
-          if (PR_DRAFT_GUARD_DRYRUN) {
-            process.stderr.write(msg + '\n');
-          } else {
-            process.stdout.write(JSON.stringify({
-              hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
-            }));
-            process.exit(0);
-          }
-        }
-        // 드래프트 생략 선언 레포에서 드래프트로 만드는 생성은 막는다 (#1295). 기록은 그대로 남긴다 (#1178).
-        // 선언 레포는 리뷰어가 없어 드래프트로 얻는 것이 없고, 통과시키면 사람이 웹에서 준비 완료로 바꿔야 한다.
-        const draftInSkip = draftCreateInSkipRepo(command, hookInput.cwd);
-        if (draftInSkip) {
-          recordDraftInSkipRepo(hookInput, draftInSkip);
-          const header = PR_DRAFT_GUARD_DRYRUN ? '[ops-agent 초안 PR 가드 · 드라이런]' : '[ops-agent 초안 PR 가드 · 차단]';
-          const msg = `${header} ${DRAFT_IN_SKIP_DENY}\n\n  gh pr create --base <타겟> --title "<제목>" --body-file <본문파일>\n`
-            + `드라이런: OPS_AGENT_PR_DRAFT_GUARD_DRYRUN=1 · 비활성: 사람이 세션 환경에서 OPS_AGENT_PR_DRAFT_GUARD_DISABLE=1 (명령 앞 대입은 차단)`;
-          if (PR_DRAFT_GUARD_DRYRUN) {
-            process.stderr.write(msg + '\n');
-          } else {
-            process.stdout.write(JSON.stringify({
-              hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: msg },
-            }));
-            process.exit(0);
-          }
-        }
       }
 
       // 체인지로그 누락 가드 (#1451): Unreleased 를 쓰는 레포에서 항목 없는 PR 생성을 막는다.
@@ -1750,45 +1672,6 @@ function detectDirectIssueCreate(command) {
   return hits;
 }
 
-// ─── 초안 PR 가드 ───
-// 세그먼트마다 최상위 `gh pr create` 를 보고, 토큰에 초안 플래그(`--draft` · `-d` · `--draft=true` · `-fd` 처럼
-// 불리언 단축 플래그와 붙인 형태)가 없으면 잡는다. `env` 접두와 `create` 앞의 `-R`/`--repo` 도 같은 생성으로 본다.
-// 따옴표 안의 문자열(제목 · 본문)은 한 토큰이라 플래그로 오인하지 않는다. 최상위 명령만 본다 (docs/action-gate.md 「한계」).
-function detectNonDraftPrCreate(command) {
-  const hits = [];
-  for (const seg of gateSegments(command)) {
-    if (!PR_CREATE_RE.test(seg)) continue;
-    const tokens = seg.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) || [];
-    const draft = tokens.some(t => t === '--draft' || /^-[few]*d(?:=(?:true|1|t))?$/i.test(t) || /^--draft=(?:true|1|t)$/i.test(t));
-    if (!draft) hits.push(seg.length > 120 ? seg.slice(0, 120) + '…' : seg);
-  }
-  return hits;
-}
-
-// 드래프트 플래그를 단 `gh pr create` 가 드래프트 생략 선언 레포를 향하는가 (#1178).
-// 통과 판정(draftSkipDeclared)과 달리 기록 전용이라 묶은 명령도 `cd` · `git -C` 로 작업 위치를 구해 본다.
-// 위치를 구하지 못하면(셸 변수 등) 기록하지 않는다. 돌려주는 값: { repo, form: 'standalone' | 'compound' } 또는 null.
-function draftCreateInSkipRepo(command, hookCwd) {
-  const segs = gateSegments(command);
-  const hasDraftCreate = segs.some(seg => {
-    if (!PR_CREATE_RE.test(seg)) return false;
-    const tokens = seg.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) || [];
-    return tokens.some(t => t === '--draft' || /^-[few]*d(?:=(?:true|1|t))?$/i.test(t) || /^--draft=(?:true|1|t)$/i.test(t));
-  });
-  if (!hasDraftCreate) return null;
-  const { cwd, ok } = resolveCommandCwd(command, hookCwd);
-  if (!ok) return null;
-  const root = findRepoRoot(cwd);
-  if (!root) return null;
-  try {
-    const d = JSON.parse(readFileSync(join(root, '.ops-agent', 'repo-' + 'type.json'), 'utf8'));
-    if (!(Array.isArray(d.allow) && d.allow.includes('skip-draft'))) return null;
-  } catch {
-    return null;
-  }
-  return { repo: basename(root), form: segs.length === 1 ? 'standalone' : 'compound' };
-}
-
 // 워크트리는 디렉토리 이름이 브랜치마다 달라 같은 레포가 여러 이름으로 갈린다. `.git` 이 파일이면 가리키는 본 레포 이름을 쓴다.
 function repoIdentity(root) {
   try {
@@ -1831,72 +1714,6 @@ function recordSessionPr(hookInput, command) {
       nth: before + 1,
     }) + '\n');
   } catch { /* 기록 실패는 판정에 영향을 주지 않는다 */ }
-}
-
-function recordDraftInSkipRepo(hookInput, hit) {
-  try {
-    const file = join(homedir(), '.claude', 'ops-agent', 'metrics', 'draft-in-skip-repo.jsonl');
-    mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, JSON.stringify({
-      ts: new Date().toISOString(),
-      session: hookInput.session_id || '',
-      ...(hookInput.agent_id ? { agent: hookInput.agent_id } : {}),
-      repo: hit.repo,
-      form: hit.form,
-    }) + '\n');
-  } catch { /* 기록 실패는 판정에 영향을 주지 않는다 */ }
-}
-
-// 명령 대상 레포가 레포 유형 선언의 허용 목록에 `skip-draft` 를 두었는가 (#1166, ADR-0044).
-// 선언은 사람만 쓴다(레포 유형 편집 차단). 대상은 훅 cwd 의 레포 하나다.
-// 통과는 허용 목록으로만 정한다: 명령 하나가 단독으로 `gh pr create`(알려진 옵션만) 또는 `gh pr ready <번호>` 이고,
-// 이스케이프 · `$` · 백틱이 없을 때뿐이다. 앞뒤 명령 · 환경 변수 접두 · 다른 레포 지정 · 작업 위치 이동은 모두 이 밖이라
-// 기본값(드래프트 필수)이다. 위험한 형태를 하나씩 막는 방식은 셸 표기(따옴표 · 묶음 플래그 · GIT_DIR)로 계속 우회됐다.
-function draftSkipDeclared(command, hookCwd) {
-  const SKIP_DRAFT_VALUE_FLAGS = new Set(['--title', '-t', '--body', '-b', '--body-file', '-F', '--base', '-B', '--head', '-H',
-    '--label', '-l', '--assignee', '-a', '--reviewer', '-r', '--milestone', '-m', '--project', '-p']);
-  const SKIP_DRAFT_BOOL_FLAGS = new Set(['--fill', '-f', '--fill-first', '--fill-verbose', '--draft', '-d', '--no-maintainer-edit']);
-  const segs = gateSegments(command);
-  if (segs.length !== 1) return false;
-  const seg = command.trim();
-  if (/[\\`$]/.test(seg)) return false;
-  const toks = seg.match(/"[^"]*"|'[^']*'|\S+/g) || [];
-  if (toks.join(' ') !== seg.replace(/\s+/g, ' ')) return false;
-  if (toks[0] !== 'gh' || toks[1] !== 'pr') return false;
-  const rest = toks.slice(3);
-  if (toks[2] === 'ready') {
-    if (!(rest.length === 1 && /^\d+$/.test(rest[0]))) return false;
-  } else if (toks[2] === 'create') {
-    for (let i = 0; i < rest.length; i++) {
-      const t = rest[i];
-      if (SKIP_DRAFT_BOOL_FLAGS.has(t)) continue;
-      const eq = t.indexOf('=');
-      if (eq > 0 && t.startsWith('--') && SKIP_DRAFT_VALUE_FLAGS.has(t.slice(0, eq))) continue;
-      if (SKIP_DRAFT_VALUE_FLAGS.has(t) && i + 1 < rest.length && !/^-/.test(rest[i + 1])) { i++; continue; }
-      return false;
-    }
-  } else {
-    return false;
-  }
-  const root = findRepoRoot(hookCwd);
-  if (!root) return false;
-  try {
-    const d = JSON.parse(readFileSync(join(root, '.ops-agent', 'repo-' + 'type.json'), 'utf8'));
-    return Array.isArray(d.allow) && d.allow.includes('skip-draft');
-  } catch {
-    return false;
-  }
-}
-
-// 세그먼트마다 최상위 `gh pr ready`(`--undo` 없음)와 GraphQL 전환 mutation 을 잡는다.
-function detectPrReady(command) {
-  const hits = [];
-  for (const seg of gateSegments(command)) {
-    const tokens = seg.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) || [];
-    const ready = PR_READY_RE.test(seg) && !tokens.includes('--undo');
-    if (ready || PR_READY_GRAPHQL_RE.test(seg)) hits.push(seg.length > 120 ? seg.slice(0, 120) + '…' : seg);
-  }
-  return hits;
 }
 
 // ─── 도메인 What 추상화 가드 ───

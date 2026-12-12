@@ -21,7 +21,7 @@ function makeRepo(changelog) {
   execFileSync('git', ['clone', '-q', bare, repo], { stdio: 'ignore' });
   git(repo, 'checkout', '-q', '-b', 'main');
   mkdirSync(join(repo, '.ops-agent'));
-  writeFileSync(join(repo, '.ops-agent', 'repo-type.json'), '{"type": "storage", "allow": ["skip-draft"]}');
+  writeFileSync(join(repo, '.ops-agent', 'repo-type.json'), '{"type": "storage"}');
   writeFileSync(join(repo, 'CHANGELOG.md'), changelog);
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'init');

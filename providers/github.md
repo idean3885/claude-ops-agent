@@ -105,13 +105,13 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
 
 #### 코드 작업 이슈 (브랜치 있음)
 
-**PR 생성**: `gh pr create --draft`
+**PR 생성**: `gh pr create`
 
-PR 은 초안으로 생성한다. 작성자가 렌더된 변경분을 웹에서 먼저 보고, 리뷰어를 부를 시점을 직접 정한다.
+초안은 작성자가 고르고, 고르면 `--draft` 를 붙인다.
 
 **준비 완료 전환**: `gh pr ready {PR번호}`
 
-전환과 리뷰 요청은 작성자가 한다 ([PR 가이드](../skills/flow/guides/pr.md#초안으로-생성하고-작성자가-먼저-본다)).
+초안 PR 의 전환은 작성자가 정하고, 리뷰 요청은 작성자가 한다 ([PR 가이드](../skills/flow/guides/pr.md#초안은-선택)).
 
 **타겟 브랜치 결정**:
 ```bash

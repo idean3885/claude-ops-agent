@@ -220,7 +220,7 @@ DB 클라이언트(`mysql` · `mariadb` · `mysqldump` · `mysqlsh`)를 실행�
 
 `pre-tool-use.mjs` 가 커밋 · push · PR 생성 · 이슈 시작 명령을 잡으면, 그 세션 대화 기록에서 플로우 가이드를 읽은 흔적을 찾아 `~/.claude/ops-agent/metrics/flow-entry.jsonl` 에 한 줄 남깁니다. `flow`(loaded · missed · unknown)를 집계합니다 (#769).
 
-가이드를 읽지 않은(missed) 세션의 PR 생성은 막습니다. PR 은 공유 표면에 알림이 나가 되돌릴 수 없습니다 (#773). 이슈 시작도 막습니다. 시작 어댑터만 부르면 착수 읽기 · 착수 검증이 빠지고, 검증을 건너뛴 처방(실측 없는 원인 단정)이 이슈 · PR 로 퍼집니다 (#1348). 커밋 · push 는 되돌릴 수 있어 기록만 하고, 판정하지 못한 경우(unknown)는 막지 않습니다. 가이드를 읽으면 다음 컨텍스트 압축 전까지 통과합니다. 압축은 읽은 가이드를 요약으로 대체하므로, 압축 뒤에는 다시 읽어야 통과합니다 (#891). 읽음은 flow 문서 하나만 읽어도 성립해 PR 가이드의 초안 규칙은 보장하지 못하므로, 초안 여부는 초안 PR 가드([action-gate.md](action-gate.md))가 명령에서 직접 봅니다 (#876).
+가이드를 읽지 않은(missed) 세션의 PR 생성은 막습니다. PR 은 공유 표면에 알림이 나가 되돌릴 수 없습니다 (#773). 이슈 시작도 막습니다. 시작 어댑터만 부르면 착수 읽기 · 착수 검증이 빠지고, 검증을 건너뛴 처방(실측 없는 원인 단정)이 이슈 · PR 로 퍼집니다 (#1348). 커밋 · push 는 되돌릴 수 있어 기록만 하고, 판정하지 못한 경우(unknown)는 막지 않습니다. 가이드를 읽으면 다음 컨텍스트 압축 전까지 통과합니다. 압축은 읽은 가이드를 요약으로 대체하므로, 압축 뒤에는 다시 읽어야 통과합니다 (#891).
 
 | 항목 | 값 |
 |------|-----|
@@ -273,7 +273,7 @@ DB 클라이언트(`mysql` · `mariadb` · `mysqldump` · `mysqlsh`)를 실행�
 
 ## 세션당 PR 지표
 
-한 세션에서 잡은 이슈는 몇 개든 PR 하나로 묶는다 ([ADR-0039](adr/0039-session-bundle-one-commit-per-issue.md)). `pre-tool-use.mjs` 가 `gh pr create` 를 초안 PR 가드 뒤에서 만나면 `~/.claude/ops-agent/metrics/session-pr.jsonl` 에 한 줄 남깁니다 (#1236). 막지 않습니다. 2주 기록 뒤 안내 · 차단으로 올릴지 판정합니다.
+한 세션에서 잡은 이슈는 몇 개든 PR 하나로 묶는다 ([ADR-0039](adr/0039-session-bundle-one-commit-per-issue.md)). `pre-tool-use.mjs` 가 `gh pr create` 를 만나면 `~/.claude/ops-agent/metrics/session-pr.jsonl` 에 한 줄 남깁니다 (#1236). 막지 않습니다. 2주 기록 뒤 안내 · 차단으로 올릴지 판정합니다.
 
 | 항목 | 값 |
 |------|-----|
