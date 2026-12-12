@@ -1,6 +1,6 @@
 # ADR-0044: 드래프트 PR 은 기본값이고, 사람이 선언한 레포만 생략한다 (방화벽식 디폴트 디나이)
 
-- 상태: accepted
+- 상태: superseded by [ADR-0054](0054-draft-pr-is-optional.md) (초안 강제 폐기, 2026-12-12)
 - 일시: 2026-11-20
 - 관련: #1166, #876(드래프트 PR 강제), #977(어시스턴트 준비 완료 전환 차단), [ADR-0028](0028-merge-owner-follows-impact-scope.md)(레포 유형 선언)
 

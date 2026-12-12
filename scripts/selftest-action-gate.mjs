@@ -30,11 +30,6 @@ const storageRepo = mkdtempSync(join(tmpdir(), 'storage-repo-'));
 mkdirSync(join(storageRepo, '.git'));
 mkdirSync(join(storageRepo, '.ops-agent'));
 writeFileSync(join(storageRepo, '.ops-agent', 'repo-type.json'), '{"type": "storage"}');
-// 드래프트 생략을 선언한 개인 레포 (#1166). 선언이 있을 때만 드래프트 없는 생성 · 준비 완료 전환이 통과한다.
-const skipDraftRepo = mkdtempSync(join(tmpdir(), 'skip-draft-repo-'));
-mkdirSync(join(skipDraftRepo, '.git'));
-mkdirSync(join(skipDraftRepo, '.ops-agent'));
-writeFileSync(join(skipDraftRepo, '.ops-agent', 'repo-type.json'), '{"type": "storage", "allow": ["skip-draft"]}');
 
 // 열린 PR 조회(#1358)는 네트워크 대신 가짜 gh 로 본다. `pr list` 만 가로채고 나머지는 실제 gh 로 넘긴다.
 // SELFTEST_GH_PR_BASE 와 같은 --base 조회에만 열린 PR 하나를 돌려주고, SELFTEST_GH_FAIL=1 이면 조회가 실패한다.
@@ -452,7 +447,7 @@ pushCase('선언 없음 일반 push 는 닫힘', 'deny', null, 'git push origin 
 pushCase('storage 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push --force origin main');
 pushCase('storage +refspec 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push origin +HEAD:main');
 // S4: 개방 스크립트 경고. 개방은 막지 않는다.
-// 긴급 모드 갈래 (#1471): 준비 완료 전환만 풀린다. 초안 생성 강제 · 한시 권한 갈래(머지)는 그대로다.
+// 긴급 모드 갈래 (#1471): 전문가 경유 게이트만 풀린다. 한시 권한 갈래(머지)는 그대로다.
 function emergencyGateCase(name, want, command, { scopes = ['emergency'], expiresIn = 600000, env = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'emergency-gate-'));
   const cache = join(home, '.claude', 'ops-agent', '.cache');
@@ -766,102 +761,17 @@ for (const [name, command, wantDeny, wantNotice] of [
   console.log(`${ok ? '  OK' : '  XX'}  이슈 생성 로드맵 알림: ${name} — deny ${r.deny}, 알림 ${r.text.includes('로드맵 이슈')}`);
 }
 
-// 초안 PR 가드 (#876). 초안 플래그 없는 PR 생성은 거부한다. 훅 호출 방식이 같아 issueCase 로 돌린다. 플로우 진입 가드는 끈다.
-const PR_DRAFT_DENY = '초안 PR 가드';
-const PR_GUIDE = 'guides/pr.md';
-const PR_DRAFT_CASES = [
-  ['초안 플래그 없음 · 가이드로 보낸다', 'deny', 'gh pr create --base develop --title "x" --body-file b.md', { reasonHas: PR_GUIDE }],
-  ['-fd 결합', 'pass', 'gh pr create -fd --base main'],
-  ['create 앞 -R', 'deny', 'gh pr -R o/r create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
-  ['create 앞 -R + --draft', 'pass', 'gh pr -R o/r create --draft --title "x" --body "y"'],
-  ['env 접두', 'deny', 'env GH_HOST=ghe.selftest.internal gh pr create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
-  ['--draft', 'pass', 'gh pr create --draft --base develop --title "x" --body-file b.md'],
-  ['-d', 'pass', 'gh pr create -d --base main --title "x" --body "y"'],
-  ['--draft=true', 'pass', 'gh pr create --draft=true --title "x" --body "y"'],
-  ['제목에만 --draft', 'deny', 'gh pr create --title "add --draft flag" --body "y"', { reasonHas: PR_DRAFT_DENY }],
-  ['환경 변수 접두', 'deny', 'GH_HOST=ghe.selftest.internal gh pr create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
-  ['뒤에 붙인 생성', 'deny', 'git push -u origin fix/1 && gh pr create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
-  ['준비 완료 전환 · 가이드로 보낸다', 'deny', 'gh pr ready 12', { reasonHas: '초안 상태 그대로' }],
-  ['전환 앞 -R', 'deny', 'gh pr -R o/r ready 12', { reasonHas: PR_DRAFT_DENY }],
-  ['뒤에 붙인 전환', 'deny', 'git push && gh pr ready 12', { reasonHas: PR_DRAFT_DENY }],
-  ['GraphQL 전환', 'deny', "gh api graphql -f query='mutation { markPullRequestReadyForReview(input:{pullRequestId:\"x\"}) { clientMutationId } }'", { reasonHas: PR_DRAFT_DENY }],
-  ['초안으로 되돌림은 통과', 'pass', 'gh pr ready 12 --undo'],
-  ['전환 문구 검색은 통과', 'pass', "grep -n 'gh pr ready' skills/flow/guides/pr.md"],
-  ['전환 드라이런은 통과', 'pass', 'gh pr ready 12', { env: { OPS_AGENT_PR_DRAFT_GUARD_DRYRUN: '1' } }],
-  ['문구 검색', 'pass', "grep -n 'gh pr create' skills/flow/guides/pr.md"],
-  ['드라이런은 통과', 'pass', 'gh pr create --title "x" --body "y"', { env: { OPS_AGENT_PR_DRAFT_GUARD_DRYRUN: '1' } }],
-  ['비활성은 통과', 'pass', 'gh pr create --title "x" --body "y"', { env: { OPS_AGENT_PR_DRAFT_GUARD_DISABLE: '1' } }],
-  // 드래프트 생략 선언 (#1166): 선언한 레포만 통과, 다른 레포 지정 · GraphQL 전환은 기본값(차단)
-  ['생략 선언 레포 · 드래프트 없는 생성', 'pass', 'gh pr create --title "x" --body "y"', { cwd: skipDraftRepo }],
-  ['생략 선언 레포 · 준비 완료 전환', 'pass', 'gh pr ready 12', { cwd: skipDraftRepo }],
-  ['cd 로 생략 레포에 들어가 생성은 기본값', 'deny', `cd ${skipDraftRepo} && gh pr create --title "x" --body "y"`, { reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · cd 로 다른 곳에 나가 생성', 'deny', 'cd /tmp && gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · pushd', 'deny', 'pushd /tmp && gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · git -C', 'deny', 'git -C /tmp status && gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · GH_REPO', 'deny', 'GH_REPO=o/r gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · export GH_REPO', 'deny', 'export GH_REPO=o/r; gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · env GH_HOST', 'deny', 'env GH_HOST=h gh pr ready 12', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 붙여 쓴 -R', 'deny', 'gh pr create -Ro/r --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · --repo=', 'deny', 'gh pr ready --repo=o/r 12', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · URL 인자 전환', 'deny', 'gh pr ready https://github.com/o/r/pull/12', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 알려진 옵션 생성', 'pass', 'gh pr create --base main --title "a -R b" --body-file b.md --fill', { cwd: skipDraftRepo }],
-  ['생략 선언 레포 · --title= 형태', 'pass', 'gh pr create --title=x --body y', { cwd: skipDraftRepo }],
-  ['생략 선언 레포 · 역슬래시 cd', 'deny', '\\cd /tmp && gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 따옴표 cd', 'deny', '"cd" /tmp && gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 따옴표 -R', 'deny', 'gh pr create "-R" o/r --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 묶음 -fR', 'deny', 'gh pr create -fR o/r', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 쪼갠 --repo', 'deny', 'gh pr create --re""po o/r --title "x"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · GIT_DIR', 'deny', 'GIT_DIR=/tmp/x/.git gh pr create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 쪼갠 GH_REPO', 'deny', 'export "GH_""REPO=o/r"; gh pr create --title "x"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 따옴표 안 명령 치환', 'deny', 'gh pr create --title "$(gh repo set-default o/r)" --body y', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · 변수 인자', 'deny', 'gh pr create $A o/r --title "x"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · gh repo set-default 뒤', 'deny', 'gh repo set-default o/r; gh pr create --title "x"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · -R 다른 레포 지정', 'deny', 'gh pr -R o/r create --title "x" --body "y"', { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['생략 선언 레포 · GraphQL 전환', 'deny', "gh api graphql -f query='mutation { markPullRequestReadyForReview(input:{pullRequestId:\"x\"}) { clientMutationId } }'", { cwd: skipDraftRepo, reasonHas: PR_DRAFT_DENY }],
-  ['선언 없는 레포에서 생략 레포로 cd 없이 생성', 'deny', 'gh pr create --title "x" --body "y"', { reasonHas: PR_DRAFT_DENY }],
+// 초안은 작성자가 고르는 선택이다 (#1489, ADR-0054). 초안 여부와 준비 완료 전환을 훅이 막지 않는다.
+// 훅 호출 방식이 같아 issueCase 로 돌린다. 플로우 진입 가드는 끈다.
+const PR_DRAFT_OPTIONAL = '초안 선택';
+const PR_DRAFT_OPTIONAL_CASES = [
+  ['작성자가 초안을 고르지 않은 PR 생성은 막지 않는다', 'pass', 'gh pr create --base main --title x --body y'],
+  ['작성자가 초안을 고른 PR 생성도 막지 않는다', 'pass', 'gh pr create --draft --base main --title x --body y'],
+  ['작성자 지시로 하는 준비 완료 전환은 막지 않는다', 'pass', 'gh pr ready 12'],
+  ['GraphQL 로 하는 준비 완료 전환도 막지 않는다', 'pass', "gh api graphql -f query='mutation { markPullRequestReadyForReview(input:{pullRequestId:\"x\"}) { clientMutationId } }'"],
 ];
-for (const [name, want, command, opts] of PR_DRAFT_CASES) issueCase(name, want, command, { ...opts, label: PR_DRAFT_DENY, env: { OPS_AGENT_FLOW_ENTRY_DISABLE: '1', ...(opts?.env || {}) } });
-emergencyGateCase('열려 있으면 준비 완료 전환 통과', 'pass', 'gh pr ready 12');
-emergencyGateCase('all 로는 전환이 열리지 않는다', 'deny', 'gh pr ready 12', { scopes: ['all'] });
-emergencyGateCase('만료되면 전환이 다시 막힌다', 'deny', 'gh pr ready 12', { expiresIn: -1000 });
-emergencyGateCase('환경변수 전체 허용은 긴급 갈래가 아니다', 'deny', 'gh pr ready 12', { scopes: [], env: { OPS_AGENT_ACTION_GATE_ALLOW: '1' } });
-emergencyGateCase('초안 없는 PR 생성은 그대로 막는다', 'deny', 'gh pr create --title "x" --body "y"');
+for (const [name, want, command, opts] of PR_DRAFT_OPTIONAL_CASES) issueCase(name, want, command, { ...opts, label: PR_DRAFT_OPTIONAL, env: { OPS_AGENT_FLOW_ENTRY_DISABLE: '1', ...(opts?.env || {}) } });
 emergencyGateCase('머지는 한시 권한 갈래가 따로 필요하다', 'deny', 'gh pr merge 12 --merge');
-
-// 드래프트 생략 선언 레포의 드래프트 생성은 막고 기록한다 (#1178 · #1295). 임시 HOME 의 지표 파일로 본다.
-{
-  const DRAFT_METRIC_CASES = [
-    // [이름, cwd, 명령, 기록 기대, form 기대]
-    ['선언 레포 · 단독 드래프트 생성', skipDraftRepo, 'gh pr create --draft --title "x" --body "y"', true, 'standalone'],
-    ['선언 레포 · cd 로 묶은 드래프트 생성', storageRepo, `cd ${skipDraftRepo} && git status && gh pr create --draft --title "x" --body "y"`, true, 'compound'],
-    ['선언 없는 레포 · 드래프트 생성은 기록 안 함', storageRepo, 'gh pr create --draft --title "x" --body "y"', false, ''],
-    ['선언 레포 · 드래프트 없는 단독 생성은 기록 안 함', skipDraftRepo, 'gh pr create --title "x" --body "y"', false, ''],
-  ];
-  for (const [name, cwd, command, wantRec, wantForm] of DRAFT_METRIC_CASES) {
-    const home = mkdtempSync(join(tmpdir(), 'draft-metric-home-'));
-    const res = spawnSync('node', [hook], {
-      input: JSON.stringify({ tool_name: 'Bash', cwd, session_id: 'selftest', tool_input: { command } }),
-      encoding: 'utf8',
-      env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '1', OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_CONFIDENTIAL_CONFIG_PATH: issueCfg },
-    });
-    const file = join(home, '.claude', 'ops-agent', 'metrics', 'draft-in-skip-repo.jsonl');
-    let rows = [];
-    try { rows = readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { rows = []; }
-    let reason = '';
-    let denied = false;
-    try {
-      const hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput || {};
-      reason = hs.permissionDecisionReason || '';
-      denied = hs.permissionDecision === 'deny';
-    } catch { /* 출력 없음 */ }
-    const recOk = wantRec ? rows.length === 1 && rows[0].form === wantForm : rows.length === 0;
-    const denyOk = wantRec ? denied && reason.includes('드래프트 생략(skip-draft)을 선언') : !reason.includes('드래프트 생략(skip-draft)을 선언');
-    const ok = recOk && denyOk;
-    if (!ok) failed++;
-    console.log(`${ok ? '  OK' : '  XX'}  드래프트 지표: ${name} — 기록 ${rows.length}건${rows[0] ? `(${rows[0].form})` : ''}${denied ? ' · 차단됨' : ' · 통과'}`);
-    rmSync(home, { recursive: true, force: true });
-  }
-}
 
 // 세션당 PR 수 지표 (#1236). 같은 세션 · 같은 레포의 두 번째 생성부터 nth >= 2 로 남는다.
 // 워크트리(.git 파일)는 디렉토리 이름이 달라도 본 레포 이름으로 센다. 막지 않는다.
@@ -870,11 +780,11 @@ emergencyGateCase('머지는 한시 권한 갈래가 따로 필요하다', 'deny
   const main = mkdtempSync(join(tmpdir(), 'session-pr-main-'));
   mkdirSync(join(main, '.git', 'worktrees', 'wt-a'), { recursive: true });
   mkdirSync(join(main, '.ops-agent'));
-  writeFileSync(join(main, '.ops-agent', 'repo-type.json'), '{"type": "storage", "allow": ["skip-draft"]}');
+  writeFileSync(join(main, '.ops-agent', 'repo-type.json'), '{"type": "storage"}');
   const wt = mkdtempSync(join(tmpdir(), 'session-pr-wt-'));
   writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'wt-a')}\n`);
   mkdirSync(join(wt, '.ops-agent'));
-  writeFileSync(join(wt, '.ops-agent', 'repo-type.json'), '{"type": "storage", "allow": ["skip-draft"]}');
+  writeFileSync(join(wt, '.ops-agent', 'repo-type.json'), '{"type": "storage"}');
   const runPr = (cwd, session, command = 'gh pr create --title "x" --body "y"') => spawnSync('node', [hook], {
     input: JSON.stringify({ tool_name: 'Bash', cwd, session_id: session, tool_input: { command } }),
     encoding: 'utf8',
@@ -1136,5 +1046,5 @@ rmSync(credGuardHome, { recursive: true, force: true });
 
 rmSync(fakeGhDir, { recursive: true, force: true });
 
-console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + PR_BASE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length + CRED_URL_CASES.length}건 전부 통과`);
+console.log(failed ? `\n실패 ${failed}건` : `\n${CASES.length + SCOPE_CASES.length + TTL_CASES.length + SCOPE_GATE_CASES.length + PR_BASE_CASES.length + RECEIPT_CASES.length + typeCaseCount + ISSUE_CASES.length + PR_DRAFT_OPTIONAL_CASES.length + HAN_CASES.length + LINT_CASES.length + SHAPE_CASES.length + ASSIGN_CASES.length + CRED_URL_CASES.length}건 전부 통과`);
 process.exit(failed ? 1 : 0);
