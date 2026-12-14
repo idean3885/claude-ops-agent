@@ -42,13 +42,18 @@ try {
 
 // 키워드가 놓인 자리: staged(스테이징된 새 파일) · tracked(추적 파일의 미스테이징 변경) · untracked(추적 안 하는 새 파일) · none
 // big: 무해한 큰 스테이징분(150KB) + 추적 파일의 미스테이징 변경(키워드)
-// gh: 공개 여부 조회를 대신하는 가짜 gh. 'slow-public'(1.6초 뒤 PUBLIC) · 'slow-diff'(즉시 PUBLIC, 검사 안 첫 git diff 만 1.1초 지연) · 'private'. 주면 origin 리모트를 단다.
-function repoWith(where, gh) {
+// gh: 공개 여부 조회를 대신하는 가짜 gh. 'slow-public'(1.6초 뒤 PUBLIC) · 'slow-diff'(즉시 PUBLIC, 검사 안 첫 git diff 만 1.1초 지연) · 'private' · 'public'. 주면 origin 리모트를 단다.
+// cfg: 키워드 설정. 기본은 전 표면 키워드. 'external' 은 공개 표면 전용 키워드(externalOnly),
+//      'local-only' 는 그에 더해 이 레포를 원격 없는 로컬 전용 저장소로 선언한다 (#1500)
+function repoWith(where, gh, cfg) {
   const home = mkdtempSync(join(tmpdir(), 'conf-commit-'));
   const repo = join(home, 'work', 'my-repo');
   mkdirSync(join(repo, 'sub'), { recursive: true });
   mkdirSync(join(home, '.claude', 'ops-agent'), { recursive: true });
-  writeFileSync(join(home, '.claude', 'ops-agent', 'confidential-keywords.local.json'), JSON.stringify({ keywords: [WORD] }));
+  const conf = !cfg ? { keywords: [WORD] }
+    : cfg === 'external' ? { externalOnly: { keywords: [WORD] } }
+    : { externalOnly: { keywords: [WORD] }, localOnlyRepos: [repo] };
+  writeFileSync(join(home, '.claude', 'ops-agent', 'confidential-keywords.local.json'), JSON.stringify(conf));
   const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] });
   git('init', '-q');
   git('config', 'user.email', 't@example.com');
@@ -73,7 +78,7 @@ function repoWith(where, gh) {
     git('remote', 'add', 'origin', 'https://github.com/selftest-owner/selftest-repo.git');
     bin = join(home, 'bin');
     mkdirSync(bin);
-    const out = gh === 'private' ? 'echo PRIVATE' : gh === 'slow-diff' ? 'echo PUBLIC' : 'sleep 1.6; echo PUBLIC';
+    const out = gh === 'private' ? 'echo PRIVATE' : (gh === 'slow-diff' || gh === 'public') ? 'echo PUBLIC' : 'sleep 1.6; echo PUBLIC';
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\n${out}\n`);
     chmodSync(join(bin, 'gh'), 0o755);
     if (gh === 'slow-diff') {
@@ -87,7 +92,7 @@ function repoWith(where, gh) {
 }
 
 function run(hookPath, where, command, opts) {
-  const { home, repo, bin } = repoWith(where, opts.gh);
+  const { home, repo, bin } = repoWith(where, opts.gh, opts.cfg);
   try {
     const r = spawnSync('node', [hookPath], {
       input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, session_id: 's', cwd: opts.sub ? join(repo, 'sub') : repo }),
@@ -113,8 +118,9 @@ function expect(where, command, want, why, opts = {}) {
   // opts.text: deny 안내에 있어야 할 문구. 없으면 실패로 센다
   if (opts.text && !res.stdout.includes(opts.text)) got = `${got} (안내 문구 「${opts.text}」 없음)`;
   const base = run(baseHook, where, command, opts).decision;
-  const label = `[${where}${opts.sub ? ' · 하위 디렉토리' : ''}${opts.gh ? ` · ${opts.gh}` : ''}${opts.text ? ' · 안내 문구' : ''}]`;
-  const weaker = base === 'deny' && res.decision !== 'deny';
+  const label = `[${where}${opts.sub ? ' · 하위 디렉토리' : ''}${opts.gh ? ` · ${opts.gh}` : ''}${opts.cfg ? ` · ${opts.cfg}` : ''}${opts.text ? ' · 안내 문구' : ''}]`;
+  // relax: 이 변경이 의도해 기준보다 연 행이다. 기준 대비 단언에서 뺀다 (행마다 이유를 why 에 적는다)
+  const weaker = !opts.relax && base === 'deny' && res.decision !== 'deny';
   if (got === want && !weaker) { passed++; console.log(`ok   ${label} ${want} (기준 ${base}) ${JSON.stringify(command)}`); return; }
   failed++;
   console.log(`FAIL ${label} ${JSON.stringify(command)} — 기대 ${want}, 받은 값 ${got}, 기준 ${base}${weaker ? ' (기준보다 약함)' : ''}${why ? ` (${why})` : ''}`);
@@ -245,6 +251,15 @@ expect('none', 'git commit -m x', 'deny', '공개 여부 조회 1.6초 지연', 
 // 기본 예산(1.5초)은 검사 밖 고정 비용(약 0.75초)과 합쳐 예산 초과 분기로 먼저 막히므로, 예산을 2.1초로 두고
 // 검사 안 git diff 를 1.1초(git diff 시간 제한 1.2초 미만) 늦춘다: 검사 ≥ 절반(1.05초), 훅 전체 < 예산
 expect('none', 'git commit -m x', 'deny', '검사 1.1초(예산 2.1초의 절반 이상 · 예산 미만)', { gh: 'slow-diff', budget: 2100 });
+
+// ─── 원격 없는 로컬 전용 저장소 (#1500) ───
+// 공개 표면 전용 키워드가 스테이징된 단독 커밋. 선언하지 않았거나 원격이 있으면 지금처럼 막는다
+expect('staged', 'git commit -m x', 'deny', '원격 없음 · 선언 없음은 공개로 닫는다', { cfg: 'external' });
+expect('staged', 'git commit -m x', 'pass', '원격 없음 · 로컬 전용 선언은 private 표면', { cfg: 'local-only', relax: true });
+expect('staged', 'git commit -m x', 'pass', '하위 디렉토리에서도 저장소 최상위로 판정', { cfg: 'local-only', sub: true, relax: true });
+expect('staged', 'git commit -m x', 'deny', '선언했어도 원격이 생기면 원격 판정이 우선', { cfg: 'local-only', gh: 'public' });
+expect('staged', 'git commit -m x', 'pass', '선언했고 원격이 비공개면 지금처럼 통과', { cfg: 'local-only', gh: 'private' });
+expect('none', 'git add . && git commit -m x', 'pass', '비공개 레포와 같이 커밋 모양은 바꾸지 않는다', { cfg: 'local-only' });
 
 rmSync(baseDir, { recursive: true, force: true });
 console.log(failed ? `\n실패 ${failed}건` : `\n${passed}건 전부 통과`);
