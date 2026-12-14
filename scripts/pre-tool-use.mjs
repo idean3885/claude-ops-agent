@@ -230,6 +230,8 @@ const FLOW_SCAN_CHUNK = 4 << 20;
 // 판정 · 기록 · 차단은 다른 가드를 모두 통과한 호출의 respondContinue 안에서만 한다. 다른 가드에 막힌 쓰기를 세면 재시도가 두 번 남는다.
 // 이 가드가 막은 쓰기는 blocked 로 남긴다(막힌 수가 다시 열 조건 「첫 쓰기 지연 · 오탐」의 원천이다). 막힌 쓰기는 흔적을 소비하지 않는다.
 const EXPERT_ROUTE_DISABLE = process.env.OPS_AGENT_EXPERT_ROUTE_DISABLE === '1';
+// 경유 누락은 기록만 하고 막지 않는다 (#1492). 차단은 OPS_AGENT_EXPERT_ROUTE_BLOCK=1 일 때만이다. 전문가 경유의 재검토는 #1494.
+const EXPERT_ROUTE_BLOCK = process.env.OPS_AGENT_EXPERT_ROUTE_BLOCK === '1';
 const ROUTE_OVERLAY_FILE = () => join(homedir(), '.claude', 'ops-agent', 'route-surfaces.local.json');
 const ROUTE_GH = String.raw`^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+`;
 const ROUTE_REPO_OPT = String.raw`(?:(?:-R|--repo)(?:=\S+|\s+\S+)\s+)*`;
@@ -2436,6 +2438,7 @@ function rememberPassedBodies(found, judged) {
 
 // 막는가. 판정 불가(대화 기록 없음 · 예산 · 전문가 스킬만)는 막지 않는다. 인라인만 판정 불가 가운데 막는다(ADR-0043 열린 질문 첫 항목의 결정).
 function routeBlocks(found, judged) {
+  if (!EXPERT_ROUTE_BLOCK) return false;
   if (found.rangeUnknown) return false;
   if (judged.verdict === 'missed') return true;
   return judged.verdict === 'unknown' && judged.reason === 'inline';

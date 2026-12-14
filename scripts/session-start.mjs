@@ -429,14 +429,7 @@ function assembleGlobalClaudeMd() {
   } catch { /* non-critical */ }
 }
 
-// --- Trials: 시범 적용 규칙 주입 (세션 1회, 디렉토리 무관) ---
-// 외부 규범·도구를 정식 등재 전에 기간을 두고 써 보는 상태를 세션마다 올린다.
-// 파일이 사용자 스코프(~/.claude/ops-agent/)에 있어 작업 디렉토리가 바뀌어도 풀리지 않는다.
-// 메모리는 프로젝트 디렉토리별이라 운반체로 쓰지 않는다 (#442).
-// 시범이라도 호출형이 아니라 상시형이다. 사용자가 「확인」을 부르지 않는다.
-// 지표: jsonl 의 groupBy 필드 값별 줄 수, 또는 ratio [분자 필드, 분모 필드] 의 합 비율 (#1154).
-// since 가 없으면 trial 의 started 이후 ts 만 집계한다.
-// 지표가 없는 시범은 주입하지 않고 블록 끝 한 줄로 이름만 알린다 (ADR-0043 결정 4, #1477 로 원인 갈래 제거).
+// --- 지표 파일 읽기 (경로 요약이 쓴다) ---
 // 파일 없음 · 형식 오류는 조용히 건너뛴다 (세션 시작을 막지 않는다).
 const METRIC_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -467,56 +460,6 @@ function readMetricLines(file) {
   }
 }
 
-const RATIO_FIELD_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const isRatio = m => Array.isArray(m.ratio) && m.ratio.length === 2 && m.ratio.every(f => typeof f === 'string' && RATIO_FIELD_RE.test(f));
-// 집계할 수 있는 지표인가. groupBy 와 ratio 중 하나가 있어야 한다.
-// source · groupBy 는 비지 않은 문자열, ratio 는 필드 이름 둘이어야 유효하다. 다른 타입은 집계가 조용히 「기록 없음」이 된다
-const nonEmptyString = v => typeof v === 'string' && v.length > 0;
-const isValidMetric = m => !!(m && nonEmptyString(m.source) && (nonEmptyString(m.groupBy) || isRatio(m)));
-
-function buildMetricText(m, started) {
-  try {
-    if (!isValidMetric(m)) return '';
-    const ratio = isRatio(m) ? m.ratio : null;
-    const label = m.name || (ratio ? ratio.join('/') : m.groupBy);
-    const files = metricSources(m.source);
-    if (files.length === 0) return `${label} 기록 없음`;
-    const from = Date.parse(m.since || started || '');
-    const counts = new Map();
-    let num = 0, den = 0, ratioLines = 0;
-    let truncated = false;
-    for (const file of files) {
-      const read = readMetricLines(file);
-      truncated = truncated || read.truncated;
-      for (const line of read.lines) {
-        if (!line.trim()) continue;
-        let row;
-        try { row = JSON.parse(line); } catch { continue; }
-        if (!row || typeof row !== 'object') continue;
-        if (!Number.isNaN(from)) {
-          const ts = Date.parse(row.ts);
-          if (Number.isNaN(ts) || ts < from) continue;
-        }
-        if (ratio) {
-          // 두 필드가 모두 수인 줄만 센다. 한쪽만 있는 줄(호출 수를 적지 않은 위임 기록 등)은 분모를 흔든다
-          const [a, b] = ratio.map(f => row[f]);
-          if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) continue;
-          num += a; den += b; ratioLines++;
-          continue;
-        }
-        const key = String(row[m.groupBy] ?? '(없음)');
-        counts.set(key, (counts.get(key) || 0) + 1);
-      }
-    }
-    const note = truncated ? ` (파일 끝 ${METRIC_MAX_BYTES / 1024 / 1024}MB 만 집계)` : '';
-    if (ratio) return den > 0 ? `${label} ${(num / den).toFixed(2)} (${num}/${den} · ${ratioLines}줄)${note}` : `${label} 기록 없음${note}`;
-    if (counts.size === 0) return `${label} 기록 없음${note}`;
-    return `${label} ${[...counts].map(([k, n]) => `${k} ${n}`).join(' · ')}${note}`;
-  } catch {
-    return '';
-  }
-}
-
 // 표준 용어 목록은 미러만으로는 세션이 내용을 모른다. 섞어 쓴 말을 알아보려면 목록이 컨텍스트에 있어야 한다.
 // 교정은 섞어 쓴 말을 알아보는 데서 시작하므로 항목당 한 줄(제목 · 섞어 쓴 말 · 다른 세트 이름)만 넣고, 구분 · 예문 · 갈리는 지점은 걸렸을 때 원천에서 읽는다.
 // 상주분이 인덱스라 항목 수를 묶을 필요가 없다. 익힌 항목은 주입하지 않는다.
@@ -538,46 +481,6 @@ function buildTermsContext() {
     const lines = entries.filter(e => e.mixed).map(e => `- ${e.title}: ${e.mixed}${e.others.length ? ` / 다른 세트: ${e.others.join(' ')}` : ''}`);
     if (lines.length === 0) return '';
     return ['', `[표준 용어 — 목록에 있는 개념은 이 말을 쓴다. 「표준 용어: 섞어 쓴 말 / 다른 세트」 인덱스다. 섞어 쓴 말이 보이면 원천의 그 항목(구분 · 예문)을 읽고 교정한다: ${join(opsAgentGlobal, 'style-rules', 'base', 'terms.md')}]`, ...lines].join('\n');
-  } catch {
-    return '';
-  }
-}
-
-function buildTrialsContext() {
-  try {
-    const path = join(opsAgentGlobal, 'trials.local.json');
-    if (!existsSync(path)) return '';
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    const live = (parsed.trials || []).filter(t => t && t.name && !t.ended);
-    // 지표가 없는 시범은 어시스턴트가 스스로 적는 기록에만 기대 판정 근거가 없다. 적용하지 않고 이름만 알린다
-    const registered = t => Array.isArray(t.metrics) && t.metrics.some(isValidMetric);
-    const active = live.filter(registered);
-    const unregistered = live.filter(t => !registered(t)).map(t => t.name);
-    if (live.length === 0) return '';
-    const lines = [''];
-    if (active.length) lines.push('[시범 적용 중 — 자연어 항시 적용. 사용자가 확인을 부르지 않는다. 판정은 검토 조건 충족 시]');
-    for (const t of active) {
-      lines.push(`- ${t.name}${t.title ? ` · ${t.title}` : ''}${t.started ? ` (${t.started}~)` : ''}`);
-      for (const r of t.rules || []) lines.push(`  규칙: ${r}`);
-      if (t.review) lines.push(`  검토 조건: ${t.review}`);
-      // 지표 · 기준 · 판정일: trial 당 최대 4줄
-      const metricTexts = (Array.isArray(t.metrics) ? t.metrics : []).map(m => buildMetricText(m, t.started)).filter(Boolean);
-      if (metricTexts.length) lines.push(`  지표: ${metricTexts.join(' / ')}`);
-      const criteria = (Array.isArray(t.criteria) ? t.criteria : []).filter(c => typeof c === 'string' && c);
-      if (criteria.length) lines.push(`  기준: ${criteria.join(' / ')}`);
-      if (typeof t.reviewAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.reviewAt)) {
-        lines.push(`  판정일: ${t.reviewAt}`);
-        // why: 판정일은 사용자 달력 기준이다. UTC 로 비교하면 한국 자정 직후 9시간 동안 하루 늦게 잡힌다
-        if (new Date().toLocaleDateString('sv-SE') >= t.reviewAt) {
-          lines.push('  판정일 도래: 기준과 지표를 대조해 정식 도입 · 폐기 · 재검토를 사용자에게 묻는다');
-        }
-      }
-      lines.push(`  산출물·관찰은 ${path} 의 log 에 한 줄씩 더한다`);
-    }
-    if (unregistered.length) {
-      lines.push(`[시범 미등록] ${unregistered.join(' · ')}: metrics 가 없어 적용하지 않는다 (docs/hooks-config.md 「시범 적용」)`);
-    }
-    return lines.join('\n');
   } catch {
     return '';
   }
@@ -709,7 +612,6 @@ if (identity) {
 
 parts.push(buildSkillContext(provider));
 parts.push(buildTermsContext());
-parts.push(buildTrialsContext());
 parts.push(buildRouteSummary());
 parts.push(buildAutoMemoryNotice());
 
