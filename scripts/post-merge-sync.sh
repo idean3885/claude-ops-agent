@@ -67,6 +67,15 @@ if [ -n "$FOLDER" ]; then
     echo "✔ 워킹 카피를 origin/main 으로 맞춤"
   elif git -C "$FOLDER" rebase --quiet origin/main; then
     echo "✔ 올리지 않은 로컬 커밋을 origin/main 위로 다시 쌓음"
+    # 다시 쌓으면 로컬 커밋의 체인지로그 항목이 방금 끊긴 릴리즈 절 아래로 갈 수 있다. Unreleased 로 되돌린다
+    ENTRIES=$(git -C "$FOLDER" diff origin/main..HEAD -- CHANGELOG.md | sed -n 's/^+\(\* .*\)$/\1/p')
+    if [ -n "$ENTRIES" ]; then
+      MOVED=$(ROOT_DIR="$FOLDER" ENTRIES="$ENTRIES" python3 "$FOLDER/scripts/changelog.py" requeue)
+      if [ "${MOVED:-0}" -gt 0 ]; then
+        git -C "$FOLDER" commit --quiet -m "chore: 다시 쌓은 체인지로그 항목을 Unreleased 로 되돌린다" -- CHANGELOG.md
+        echo "✔ 체인지로그 항목 ${MOVED}건을 Unreleased 로 되돌림"
+      fi
+    fi
   else
     git -C "$FOLDER" rebase --abort 2>/dev/null || true
     echo "✘ 로컬 커밋이 머지 결과와 부딪힙니다. 워킹 카피는 그대로 두었습니다: $FOLDER" >&2; exit 1

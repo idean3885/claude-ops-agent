@@ -74,6 +74,33 @@ def parse_type(entry):
     return t, breaking, rest.strip()
 
 
+def insert_unreleased(body, category, line):
+    """Unreleased 의 category 절에 line 을 넣은 본문을 돌려준다. Unreleased 가 없으면 만든다."""
+    span = unreleased_block(body)
+    if span is None:
+        body = '\n\n' + UNRELEASED + '\n' + body.lstrip('\n')
+        span = unreleased_block(body)
+    start, end = span
+    block = body[start:end]
+
+    sub = re.search(r'^### %s\s*$' % re.escape(category), block, re.M)
+    if sub:
+        nxt = re.search(r'^### ', block[sub.end():], re.M)
+        ins = sub.end() + (nxt.start() if nxt else len(block) - sub.end())
+        block = block[:ins].rstrip('\n') + '\n' + line + '\n\n' + block[ins:].lstrip('\n')
+    else:
+        # 분류는 Keep a Changelog 순서로 배치한다. 순서가 흔들리면 같은 절을 찾는 눈이 매번 새로 훑는다.
+        later = [c for c in CATEGORIES[CATEGORIES.index(category) + 1:]
+                 if re.search(r'^### %s\s*$' % re.escape(c), block, re.M)]
+        new_sub = '### %s\n%s\n\n' % (category, line)
+        if later:
+            at = re.search(r'^### %s\s*$' % re.escape(later[0]), block, re.M).start()
+            block = block[:at] + new_sub + block[at:]
+        else:
+            block = block.rstrip('\n') + '\n\n' + new_sub
+    return body[:start] + block + body[end:]
+
+
 def cmd_add():
     entry = os.environ['ENTRY'].strip()
     cat_arg = os.environ.get('CATEGORY_ARG', '').strip()
@@ -112,31 +139,43 @@ def cmd_add():
 
     p = changelog_path()
     head, body = split_head(p.read_text(encoding='utf-8'))
-    span = unreleased_block(body)
-    if span is None:
-        body = '\n\n' + UNRELEASED + '\n' + body.lstrip('\n')
-        span = unreleased_block(body)
-    start, end = span
-    block = body[start:end]
-
-    sub = re.search(r'^### %s\s*$' % re.escape(category), block, re.M)
-    if sub:
-        nxt = re.search(r'^### ', block[sub.end():], re.M)
-        ins = sub.end() + (nxt.start() if nxt else len(block) - sub.end())
-        block = block[:ins].rstrip('\n') + '\n' + line + '\n\n' + block[ins:].lstrip('\n')
-    else:
-        # 분류는 Keep a Changelog 순서로 배치한다. 순서가 흔들리면 같은 절을 찾는 눈이 매번 새로 훑는다.
-        later = [c for c in CATEGORIES[CATEGORIES.index(category) + 1:]
-                 if re.search(r'^### %s\s*$' % re.escape(c), block, re.M)]
-        new_sub = '### %s\n%s\n\n' % (category, line)
-        if later:
-            at = re.search(r'^### %s\s*$' % re.escape(later[0]), block, re.M).start()
-            block = block[:at] + new_sub + block[at:]
-        else:
-            block = block.rstrip('\n') + '\n\n' + new_sub
-    p.write_text(head + body[:start] + block + body[end:], encoding='utf-8')
+    p.write_text(head + insert_unreleased(body, category, line), encoding='utf-8')
     print('✔ Unreleased · %s 에 적립' % category)
     print('  ' + line)
+
+
+def cmd_requeue():
+    """로컬 커밋이 더한 항목이 릴리즈 절 아래에 있으면 Unreleased 로 되돌린다 (#1492).
+
+    올리지 않은 로컬 커밋을 머지 결과 위로 다시 쌓으면, Unreleased 에 있던 항목이 방금 끊긴
+    릴리즈 절 아래로 들어간다. 그 버전에는 들어가지 않은 변경이라 다음 릴리즈가 빠뜨린다.
+    ENTRIES 는 로컬 커밋이 더한 항목 줄(「* 」로 시작)이다. 옮긴 수를 출력한다.
+    """
+    entries = [e for e in os.environ.get('ENTRIES', '').split('\n') if e.startswith('* ')]
+    p = changelog_path()
+    head, body = split_head(p.read_text(encoding='utf-8'))
+    moved = 0
+    for entry in entries:
+        span = unreleased_block(body)
+        after = span[1] if span else 0
+        pat = re.compile(r'^%s[ \t]*\n' % re.escape(entry), re.M)
+        m = pat.search(body, after)
+        if not m:
+            continue
+        cat = None
+        for c in re.finditer(r'^### (\w+)\s*$', body[:m.start()], re.M):
+            cat = c.group(1)
+        if cat not in CATEGORIES:
+            continue
+        body = body[:m.start()] + body[m.end():]
+        # 비게 된 분류 절은 지운다
+        body = re.sub(r'^### \w+\s*\n(?=\s*(?:### |## \[|\Z))', '', body, flags=re.M)
+        body = re.sub(r'\n{3,}', '\n\n', body)
+        body = insert_unreleased(body, cat, entry)
+        moved += 1
+    if moved:
+        p.write_text(head + body, encoding='utf-8')
+    print(moved)
 
 
 def cmd_release():
@@ -190,4 +229,4 @@ def cmd_next():
 
 
 if __name__ == '__main__':
-    {'add': cmd_add, 'release': cmd_release, 'next': cmd_next}[sys.argv[1]]()
+    {'add': cmd_add, 'release': cmd_release, 'next': cmd_next, 'requeue': cmd_requeue}[sys.argv[1]]()

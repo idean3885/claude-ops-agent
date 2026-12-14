@@ -160,7 +160,7 @@ main ────────────────●─────
 
 머지 직전에는 `scripts/final-check.sh <PR번호> --notes <파일>` 의 통과 기록이 있어야 한다. 없으면 훅이 `gh pr merge` 를 막는다 (#612, [docs/action-gate.md](docs/action-gate.md) 「최종 점검 통과 기록」). 이 레포는 사상 유형이라 병합은 사람이 웹에서 하고, 어시스턴트는 상황 보고에 통과 기록 경로를 첨부한다 (ADR-0028 · ADR-0029).
 
-머지 후 `./scripts/post-merge-sync.sh` 로 로컬 캐시를 맞춘다 (릴리즈 잡 대기 + 마켓플레이스 update + 활성 세션 경로 복원). 실행 자리는 flow 머지 후 정리 단계다 (`skills/flow/SKILL.md` 「머지 안전장치」).
+머지 후 `./scripts/post-merge-sync.sh` 로 로컬을 맞춘다. 워킹 카피로 실행 중이면 워킹 카피를 머지 결과로 맞추고 올리지 않은 로컬 커밋을 그 위로 다시 쌓는다(체인지로그 항목은 Unreleased 로 되돌린다). 원격 마켓플레이스 설치면 릴리즈 잡 대기 + 마켓플레이스 update + 활성 세션 경로 복원이다. 실행은 어시스턴트가 한다. 실행 자리는 flow 머지 후 정리 단계다 (`skills/flow/SKILL.md` 「머지 안전장치」).
 
 한 세션에서 잡은 이슈는 몇 개든 PR 하나로 묶는다. 이슈마다 커밋 하나를 두고 커밋 제목에 이슈 번호를 적는다. 막힌 이슈는 묶음에서 제외하고 열어 둔다. 실패는 롤포워드로 고친다 ([ADR-0039](docs/adr/0039-session-bundle-one-commit-per-issue.md) · [ADR-0038](docs/adr/0038-one-purpose-one-pr-roll-forward.md)).
 
@@ -237,6 +237,11 @@ main ────────────────●─────
 - [ ] **세션 시작 트리거 표에 실리는 스킬(flow · setup · backlog-refinement)의 트리거(description)를 고쳤으면 PR 단계 트리거 점검을 실행한다.** 「리뷰 요청」이 트리거로 돌아오면 사람이 할 행위를 어시스턴트가 받는다.
   ```bash
   node scripts/selftest-pr-stage-triggers.mjs
+  ```
+- [ ] **`scripts/changelog.py` 를 고쳤으면 자체 점검을 실행한다.** 버전 선택이나 다시 쌓은 항목 되돌리기가 무너지면 릴리즈 번호 · 노트가 조용히 어긋난다.
+  ```bash
+  python3 scripts/selftest-changelog-next.py
+  python3 scripts/selftest-changelog-requeue.py
   ```
 - [ ] **`config/style-rules/metrics/tells_count.py` 를 고쳤으면 자체 점검을 실행한다.** 진단 앵커는 탐지가 무너져도 0 을 내며 조용히 통과한다.
   ```bash
