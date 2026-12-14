@@ -711,12 +711,30 @@ function inputCase(name, notes, wantPass, reasonHas = '') {
   console.log(`${ok ? '  OK' : '  XX'}  주장 검증 입력: ${name} — ${out || '통과'}`);
 }
 inputCase('원문 파일 경로', `## 주장 검증\n- 이슈 본문: ${issueRaw}\n- 1회: 차단 0건\n`, true);
-inputCase('이슈 없는 PR 은 사유와 함께', '## 주장 검증\n- 이슈 본문: 없음 — 이슈 없는 문서 정정\n- 1회: 차단 0건\n', true);
+inputCase('「없음 — 사유」는 쓰지 않는다 (#1498)', '## 주장 검증\n- 이슈 본문: 없음 — 이슈 없는 문서 정정\n- 1회: 차단 0건\n', false, '쓰지 않는다');
 inputCase('경로 줄 없음', '## 주장 검증\n- 1회: 차단 0건\n', false, '이슈 본문');
 inputCase('다른 절의 경로 줄', `## 교정\n- 이슈 본문: ${issueRaw}\n\n## 주장 검증\n- 1회: 차단 0건\n`, false, '이슈 본문');
 inputCase('없는 파일', '## 주장 검증\n- 이슈 본문: /nonexistent/issue.md\n', false, '없다');
 inputCase('빈 파일', `## 주장 검증\n- 이슈 본문: ${issueEmpty}\n`, false, '비어');
-inputCase('사유 없는 없음', '## 주장 검증\n- 이슈 본문: 없음\n', false, '사유');
+inputCase('사유 없는 없음', '## 주장 검증\n- 이슈 본문: 없음\n', false, '쓰지 않는다');
+// 이슈 연결 (#1498). PR 은 이슈를 닫으려고 있다. 연결 이슈가 없으면 외부 트래커 레포의 본문 첫 줄 티켓 링크만 인정한다
+function linkCase(name, count, body, wantPass) {
+  const file = join(reviewDir, `link-${typeCaseCount}.md`);
+  writeFileSync(file, body);
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; issue_link_failure "$2" "$3"', 'selftest', FC, String(count), file], { encoding: 'utf8' });
+  const out = (res.stdout || '').trim();
+  const ok = res.status === 0 && (wantPass ? out === '' : out.includes('연결 이슈가 없다'));
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  이슈 연결: ${name} — ${out || '통과'}`);
+}
+linkCase('연결 이슈 1개', 1, '## What\n- 무엇\n', true);
+linkCase('연결 이슈 0개 · 링크 없음', 0, '## What\n- 무엇\n', false);
+linkCase('연결 이슈 0개 · 첫 줄 태스크 링크(외부 트래커)', 0, '\nhttps://tracker.example/project/tasks/123\n\n## What\n', true);
+linkCase('연결 이슈 0개 · 템플릿 「관련 태스크」 절의 링크', 0, '## 개요\n- 무엇\n\n## 관련 태스크\n- https://tracker.example/project/tasks/42\n', true);
+linkCase('연결 이슈 0개 · Jira 형식', 0, '본문\nhttps://jira.example/browse/ABC-12\n', true);
+linkCase('연결 이슈 0개 · 이슈 · 태스크가 아닌 링크', 0, '## What\n- 참고 https://docs.example/guide/setup\n', false);
+linkCase('빈 본문', 0, '', false);
 // 커밋 정리 (ADR-0039, #1013). 세션 묶음 PR 은 이슈마다 커밋 하나다. 이슈 번호는 제목 줄에서만 읽는다.
 function commitCase(name, msgs, wantPass, reasonHas = '') {
   const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; commit_issue_failure', 'selftest', FC], { encoding: 'utf8', input: msgs.map((m) => `${m}\x1e`).join('') });
@@ -744,7 +762,7 @@ commitCase('커밋 없음', [], false, '커밋이 없다');
 {
   // 진입점 배선. 함수만 부르는 위 케이스는 본 경로에서 h 를 부르지 않아도 통과하므로 소스로 확인한다.
   const src = readFileSync(FC, 'utf8');
-  const ok = (src.match(/LC_ALL=C awk/g) || []).length >= 2 && src.includes('review_failure=$(claim_check_failure "$NOTES" "$required_reason" "$emergency")') && src.includes('design_source_hits "$ROOT"') && src.includes('what_change_reason "$n"') && src.includes('emergency_open && emergency=1') && src.includes('[ "$pr_names_rc" -ne 0 ] && claim_required+=("변경 파일 조회 실패")') && src.includes('claim_required+=("#$n 조회 실패")') && src.includes('claim_required+=("연결 이슈 조회 실패")') && src.includes('if [ "$(claim_round_count "$NOTES")" -gt 0 ]; then\n    input_failure=$(claim_input_failure "$NOTES")') && /\nexit 0\s*$/.test(src) && src.includes('fail h "주장 검증: $review_failure"') && src.includes('fail h "주장 검증: 노트 파일이 없다"') && src.includes('input_failure=$(claim_input_failure "$NOTES")') && src.includes('fail h "주장 검증 입력: $input_failure"');
+  const ok = (src.match(/LC_ALL=C awk/g) || []).length >= 2 && src.includes('review_failure=$(claim_check_failure "$NOTES" "$required_reason" "$emergency")') && src.includes('design_source_hits "$ROOT"') && src.includes('what_change_reason "$n"') && src.includes('emergency_open && emergency=1') && src.includes('[ "$pr_names_rc" -ne 0 ] && claim_required+=("변경 파일 조회 실패")') && src.includes('claim_required+=("#$n 조회 실패")') && src.includes('claim_required+=("연결 이슈 조회 실패")') && src.includes('link_failure=$(issue_link_failure "$(printf') && src.includes('fail j "$link_failure"') && src.includes('fail j "연결 이슈를 조회하지 못했다') && src.includes('if [ "$issues_rc" -eq 0 ]; then\n    wtmp=$(mktemp -d)') && src.includes('if [ "$(claim_round_count "$NOTES")" -gt 0 ]; then\n    input_failure=$(claim_input_failure "$NOTES")') && /\nexit 0\s*$/.test(src) && src.includes('fail h "주장 검증: $review_failure"') && src.includes('fail h "주장 검증: 노트 파일이 없다"') && src.includes('input_failure=$(claim_input_failure "$NOTES")') && src.includes('fail h "주장 검증 입력: $input_failure"');
   if (!ok) failed++;
   typeCaseCount++;
   console.log(`${ok ? '  OK' : '  XX'}  주장 검증: 진입점이 h 를 판정한다 — ${ok ? '배선 있음' : '배선 없음'}`);
