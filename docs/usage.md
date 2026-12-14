@@ -35,7 +35,6 @@ claude plugin update ops-agent@ops-agent
 | SessionStart | provider 감지 (git remote host → 트래커 정의) | 자동 적용 |
 | SessionStart | git identity 를 provider 기준으로 설정 | 자동 적용 |
 | SessionStart | 작성 규칙을 `~/.claude/ops-agent/style-rules/` 로 미러 | 자동 적용 |
-| SessionStart | 시범 적용 규칙 주입 (`~/.claude/ops-agent/trials.local.json`, 세션 1회, 디렉토리 무관). 지표도 원인도 없는 시범은 주입하지 않고 「시범 미등록」 한 줄로 알림 | 자동 적용 |
 | SessionStart | 경로 요약 한 줄: 최근 7일 공유 표면 쓰기 경유 · 누락 · 판정 불가, 플로우 진입 누락 ([hooks-config](hooks-config.md#세션-시작-경로-요약)) | 알림 |
 | PreToolUse | 대외비 키워드가 공개 표면으로 전송되는 명령 | **실행 전 차단** |
 | PreToolUse | 커밋·PR·이슈 본문의 구현 세부 서술 | **실행 전 차단** |

@@ -27,94 +27,6 @@
 
 룰 추가는 JSON 에 객체 하나만 더하면 즉시 반영됩니다(Python 정규식).
 
-## 시범 적용 (trials)
-
-외부 규범·도구를 정식 등재 전에 기간을 두고 써 보는 상태를 SessionStart 가 세션마다 주입합니다. 시범이라도 호출형이 아니라 **상시형**이고, 사용자가 확인을 부르지 않습니다.
-
-| 위치 | 역할 |
-|------|------|
-| `~/.claude/ops-agent/trials.local.json` | 시범 목록 (사용자 소유). 작업 디렉토리와 무관하게 읽힘 |
-| `config/trials.example.json` | 필드 예시 |
-
-`ended` 가 있는 항목은 주입하지 않습니다. 자동 지표(유효한 `metrics` 항목)가 없는 항목도 주입하지 않고, 시범 블록 끝에 한 줄로 이름만 알립니다 ([ADR-0043](adr/0043-doc-structure-change-routes-through-expert.md) 결정 4). 어시스턴트가 스스로 적는 `log` 에만 기대는 시범은 판정 근거가 쌓이지 않기 때문입니다.
-
-```
-[시범 미등록] a · b: metrics 가 없어 적용하지 않는다 (docs/hooks-config.md 「시범 적용」)
-```
-
-산출물·관찰은 관찰한 그 자리에서 `log` 에 한 줄씩 더하고, 판정은 세션 끝이 아니라 `review` 조건이 충족될 때 합니다. 프로젝트 메모리는 디렉토리별이라 이 용도의 운반체로 쓰지 않습니다 (#442). 판정일이 오면 세션 시작 안내에 따라 유지 · 폐기 · 조정을 사용자에게 묻습니다.
-
-선택 필드로 판정 근거를 시범에 붙일 수 있습니다. 세션 시작 때 trial 마다 최대 4줄(지표 · 기준 · 판정일 · 도래 안내)이 더해집니다.
-
-| 필드 | 형식 | 역할 |
-|------|------|------|
-| `metrics` | `[{ name, source, groupBy \| ratio, since? }]` | `groupBy` 와 `ratio` 중 하나가 있어야 유효한 지표입니다. `groupBy` 는 `source`(jsonl)의 그 필드 값별 줄 수를 집계합니다. `ratio: [분자 필드, 분모 필드]` 는 두 필드가 모두 수인 줄만 합산해 `이름 0.29 (5/17 · 16줄)` 로 냅니다(분모 합이 0 이면 「기록 없음」). `since` 가 없으면 `started` 이후 `ts`(ISO 문자열)만 집계합니다. 파일이 없으면 「기록 없음」으로 냅니다. 파일 이름에 `*` 가 있으면 그 디렉토리에서 글롭으로 맞는 파일을 모두 합쳐 집계합니다(디렉토리 부분의 `*` 는 지원하지 않습니다). 파일이 5MB 를 넘으면 「기록 없음」으로 두지 않고 파일 끝 5MB 만 읽어 집계하며(잘린 첫 줄은 버림) 지표 끝에 `(파일 끝 5MB 만 집계)` 를 붙입니다. |
-| `criteria` | 문자열 배열 | 판정 기준입니다. ` / ` 로 이어 한 줄로 냅니다. |
-| `reviewAt` | `YYYY-MM-DD` | 판정일입니다. 오늘이 이 날 이후면 기준과 지표를 대조해 정식 도입 · 폐기 · 재검토를 사용자에게 묻는 안내가 추가됩니다. |
-
-```json
-{
-  "name": "final-check",
-  "started": "2026-09-01",
-  "metrics": [{ "name": "차단", "source": "~/.claude/ops-agent/metrics/final-check.jsonl", "groupBy": "result" }],
-  "criteria": ["blocked 가 fail 보다 많다", "오탐 신고 0건"],
-  "reviewAt": "2026-10-01"
-}
-```
-
-```
-지표: 차단 blocked 3 · pass 5 · fail 2
-기준: blocked 가 fail 보다 많다 / 오탐 신고 0건
-판정일: 2026-10-01
-```
-
-비율 지표는 한 줄에 분자 · 분모가 함께 있는 기록(위임 기록의 부른 수 · 불러야 했던 수)에 씁니다.
-
-```json
-{
-  "name": "delegation-trial",
-  "started": "2026-11-01",
-  "metrics": [
-    { "name": "호출", "source": "~/.claude/ops-agent/metrics/delegation.jsonl", "ratio": ["calls_made", "calls_expected"] },
-    { "name": "결과", "source": "~/.claude/ops-agent/metrics/delegation.jsonl", "ratio": ["done", "items"] }
-  ]
-}
-```
-
-```
-지표: 호출 0.29 (14/48 · 16줄) / 결과 0.74 (63/85 · 25줄)
-```
-
-**스킬 사용 기록**: `pre-tool-use.mjs` 가 Skill 도구 호출과 플러그인 설치본(`~/.claude/plugins/` · `~/.claude/ops-agent/current/`)의 `skills/<이름>/SKILL.md` Read 를 스킬 사용으로 세어 `~/.claude/ops-agent/metrics/skill-use-YYYY-MM.jsonl` 에 한 줄 남깁니다 (#1135). 새 스킬은 등록 없이 쌓입니다.
-
-| 항목 | 값 |
-|------|-----|
-| 필드 | `ts` · `session` · `skill` · `repo`(작업 디렉토리 basename) 넷뿐. Skill 도구의 args · 전체 경로는 남기지 않는다. 스킬 이름 앞 네임스페이스(`ops-agent:`)는 뗀다. |
-| 세지 않는 것 | 레포 워킹 카피의 SKILL.md Read(스킬을 쓴 것이 아니라 고치는 것), SKILL.md 가 아닌 파일 Read, 다른 도구 |
-| 중복 | 같은 세션 · 같은 스킬은 첫 1회만 센다. 세션별 캐시 `.cache/skill-use/<세션>.txt` 로 판정하고, 14일 지난 캐시는 새 세션 첫 기록 때 지운다. |
-| 비용 | Skill · Read 가 아닌 도구 호출은 도구 이름 비교만 하고 파일 접근이 없다. Read 는 경로 정규식만 보고 설치본 SKILL.md 일 때만 캐시를 연다. |
-| 파일 | 달마다 나눠 한 파일이 5MB 에 닿는 시점을 늦춘다. 기록 실패는 판정을 바꾸지 않는다. |
-| 자체 점검 | `node scripts/selftest-skill-use.mjs` (집계 · 알림 포함) |
-| 비활성 | `OPS_AGENT_SKILL_USE_DISABLE=1` |
-
-```json
-{
-  "name": "skill-trial",
-  "started": "2026-11-01",
-  "metrics": [{ "name": "스킬 사용", "source": "~/.claude/ops-agent/metrics/skill-use-*.jsonl", "groupBy": "skill" }]
-}
-```
-
-- 지표: 훅이 자동으로 남기는 jsonl 만, 체감 점수 제외
-- 기준 미달: 폐기가 아니라 재검토
-- 읽기 실패 · 형식 오류: 조용히 건너뜀, 세션 시작은 막지 않음
-
-```json
-{ "pattern": "포괄적|체계적", "replacement": "구체 표현 (무엇을/어떻게)", "reason": "AI 슬롭 (추상적 과장 형용사)" }
-```
-
-신규 패턴은 먼저 `base/ai-tells.md` 분류 체계에 카테고리 ID 를 부여하고, S1 으로 판정될 때 등록합니다.
-
 ## lint 자동 점검
 
 문서 편집(Edit/Write) 직후 lint 관점(AI 티·가독성·톤·구두점) 자가 점검을 유도하는 PostToolUse hook 입니다. 발동 조건은 둘 중 하나입니다.
@@ -234,7 +146,7 @@ DB 클라이언트(`mysql` · `mariadb` · `mysqldump` · `mysqlsh`)를 실행�
 
 ## 전문가 경유 지표
 
-`pre-tool-use.mjs` 가 공유 표면 쓰기를 만나면, 다른 가드를 모두 통과한 뒤 그 세션 대화 기록에서 기술 커뮤니케이션 전문가의 판정 흔적을 찾아 `~/.claude/ops-agent/metrics/expert-route-YYYY-MM.jsonl` 에 한 줄 남기고, 누락 · 인라인(메인 세션의 전문가 파일 직접 읽기) · 마지막 판정 revise · hold 면 쓰기를 막습니다 ([ADR-0043](adr/0043-doc-structure-change-routes-through-expert.md) 결정 2). 마지막 판정이 pass 여도 올리는 본문이 판정받은 본문과 다르면 막습니다 (#1402). 대조하는 본문에 금지 표현 사전(`config/style-rules/forbidden-words.json`)의 표현이 있으면 판정과 상관없이 막습니다 (#1442). 막을 때는 전문가를 서브에이전트로 불러 판정을 받은 뒤 다시 쓰라는 안내 한 줄을 내고, 본문 때문에 막으면 해시 표식을 내는 법(`body-hash.mjs`)을 함께 안내합니다.
+`pre-tool-use.mjs` 가 공유 표면 쓰기를 만나면, 다른 가드를 모두 통과한 뒤 그 세션 대화 기록에서 기술 커뮤니케이션 전문가의 판정 흔적을 찾아 `~/.claude/ops-agent/metrics/expert-route-YYYY-MM.jsonl` 에 한 줄 남기고, 누락 · 인라인(메인 세션의 전문가 파일 직접 읽기) · 마지막 판정 revise · hold 면 쓰기를 막는 판정을 냅니다. 실제로 막는 것은 차단 스위치를 켰을 때뿐이고, 기본값은 기록만 합니다 ([ADR-0043](adr/0043-doc-structure-change-routes-through-expert.md) 결정 2). 마지막 판정이 pass 여도 올리는 본문이 판정받은 본문과 다르면 막습니다 (#1402). 대조하는 본문에 금지 표현 사전(`config/style-rules/forbidden-words.json`)의 표현이 있으면 판정과 상관없이 막습니다 (#1442). 막을 때는 전문가를 서브에이전트로 불러 판정을 받은 뒤 다시 쓰라는 안내 한 줄을 내고, 본문 때문에 막으면 해시 표식을 내는 법(`body-hash.mjs`)을 함께 안내합니다.
 
 | 항목 | 값 |
 |------|-----|
@@ -243,7 +155,7 @@ DB 클라이언트(`mysql` · `mariadb` · `mysqldump` · `mysqlsh`)를 실행�
 | 본문 대조 | 판정본 해시 표식은 결과 문자열 안에서 판정 첫 줄 뒤 아무 줄의 `[tech-comm-body: sha256=<소문자 hex 64자>]` 이고 본문마다 한 줄이다. 줄 앞뒤 공백은 무시한다(넘김 보고의 들여쓰기). 첫 줄 앞의 표식과 메인 세션 텍스트의 표식은 세지 않고, 마지막 판정의 목록만 쓴다. 해시는 `node scripts/body-hash.mjs <파일>`(설치본 `~/.claude/ops-agent/current/scripts/body-hash.mjs`)이 낸다. 정규화는 줄바꿈 CRLF → LF, 줄마다 끝 스페이스 · 탭 제거, 앞뒤 빈 줄 제거 뒤 UTF-8 sha256 이다. 줄 앞 공백 · 줄 안 차이는 다른 본문이다. **대조하는 본문**: gh 표면의 `--body` · `-b`(셸이 푼 글자) · `--body-file` · `-F` 파일 · `--body-file -` 히어닥, `gh api` 의 `body` 필드(`-f` · `-F`, `body=@파일`) · `--input` JSON 의 `body`, 오버레이 `mcp__` 도구의 `body` 필드 · Bash 오버레이의 `bodyFile` 파일. 본문 파일의 상대 경로는 명령 안 `cd` 를 따라 해석하고, 해석하지 못하면 대조하지 않는다. **대조하지 않는 본문**(흔적 기준만 본다): `push-md`, 셸 확장(`$` · 백틱)이 든 본문, 읽지 못한 본문 파일, 히어닥이 아닌 표준 입력, 본문 필드가 없는 오버레이, 줄 댓글(`comments[]`), GraphQL 질의 안의 글. 이 자리는 pass 뒤 본문을 고쳐도 막히지 않는 알려진 미탐이다. |
 | 누락(missed) | 흔적이 없거나, 표식 없이 끝난 전문가 호출뿐이거나(trace `agent`), 직전 쓰기 뒤 마지막 판정이 revise · hold 다(`verdictValue` 에 그 값). 마지막 판정이 pass 여도 대조한 본문의 해시가 목록에 없으면 `reason: body-mismatch`, 해시 표식이 없으면 `reason: no-body-hash` 로 누락이다. 직전 쓰기 뒤 흔적이 없고 앞선 흔적에 판정 결과가 있으면 `stale` 을 붙인다. 앞선 흔적이 표식 없는 호출 · 전문가 스킬 호출 · 직접 읽기뿐이면 판정을 받은 적이 없는 것이라 stale 없이 흔적 없음(trace `none`)과 같다. |
 | 판정 불가(unknown) | 메인 세션이 전문가 파일을 직접 읽기만 함(`inline`), 전문가 스킬만 부름(`expert-unspecified`), 대화 기록 파일 없음(`no-transcript`), 예산 부족(`budget`, 서브에이전트가 상위 기록을 다 읽지 못한 경우 포함). |
-| 막는 것 | 누락, 판정 불가 가운데 인라인. 인라인은 메인 단독 판정이라 누락과 같다 (ADR-0043 열린 질문 첫 항목의 결정). revise · hold 뒤에는 전문가 파일 「반환 형식」대로 고친 뒤 다시 판정받아 pass 여야 쓴다 (열린 질문 둘째 항목의 결정). 한 호출에 표면이 여럿이면 하나만 막혀도 호출 전체를 막고, 거부 사유에 쓰기마다 판정받고 나눠 실행하라는 줄을 더한다. |
+| 막는 것 | `OPS_AGENT_EXPERT_ROUTE_BLOCK=1` 일 때만 막는다. 기본값은 기록만 한다 (#1492. 전문가 경유의 재검토는 #1494). 켜면 누락, 판정 불가 가운데 인라인. 인라인은 메인 단독 판정이라 누락과 같다 (ADR-0043 열린 질문 첫 항목의 결정). revise · hold 뒤에는 전문가 파일 「반환 형식」대로 고친 뒤 다시 판정받아 pass 여야 쓴다 (열린 질문 둘째 항목의 결정). 한 호출에 표면이 여럿이면 하나만 막혀도 호출 전체를 막고, 거부 사유에 쓰기마다 판정받고 나눠 실행하라는 줄을 더한다. |
 | 금지 표현 | 「본문 대조」 행의 대조하는 본문을 사전과 대조한다. 어미 묶음(`%E%`)은 응답 종료 훅과 같이 펼치고, 코드 블록과 인라인 코드는 대조하지 않는다(규칙을 설명하는 글의 인용 자리). 걸리면 판정 · 흔적과 상관없이 막고 걸린 표현과 대체 표현을 안내한다. 막힌 쓰기는 흔적을 소비하지 않는다. 기록은 `verdict: forbidden` · `reason: forbidden-words` 다. `body-hash.mjs` 도 같은 대조를 해서 걸린 표현을 표준 오류로 알린다(해시 출력 · 종료 코드는 그대로). 판정 전에 고칠 수 있게 하는 자리다. 대조는 `scripts/forbidden-words.mjs` 한 곳에 둔다. |
 | 체크 칸만 바뀐 본문 | 이 세션(서브에이전트는 자기 · 상위 흔적 캐시)에서 통과한 본문과 목록 체크 칸(`[ ]` · `[x]` · `[X]`) 상태만 다른 본문은 판정 없이 통과한다 (#1443). 통과한 쓰기마다 체크 칸을 `[ ]` 로 맞춘 해시와 본문 해시를 짝으로 흔적 캐시에 최근 50개 남기고, 맞춘 해시가 같은 짝이 있고 본문 해시가 그 짝의 본문 해시와 다를 때 면제한다. 같은 본문을 다시 쓰는 것은 면제가 아니다(직전 쓰기 규칙 그대로). 면제한 쓰기는 흔적을 소비하지 않는다. 기록은 `verdict: via` · `reason: checkbox-only` · `bodyMatch: checkbox-only` 다. 대조하지 않는 본문(「본문 대조」 행)은 면제하지 않는다. |
 | 실패한 쓰기 | 흔적은 명령이 실행되기 전(PreToolUse)에 소비한다. 그래서 소비할 때 소비 전 위치를 호출 ID(`tool_use_id`)로 `~/.claude/ops-agent/.cache/expert-route/pending/` 에 남긴다 (#1447). 명령이 실패로 끝나면 PostToolUseFailure 훅(`scripts/post-tool-use-failure.mjs`)이 그 기록을 읽어 소비 전 위치로 돌린다. 흔적 캐시의 소비 위치가 그 호출이 옮긴 위치일 때만 원래대로 돌리고, 그사이 다른 쓰기가 옮겼으면 덮지 않는다. 성공한 호출의 기록은 하루 뒤 지운다. |

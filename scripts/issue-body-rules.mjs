@@ -156,13 +156,9 @@ export function checkIssueBody(body, structure, opts = {}) {
       if (nested.length > 0) {
         failures.push({ check: 'why-nested', message: `## Why 에 하위 불릿 ${nested.length}개. Why 는 한 단계 불릿만 둔다` });
       }
-      if (records.length !== 1) {
-        failures.push({
-          check: 'record-line',
-          message: records.length === 0
-            ? '## Why 에 「- 기존 기록: {이전 · 지금 · 바뀐 점 | 없음 · 찾은 자리}」 불릿이 없다 (ADR-0027 대조 줄)'
-            : `## Why 의 기존 기록 불릿은 1개 (지금 ${records.length}개)`,
-        });
+      // 기존 기록 줄은 선택이다. 이슈업에서는 강제하지 않고 보강에서 채운다 (ADR-0055 결정 1). 있으면 1개다
+      if (records.length > 1) {
+        failures.push({ check: 'record-line', message: `## Why 의 기존 기록 불릿은 1개 (지금 ${records.length}개)` });
       }
     }
 

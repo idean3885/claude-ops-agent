@@ -21,6 +21,9 @@ import { dirname, join } from 'path';
 import { bodyHash } from './body-hash.mjs';
 import { createHash } from 'crypto';
 
+// 차단 판정을 검사하려고 켠다. 기본값은 기록만 한다 (#1492). 기본값 시험은 맨 끝에 있다.
+process.env.OPS_AGENT_EXPERT_ROUTE_BLOCK = '1';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const hook = join(here, 'pre-tool-use.mjs');
 const TC = '/p/ops-agent/9.0.0/experts/tech-comm.md';
@@ -1442,6 +1445,19 @@ emergencyCase('다른 갈래와 함께 열어도 통과', { scopes: ['repo-merge
 emergencyCase('all 은 긴급 갈래가 아니다', { scopes: ['all'] }, true);
 emergencyCase('만료된 긴급 갈래는 닫힌 것이다', { scopes: ['emergency'], expiresIn: -1000 }, true);
 emergencyCase('환경변수 전체 허용은 긴급 갈래를 열지 않는다', { scopes: ['emergency'], env: { OPS_AGENT_ACTION_GATE_ALLOW: '1' } }, true);
+
+// ─── 기본값: 기록만 한다 (#1492) ───
+{
+  const home = newHome();
+  try {
+    const transcript = join(home, 'transcript.jsonl');
+    writeFileSync(transcript, mainText('흔적 없음') + '\n');
+    const res = runHook(home, { input: { command: PR_CREATE }, transcript, env: { OPS_AGENT_EXPERT_ROUTE_BLOCK: '' } });
+    const recs = records(home);
+    check('차단 스위치가 꺼져 있으면 누락은 기록만 하고 막지 않는다', recs.length === 1 && recs[0].verdict === 'missed' && recs[0].blocked !== true && !/deny/.test(res.stdout || ''),
+      `${JSON.stringify(recs)} ${(res.stdout || '').slice(0, 160)}`);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}
 
 console.log(failed ? `\n실패 ${failed}건` : '\n전부 통과');
 process.exit(failed ? 1 : 0);
