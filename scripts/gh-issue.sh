@@ -148,9 +148,17 @@ cmd_start() {
 
   gh issue edit "$NUMBER" ${R[@]+"${R[@]}"} --add-assignee @me >/dev/null \
     || err_json 2 "담당자 설정 실패" number="$NUMBER"
-  local STARTED
+  local STARTED WHAT_FP="" START_BODY
   STARTED="$(date '+%Y-%m-%d %H:%M')"
-  gh issue comment "$NUMBER" ${R[@]+"${R[@]}"} --body "작업 시작: $STARTED" >/dev/null \
+  # What 지문: 최종 점검이 지금 본문과 비교해 작업 중 명세가 바뀌었는지 판정한다 (#1493).
+  # 생성에서 이어진 시작이면 본문 파일을 이미 안다. 단독 시작만 조회한다. 지문을 못 내면 댓글에 싣지 않는다(최종 점검은 지문 없음을 필수로 읽는다)
+  if [ -n "${KNOWN_BODY_FILE:-}" ] && [ -f "$KNOWN_BODY_FILE" ]; then
+    WHAT_FP=$(bash "$SCRIPT_DIR/what-fingerprint.sh" <"$KNOWN_BODY_FILE" 2>/dev/null) || WHAT_FP=""
+  else
+    START_BODY=$(gh issue view "$NUMBER" ${R[@]+"${R[@]}"} --json body --jq .body 2>/dev/null) || START_BODY=""
+    [ -n "$START_BODY" ] && { WHAT_FP=$(printf '%s' "$START_BODY" | bash "$SCRIPT_DIR/what-fingerprint.sh" 2>/dev/null) || WHAT_FP=""; }
+  fi
+  gh issue comment "$NUMBER" ${R[@]+"${R[@]}"} --body "작업 시작: $STARTED${WHAT_FP:+ · What 지문: $WHAT_FP}" >/dev/null \
     || err_json 2 "시작 코멘트 실패" number="$NUMBER"
 
   [ -z "$BRANCH" ] && BRANCH="$TYPE/$NUMBER"
@@ -307,7 +315,7 @@ print(json.dumps(d, ensure_ascii=False))' "$CHECK" >&2
 
   local START_OUT START_RC
   set +e
-  START_OUT=$(KNOWN_TITLE="$TITLE" KNOWN_URL="$URL" cmd_start "$NUMBER" --type "$TYPE" ${R[@]+"${R[@]}"} ${START_ARGS[@]+"${START_ARGS[@]}"})
+  START_OUT=$(KNOWN_TITLE="$TITLE" KNOWN_URL="$URL" KNOWN_BODY_FILE="$BODY" cmd_start "$NUMBER" --type "$TYPE" ${R[@]+"${R[@]}"} ${START_ARGS[@]+"${START_ARGS[@]}"})
   START_RC=$?
   set -e
   if [ "$START_RC" -ne 0 ]; then

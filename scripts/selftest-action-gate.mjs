@@ -559,6 +559,7 @@ reviewCase('형식이 다른 회차 줄: 「+」 글머리', '## 주장 검증\n
 reviewCase('형식이 다른 회차 줄: 인용', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 1건\n> - 3회: 차단 0건\n', false, '형식이 다른 회차 줄');
 reviewCase('회차 아닌 줄의 「N회째」는 형식 검사 밖', '## 주장 검증\n- 1회: 차단 0건 · 못 본 행 0\n- 미결: 4회째가 필요한 경우 → 사용자 결정 대기\n', true);
 // 주장 검증 회차 지표 (#1334). 최종 점검 지표 한 줄에 회차 수와 마지막 회차의 지적 수를 함께 남긴다. 판정과 같은 노트를 읽는다
+summaryCase('미결 수', '## 주장 검증\n- 1회: 차단 0건 · 미결 2건 · 못 본 행 0\n', { rounds: 1, blocking: 0, undecided: 2, unseen: 0 });
 function summaryCase(name, notes, want) {
   const file = join(reviewDir, `summary-${typeCaseCount}.md`);
   if (notes !== null) writeFileSync(file, notes);
@@ -571,11 +572,11 @@ function summaryCase(name, notes, want) {
   console.log(`${ok ? '  OK' : '  XX'}  주장 검증 지표: ${name} — ${(res.stdout || res.stderr || '').trim()}`);
 }
 summaryCase('2회 기록은 마지막 회차 값', '## 주장 검증\n- 1회: 차단 2건 · 권장 3건 · 사소 1건 · 못 본 행 1 (HEAD 1a2b3c4)\n- 2회: 차단 0건 · 권장 1건 · 사소 0건 · 못 본 행 0 (HEAD 5d6e7f8)\n',
-  { rounds: 2, blocking: 0, recommended: 1, minor: 0, unseen: 0 });
-summaryCase('빠진 수는 null', '## 주장 검증\n- 1회: 차단 0건\n', { rounds: 1, blocking: 0, recommended: null, minor: null, unseen: null });
-summaryCase('회차 줄 없음은 0회', '## 교정\n- 1회: 차단 0건\n\n## 주장 검증\n했다\n', { rounds: 0, blocking: null, recommended: null, minor: null, unseen: null });
-summaryCase('노트 파일 없음은 0회', null, { rounds: 0, blocking: null, recommended: null, minor: null, unseen: null });
-summaryCase('다른 제목 절의 회차 줄은 세지 않는다', '## 주장 검증\n- 1회: 차단 1건 · 못 본 행 0\n\n## 주장 검증 (머지 준비)\n- 2회: 차단 0건 · 못 본 행 0\n', { rounds: 1, blocking: 1, recommended: null, minor: null, unseen: 0 });
+  { rounds: 2, blocking: 0, undecided: null, unseen: 0 });
+summaryCase('빠진 수는 null', '## 주장 검증\n- 1회: 차단 0건\n', { rounds: 1, blocking: 0, undecided: null, unseen: null });
+summaryCase('회차 줄 없음은 0회', '## 교정\n- 1회: 차단 0건\n\n## 주장 검증\n했다\n', { rounds: 0, blocking: null, undecided: null, unseen: null });
+summaryCase('노트 파일 없음은 0회', null, { rounds: 0, blocking: null, undecided: null, unseen: null });
+summaryCase('다른 제목 절의 회차 줄은 세지 않는다', '## 주장 검증\n- 1회: 차단 1건 · 못 본 행 0\n\n## 주장 검증 (머지 준비)\n- 2회: 차단 0건 · 못 본 행 0\n', { rounds: 1, blocking: 1, undecided: null, unseen: 0 });
 // 줄 머리의 장식을 걷고 숫자(전각 포함) + 회 · 차 · 번째로 시작하는 줄은 회차로 읽힌다. 정해진 형식이 아니면 실패다(주장 검증 1회차 반례)
 {
   const base = '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 0건 · 못 본 행 0\n';
@@ -607,10 +608,93 @@ reviewCase('마지막 회차 차단 남음', '## 주장 검증\n- 1회: 차단 3
 reviewCase('2회 채우고도 차단 남음', '## 주장 검증\n- 1회: 차단 3건\n- 2회: 차단 2건 · 못 본 행 0\n', false, '0건이 아니면');
 reviewCase('차단이 줄지 않음은 사람 판단', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 1건\n', false, '사람 판단');
 reviewCase('차단이 늘어도 사람 판단', '## 주장 검증\n- 1회: 차단 1건\n- 2회: 차단 2건\n', false, '사람 판단');
-reviewCase('0건 뒤 차단은 멈춤이 아니다', '## 주장 검증\n- 1회: 차단 0건\n- 2회: 차단 1건\n', false, '마지막 회차(2회)');
+reviewCase('0건 뒤 차단은 멈춤이 아니다', '## 주장 검증\n- 1회: 차단 0건\n- 2회: 차단 1건\n', false, '회차는 차단을 고친 뒤에만 더한다');
 reviewCase('차단 건수 없는 이전 형식', '## 주장 검증\n- 1회: 지적 0건\n', false, '차단 건수가 없다');
 reviewCase('회차 건너뜀', '## 주장 검증\n- 1회: 차단 2건\n- 3회: 차단 0건\n', false, '이어지지 않는다');
 reviewCase('첫 어긋난 줄을 가리킨다', '## 주장 검증\n- 2회: 차단 1건\n- 3회: 차단 0건\n', false, '1번째 줄이 2회');
+// 권장 · 필수 · 긴급 생략 (ADR-0056). 필수는 설계 원천 변경 · 이슈 What 변경일 때뿐이고, 그 밖은 생략 줄로 넘긴다
+function modeCase(name, notes, required, emergency, wantPass, reasonHas = '') {
+  const file = join(reviewDir, `mode-${typeCaseCount}.md`);
+  writeFileSync(file, notes);
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; claim_check_failure "$2" "$3" "$4"', 'selftest', FC, file, required, emergency], { encoding: 'utf8' });
+  const out = (res.stdout || '').trim();
+  const ok = res.status === 0 && (wantPass ? out === '' : out !== '' && out.includes(reasonHas));
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  주장 검증 판정: ${name} — ${out || '통과'}`);
+}
+modeCase('권장: 생략 줄로 넘긴다', '## 주장 검증\n- 생략: 구현만 바뀐 문구 정정\n', '', '0', true);
+modeCase('권장: 사유 없는 생략 줄', '## 주장 검증\n- 생략:\n', '', '0', false, '사유가 없다');
+modeCase('권장: 회차 줄도 생략 줄도 없음', '## 주장 검증\n했다\n', '', '0', false, '생략 줄');
+modeCase('권장: 회차를 실행하면 회차 규칙으로 본다', '## 주장 검증\n- 1회: 차단 0건 · 미결 0건 · 못 본 행 0\n', '', '0', true);
+modeCase('필수: 생략 줄로 넘기지 않는다', '## 주장 검증\n- 생략: 작은 변경\n', '설계 원천 docs/adr/0056.md', '0', false, '필수다');
+modeCase('필수: 회차 줄 없음', '## 주장 검증\n', '#7 What 이 작업 시작 뒤 바뀜', '0', false, '필수다');
+modeCase('필수: 회차 통과', '## 주장 검증\n- 1회: 차단 1건 · 못 본 행 0\n- 2회: 차단 0건 · 못 본 행 0\n', '설계 원천 docs/adr/x.md', '0', true);
+modeCase('긴급: 모드가 열려 있으면 필수도 넘긴다', '## 주장 검증\n- 긴급 생략: 장애 차단 선조치\n', '설계 원천 docs/adr/x.md', '1', true);
+modeCase('긴급: 모드가 닫혀 있으면 실패', '## 주장 검증\n- 긴급 생략: 장애 차단 선조치\n', '', '0', false, 'emergency 갈래');
+modeCase('긴급: 사유 없음', '## 주장 검증\n- 긴급 생략:\n', '', '1', false, '사유가 없다');
+modeCase('「긴급 생략」은 「생략」 줄로 읽지 않는다', '## 주장 검증\n- 긴급 생략: 선조치\n', '설계 원천 x', '0', false, 'emergency 갈래');
+modeCase('다른 절의 생략 줄은 세지 않는다', '## 교정\n- 생략: 작은 변경\n\n## 주장 검증\n했다\n', '', '0', false, '생략 줄');
+// 긴급 모드 판독 (ADR-0056). 한시 권한 마커에 emergency 갈래가 열려 있고 만료 전일 때만 연다
+{
+  const home = mkdtempSync(join(tmpdir(), 'final-check-emergency-'));
+  mkdirSync(join(home, '.claude', 'ops-agent', '.cache'), { recursive: true });
+  const marker = join(home, '.claude', 'ops-agent', '.cache', 'action-gate-allow.json');
+  const emCase = (name, content, want) => {
+    if (content === null) rmSync(marker, { force: true }); else writeFileSync(marker, JSON.stringify(content));
+    const res = spawnSync('bash', ['-c', 'FINAL_CHECK_LIB=1 . "$1"; emergency_open && echo open || echo closed', 'selftest', FC], { encoding: 'utf8', env: { ...process.env, FINAL_CHECK_HOME: home } });
+    const got = (res.stdout || '').trim();
+    const ok = got === want;
+    if (!ok) failed++;
+    typeCaseCount++;
+    console.log(`${ok ? '  OK' : '  XX'}  긴급 모드 판독: ${name} — ${got}`);
+  };
+  emCase('emergency 열림', { scopes: ['emergency'], expiresAt: Date.now() + 60000 }, 'open');
+  emCase('만료', { scopes: ['emergency'], expiresAt: Date.now() - 1000 }, 'closed');
+  emCase('all 은 emergency 를 열지 않는다', { scopes: ['all'], expiresAt: Date.now() + 60000 }, 'closed');
+  emCase('마커 없음', null, 'closed');
+  rmSync(home, { recursive: true, force: true });
+}
+// 필수 판정 1: 설계 원천 경로 (ADR-0056). 선언이 없으면 docs/adr/ 만 본다
+{
+  const root = mkdtempSync(join(tmpdir(), 'final-check-design-'));
+  const hitsOf = (names) => (spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; design_source_hits "$2"', 'selftest', FC, root], { encoding: 'utf8', input: names.join('\n') + '\n' }).stdout || '').trim().split('\n').filter(Boolean);
+  const designCase = (name, names, want) => {
+    const got = hitsOf(names);
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (!ok) failed++;
+    typeCaseCount++;
+    console.log(`${ok ? '  OK' : '  XX'}  설계 원천: ${name} — ${JSON.stringify(got)}`);
+  };
+  designCase('선언 없음: docs/adr/ 아래만', ['docs/adr/0056-x.md', 'docs/usage.md', 'skills/a.md'], ['docs/adr/0056-x.md']);
+  mkdirSync(join(root, '.ops-agent'));
+  writeFileSync(join(root, '.ops-agent', 'design-sources'), '# 설계 원천\ndocs/adr/\nCLAUDE.md\n  docs/*-principles.md  # 글롭\n\n');
+  designCase('선언: 디렉토리 · 파일 · 글롭', ['CLAUDE.md', 'docs/working-principles.md', 'docs/adr/a.md', 'skills/CLAUDE.md', 'docs/usage.md'], ['CLAUDE.md', 'docs/working-principles.md', 'docs/adr/a.md']);
+  designCase('선언: 이름 앞부분만 같은 디렉토리는 아니다', ['docs/adrx/a.md'], []);
+  rmSync(root, { recursive: true, force: true });
+}
+// 필수 판정 2: 이슈 What 지문 (ADR-0056). 시작 어댑터와 같은 계산(what-fingerprint.sh)으로 대조한다
+{
+  const d = mkdtempSync(join(tmpdir(), 'final-check-what-'));
+  const body = join(d, 'body'); const comments = join(d, 'comments');
+  const fp = (text) => (spawnSync('bash', [join(dirname(FC), 'what-fingerprint.sh')], { encoding: 'utf8', input: text }).stdout || '').trim();
+  const whatCase = (name, bodyText, commentText, reasonHas) => {
+    writeFileSync(body, bodyText); writeFileSync(comments, commentText);
+    const out = (spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; what_change_reason 7 "$2" "$3"', 'selftest', FC, body, comments], { encoding: 'utf8' }).stdout || '').trim();
+    const ok = reasonHas ? out.includes(reasonHas) : out === '';
+    if (!ok) failed++;
+    typeCaseCount++;
+    console.log(`${ok ? '  OK' : '  XX'}  What 지문: ${name} — ${out || '같음'}`);
+  };
+  const orig = '## What\n\n* 무엇을 바꾼다\n\n## Why\n\n* 왜\n';
+  const start = `작업 시작: 2026-12-14 10:00 · What 지문: ${fp(orig)}\n`;
+  whatCase('같은 What', orig, start, '');
+  whatCase('공백만 다른 What 은 같다', '## What\n*   무엇을   바꾼다\n## Why\n* 왜를 고쳐도 같다\n', start, '');
+  whatCase('글자가 바뀐 What', '## What\n\n* 무엇을 넓힌다\n\n## Why\n\n* 왜\n', start, 'What 이 작업 시작 뒤 바뀜');
+  whatCase('지문 없는 시작 댓글', orig, '작업 시작: 2026-12-14 10:00\n', '시작 지문 없음');
+  whatCase('마지막 시작 댓글로 본다(재시작)', '## What\n\n* 넓힌다\n', `${start}작업 시작: 2026-12-15 09:00 · What 지문: ${fp('## What\n\n* 넓힌다\n')}\n`, '');
+  rmSync(d, { recursive: true, force: true });
+}
 // 주장 검증 입력 (#928). 「빠진 행」은 이슈 원문을 받아야 검출력이 있다. 노트에 원문 파일 경로가 있고 그 파일이 비어 있지 않아야 한다.
 const issueRaw = join(reviewDir, 'issue-raw.md');
 writeFileSync(issueRaw, '## Todo\n- [ ] 남은 항목\n');
@@ -660,7 +744,7 @@ commitCase('커밋 없음', [], false, '커밋이 없다');
 {
   // 진입점 배선. 함수만 부르는 위 케이스는 본 경로에서 h 를 부르지 않아도 통과하므로 소스로 확인한다.
   const src = readFileSync(FC, 'utf8');
-  const ok = (src.match(/LC_ALL=C awk/g) || []).length >= 2 && src.includes('review_failure=$(claim_check_failure "$NOTES")') && src.includes('fail h "주장 검증: $review_failure"') && src.includes('fail h "주장 검증: 노트 파일이 없다"') && src.includes('input_failure=$(claim_input_failure "$NOTES")') && src.includes('fail h "주장 검증 입력: $input_failure"');
+  const ok = (src.match(/LC_ALL=C awk/g) || []).length >= 2 && src.includes('review_failure=$(claim_check_failure "$NOTES" "$required_reason" "$emergency")') && src.includes('design_source_hits "$ROOT"') && src.includes('what_change_reason "$n"') && src.includes('emergency_open && emergency=1') && src.includes('[ "$pr_names_rc" -ne 0 ] && claim_required+=("변경 파일 조회 실패")') && src.includes('claim_required+=("#$n 조회 실패")') && src.includes('claim_required+=("연결 이슈 조회 실패")') && src.includes('if [ "$(claim_round_count "$NOTES")" -gt 0 ]; then\n    input_failure=$(claim_input_failure "$NOTES")') && /\nexit 0\s*$/.test(src) && src.includes('fail h "주장 검증: $review_failure"') && src.includes('fail h "주장 검증: 노트 파일이 없다"') && src.includes('input_failure=$(claim_input_failure "$NOTES")') && src.includes('fail h "주장 검증 입력: $input_failure"');
   if (!ok) failed++;
   typeCaseCount++;
   console.log(`${ok ? '  OK' : '  XX'}  주장 검증: 진입점이 h 를 판정한다 — ${ok ? '배선 있음' : '배선 없음'}`);

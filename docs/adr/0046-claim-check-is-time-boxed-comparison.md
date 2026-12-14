@@ -1,6 +1,6 @@
 # ADR-0046: 주장 검증 회차는 4분 안의 대조이고, 회차 상한은 2회다
 
-- 상태: accepted
+- 상태: accepted (결정 3 · 4 는 [ADR-0056](0056-claim-check-required-only-for-design-or-spec-change.md) 이 대체)
 - 일시: 2026-11-20
 - 관련: #1184, [ADR-0030](0030-checks-verify-claims-full-survey-is-manual.md)(결정 2 멈춤 조건의 「제로베이스 검토와 같음 · 3회」를 대체), #1066, #1163
 
