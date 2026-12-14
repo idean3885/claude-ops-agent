@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # post-merge-sync.sh — ops-agent 플러그인 머지 후 로컬 동기
 # PR 머지로 origin/main 에 반영된 새 버전을 로컬 캐시에 반영한다.
+# 워킹 카피 실행이면 워킹 카피를 머지 결과로 맞춘다. 원격 마켓플레이스 설치면
 # 마켓플레이스 업데이트 → 로컬 캐시 git 복원 → 활성 세션 경로 복원 → 검증
 #
 # 버전 범프·커밋·직접 push 는 하지 않는다. 버전은 머지 직후 자동 릴리즈 워크플로가
@@ -44,6 +45,37 @@ fi
 git -C "$ROOT_DIR" fetch origin --quiet 2>/dev/null || true
 NEW_VERSION=$(git -C "$ROOT_DIR" show origin/main:VERSION 2>/dev/null || cat "$ROOT_DIR/VERSION")
 echo "📦 동기 대상 버전: $NEW_VERSION"
+
+# --- 워킹 카피 실행이면 워킹 카피를 맞추고 끝낸다 (ADR-0055) ---
+# 로컬 디렉토리 마켓플레이스로 설치하면 플러그인이 그 폴더를 그대로 읽는다. 캐시를 받을 것이 없고,
+# 아래 캐시 단계는 실행 경로를 다시 캐시로 돌릴 수 있다. 워킹 카피의 main 을 머지 결과로 맞춘다.
+# 아직 올리지 않은 로컬 커밋(다음 일과 마무리 몫)은 그 위로 다시 쌓는다.
+FOLDER=$(claude plugin list --json 2>/dev/null | python3 -c "
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit(0)
+for p in (d if isinstance(d,list) else d.get('plugins',[])):
+    if p.get('id')=='$PLUGIN_NAME' and p.get('readFromFolder'): print(p['readFromFolder'])
+" 2>/dev/null || true)
+if [ -n "$FOLDER" ]; then
+  BRANCH=$(git -C "$FOLDER" branch --show-current)
+  [ "$BRANCH" = "main" ] || { echo "✘ 워킹 카피가 main 이 아닙니다 ($BRANCH): $FOLDER" >&2; exit 1; }
+  if ! git -C "$FOLDER" diff --quiet || ! git -C "$FOLDER" diff --cached --quiet; then
+    echo "✘ 워킹 카피에 커밋하지 않은 변경이 있습니다. 로컬 커밋한 뒤 다시 실행합니다: $FOLDER" >&2; exit 1
+  fi
+  if git -C "$FOLDER" merge --ff-only --quiet origin/main 2>/dev/null; then
+    echo "✔ 워킹 카피를 origin/main 으로 맞춤"
+  elif git -C "$FOLDER" rebase --quiet origin/main; then
+    echo "✔ 올리지 않은 로컬 커밋을 origin/main 위로 다시 쌓음"
+  else
+    git -C "$FOLDER" rebase --abort 2>/dev/null || true
+    echo "✘ 로컬 커밋이 머지 결과와 부딪힙니다. 워킹 카피는 그대로 두었습니다: $FOLDER" >&2; exit 1
+  fi
+  LOCAL_VERSION=$(cat "$FOLDER/VERSION")
+  [ "$LOCAL_VERSION" = "$NEW_VERSION" ] || { echo "✘ 버전 불일치 — 워킹 카피: $LOCAL_VERSION, 기대: $NEW_VERSION" >&2; exit 1; }
+  echo "✅ 동기 완료: ops-agent $NEW_VERSION (워킹 카피 실행. 실행 중인 세션은 /reload-plugins)"
+  exit 0
+fi
 
 # --- 캐시 경로 + update 전 기존 버전 캡처 ---
 # PLUGIN_NAME = "{plugin}@{marketplace}" → ~/.claude/plugins/cache/{marketplace}/{plugin}/{version}/
