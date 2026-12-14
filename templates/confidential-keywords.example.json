@@ -11,7 +11,6 @@
     "public": "사내 호스트 아님 + 공개 확인 → keywords + patterns + externalOnly",
     "private": "사내 호스트 아님 + 비공개 확인 → keywords + patterns 만. 본인 비공개 공간이라 추가 규칙 없음",
     "internal": "internalHosts 에 해당 → keywords + patterns + personalDevOnly",
-    "$localOnly": "localOnlyRepos 에 선언했고 원격이 하나도 없는 저장소의 커밋 → private",
     "$visibility": "공개 여부는 gh repo view 로 확인하고 ~/.claude/ops-agent/cache/repo-visibility.json 에 7일 캐시. 조회 실패는 public 으로 닫는다. 캐시 항목을 직접 적으면 저장소 단위 예외가 된다."
   },
   "keywords": [
@@ -47,10 +46,6 @@
   },
   "internalHosts": [
     "{사내 git 호스트}"
-  ],
-  "$localOnlyRepos": "원격을 정책상 두지 않는 로컬 전용 저장소의 최상위 경로(~ 허용). 원격이 하나도 없을 때 그 저장소의 커밋을 private 표면으로 본다. 원격이 생기면 원격 판정이 우선한다. 선언하지 않은 원격 없는 저장소는 public 으로 닫힌다",
-  "localOnlyRepos": [
-    "~/{원격 없이 로컬에만 두는 저장소}"
   ],
   "allowPaths": [
     "^docs/.*-keywords\\.md$"

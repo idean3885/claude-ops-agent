@@ -63,7 +63,7 @@
 import { execSync, execFileSync } from 'child_process';
 import {
   readFileSync, existsSync, readdirSync, mkdirSync, appendFileSync, writeFileSync, openSync, readSync, closeSync, statSync,
-  mkdtempSync, rmSync, unlinkSync, realpathSync,
+  mkdtempSync, rmSync, unlinkSync,
 } from 'fs';
 import { join, dirname, basename, resolve as resolvePath } from 'path';
 import { homedir, tmpdir } from 'os';
@@ -1079,7 +1079,7 @@ function commitShapeGate(command, cwd) {
   const cfg = loadConfig(findRepoRoot(resolved.ok ? resolved.cwd : cwd));
   if (isEmptyConfig(cfg)) return { gated: false };
   if (resolved.ok) {
-    const target = resolveTarget(command, resolved.cwd, cfg.internalHosts, cfg.localOnlyRepos);
+    const target = resolveTarget(command, resolved.cwd, cfg.internalHosts);
     if (target.scope !== 'public') return { gated: false };
   }
   if (isStandaloneCommit(command)) return { gated: true };
@@ -1162,7 +1162,7 @@ function runConfidentialGuard(command, cwd) {
   }
 
   // 표면 판정 — public · private · internal
-  const target = resolveTarget(command, resolved.cwd, cfg.internalHosts, cfg.localOnlyRepos);
+  const target = resolveTarget(command, resolved.cwd, cfg.internalHosts);
 
   // 항상 차단되는 규칙 (존재 자체가 대외비인 키워드)
   const alwaysRules = { keywords: cfg.keywords, patterns: cfg.patterns };
@@ -1486,7 +1486,7 @@ function resolveCommandCwd(command, fallbackCwd, relativeToCwd = false) {
 // 개인 → internal 은 개인 환경이 사내 공유 표면에 드러나는 문제다.
 // cwd 는 호출자가 resolveCommandCwd 로 이미 해소한 경로다. 여기서 다시 추출하지 않는다.
 // 두 곳이 각자 추출하면 표면과 검사 대상이 어긋날 수 있다.
-function resolveTarget(command, cwd, internalHosts, localOnlyRepos) {
+function resolveTarget(command, cwd, internalHosts) {
   const hosts = internalHosts || [];
   const effectiveCwd = cwd;
   const isInternalHost = host => hosts.some(h => host === h || host.endsWith('.' + h));
@@ -1529,18 +1529,9 @@ function resolveTarget(command, cwd, internalHosts, localOnlyRepos) {
       }).trim();
     } catch {
       // 판별 불가는 public 으로 닫는다. 대외비 가드에서 fail-open 은 방향이 거꾸로다.
-      // 예외는 사용자가 원격 없는 로컬 전용으로 선언하고 실제로 원격이 하나도 없는 저장소의 커밋뿐이다 (#1500).
-      if (isDeclaredLocalOnly(command, effectiveCwd, localOnlyRepos)) {
-        return { scope: 'private', reason: `원격 없는 로컬 전용 저장소 (cwd=${effectiveCwd})` };
-      }
       return { scope: 'public', reason: `origin remote 조회 실패 (cwd=${effectiveCwd})` };
     }
-    if (!url) {
-      if (isDeclaredLocalOnly(command, effectiveCwd, localOnlyRepos)) {
-        return { scope: 'private', reason: `원격 없는 로컬 전용 저장소 (cwd=${effectiveCwd})` };
-      }
-      return { scope: 'public', reason: `origin remote 없음 (cwd=${effectiveCwd})` };
-    }
+    if (!url) return { scope: 'public', reason: `origin remote 없음 (cwd=${effectiveCwd})` };
 
     const parsed = parseRemote(url);
     if (parsed && isInternalHost(parsed.host)) {
@@ -1555,31 +1546,6 @@ function resolveTarget(command, cwd, internalHosts, localOnlyRepos) {
 
   // 4. 기본값: 안전하게 public
   return { scope: 'public', reason: '타겟 미확인' };
-}
-
-// 원격 없는 로컬 전용 저장소 선언 (#1500). 셋을 모두 만족할 때만 참이다.
-//   1) gh 호출이 아닌 커밋 명령이다 (gh 는 원격 레포를 겨냥하므로 이 예외가 닿지 않는다)
-//   2) 작업 디렉토리의 저장소 최상위가 localOnlyRepos 의 한 경로와 같다 (실경로 비교)
-//   3) 그 저장소에 원격이 하나도 없다. 원격이 생기면 선언보다 원격 판정이 우선한다
-// 어느 단계든 확인하지 못하면 거짓이다. 판별 불가를 public 으로 닫는 기본값을 지킨다.
-function isDeclaredLocalOnly(command, cwd, localOnlyRepos) {
-  if (!localOnlyRepos || localOnlyRepos.length === 0) return false;
-  if (!GIT_COMMIT_RE.test(command) || /\bgh\s+/.test(command)) return false;
-  try {
-    const top = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd, encoding: 'utf8', timeout: budgeted(900), stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim());
-    const declared = localOnlyRepos.some(p => {
-      try { return realpathSync(expandHome(p)) === top; } catch { return false; }
-    });
-    if (!declared) return false;
-    const remotes = execFileSync('git', ['remote'], {
-      cwd: top, encoding: 'utf8', timeout: budgeted(900), stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return remotes === '';
-  } catch {
-    return false;
-  }
 }
 
 // 사내 호스트가 아닌 대상의 공개 여부를 판정한다.
