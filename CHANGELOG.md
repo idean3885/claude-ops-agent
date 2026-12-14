@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Fixed
+* 대외비 가드: 원격 없는 로컬 전용 저장소를 `localOnlyRepos` 로 선언하면 그 저장소의 커밋을 private 표면으로 판정 (#1500)
+
 ## [11.1.6] - 2026-12-14
 
 ### Changed
