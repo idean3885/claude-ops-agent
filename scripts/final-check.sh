@@ -33,8 +33,11 @@
 #      마지막 회차의 차단 지적이 0건이 아니거나, 마지막 회차의 못 본 행 수가 없거나 0 이 아님.
 #      회차 줄 형식은 `- <회차>회: 차단 <건수>건 · 미결 <건수>건 · 못 본 행 <수> (HEAD <sha 7자>)`.
 #      마지막 두 회차의 차단이 줄지 않았으면 멈춤 조건이라 사람 판단으로 넘긴다는 안내를 낸다 (#803)
-#      회차 줄이 있으면 같은 절에 `- 이슈 본문: <경로>` 가 있고 그 파일이 비어 있지 않아야 한다. 이슈 없는 PR 은 `- 이슈 본문: 없음 — <사유>` (#928)
+#      회차 줄이 있으면 같은 절에 `- 이슈 본문: <경로>` 가 있고 그 파일이 비어 있지 않아야 한다 (#928)
 #   i. 로컬에서 PR head 브랜치를 보고 있는데 로컬 HEAD 가 PR 의 head 커밋과 다름 (푸시 반영 지연 · 미푸시, #1212)
+#   j. PR 에 연결 이슈가 없음 (#1498). PR 은 이슈를 닫으려고 있다. 연결 이슈(닫는 키워드 · 이슈에서 만든 브랜치)가 0개이고
+#      PR 본문에 이슈 · 태스크 링크(외부 트래커 레포. 경로에 issues · tasks · browse · tickets 자리가 있는 URL)도 없으면 실패다.
+#      조직 PR 템플릿은 링크를 첫 줄이 아닌 절(「관련 태스크」 등)에 두므로 본문 전체에서 찾는다. 연결 이슈 조회에 실패해도 실패다
 #
 # 통과하면 통과 기록을 남기고 레포 유형별 끝 안내를 낸다. 기록의 원천은 이 로컬 기록 하나이고
 # PR 댓글 · 커밋 상태 같은 공유 표면에는 올리지 않는다 (ADR-0029).
@@ -208,11 +211,8 @@ claim_input_failure() {
     return 0
   fi
   case "$value" in
-    없음*)
-      local reason="${value#없음}"
-      reason="${reason#"${reason%%[![:space:]—-]*}"}"
-      [ -z "$reason" ] && echo "이슈 본문이 「없음」이면 사유를 적는다 (- 이슈 본문: 없음 — <사유>)"
-      return 0 ;;
+    # why: 이슈는 원칙이라 이슈 없는 PR 은 항목 j 가 막는다. 「없음」으로 입력을 비우는 길을 두지 않는다 (#1498)
+    없음*) echo "이슈 본문 「없음」은 쓰지 않는다. PR 은 연결 이슈가 있어야 하고(항목 j), 검증에는 그 이슈 원문을 넘긴다"; return 0 ;;
   esac
   path="${value/#\~/$HOME}"
   if [ ! -f "$path" ]; then echo "이슈 본문 파일이 없다 ($value)"; return 0; fi
@@ -266,6 +266,16 @@ m = json.load(open(sys.argv[1]))
 ok = "emergency" in (m.get("scopes") or []) and (not m.get("expiresAt") or time.time() * 1000 < m["expiresAt"])
 sys.exit(0 if ok else 1)
 PY
+}
+
+# j. 이슈 연결 (#1498). $1 연결 이슈 수  $2 PR 본문 파일. 통과면 아무것도 출력하지 않는다.
+# why: PR 은 이슈를 닫으려고 있다. 외부 트래커 레포는 GitHub 연결 이슈가 없어 본문의 이슈 · 태스크 링크로 잇는다.
+#      아무 링크나 인정하면 문서 링크 하나로 통과하므로 경로에 이슈 · 태스크 자리가 있는 링크만 본다
+issue_link_failure() {
+  local count="$1" body="$2"
+  [ "${count:-0}" -gt 0 ] 2>/dev/null && return 0
+  if grep -qiE 'https?://[^[:space:]]+/(issues?|tasks?|browse|tickets?)/[A-Za-z0-9_-]+' "$body" 2>/dev/null; then return 0; fi
+  echo "PR 에 연결 이슈가 없다. 닫는 키워드(Closes #N)로 잇거나, 외부 트래커 레포면 본문에 이슈 · 태스크 링크를 둔다. 급할 때도 긴급 모드 · 간소화로 이슈를 먼저 만든다"
 }
 
 # g. 커밋 정리: 커밋이 하나면 통과. 여럿이면 커밋마다 제목 줄에 이슈 번호(#N)가 있고, 한 이슈의 커밋은 하나다. 통과면 아무것도 출력하지 않는다.
@@ -439,6 +449,18 @@ else
   echo "참고: 카운터를 찾지 못해 문서 검출을 건너뛴다 ($COUNTER)"
 fi
 
+# j. 이슈 연결. 연결 이슈 목록은 h 의 필수 판정도 함께 쓴다
+if issues=$(gh pr view "$PR" --json closingIssuesReferences -q '.closingIssuesReferences[].number' 2>/dev/null); then issues_rc=0; else issues_rc=1; issues=""; fi
+if [ "$issues_rc" -ne 0 ]; then
+  fail j "연결 이슈를 조회하지 못했다. 조회를 고친 뒤 다시 실행한다"
+else
+  jtmp=$(mktemp)
+  gh pr view "$PR" --json body -q .body >"$jtmp" 2>/dev/null || :
+  link_failure=$(issue_link_failure "$(printf '%s\n' "$issues" | grep -c .)" "$jtmp")
+  rm -f "$jtmp"
+  [ -n "$link_failure" ] && fail j "$link_failure"
+fi
+
 # f. 판단 점검 노트
 if [ ! -f "$NOTES" ]; then
   fail f "노트 파일이 없다 (--notes <파일>). 절: ## 설계 반영 / ## 서브 에이전트 산출물 / ## 교정"
@@ -452,7 +474,7 @@ else
   [ "$pr_names_rc" -ne 0 ] && claim_required+=("변경 파일 조회 실패")
   design_hits=$(printf '%s\n' "$pr_names" | design_source_hits "$ROOT")
   [ -n "$design_hits" ] && claim_required+=("설계 원천 $(printf '%s\n' "$design_hits" | head -3 | paste -sd, -)")
-  if issues=$(gh pr view "$PR" --json closingIssuesReferences -q '.closingIssuesReferences[].number' 2>/dev/null); then
+  if [ "$issues_rc" -eq 0 ]; then
     wtmp=$(mktemp -d)
     for n in $issues; do
       if gh issue view "$n" --json body -q .body >"$wtmp/body" 2>/dev/null \
