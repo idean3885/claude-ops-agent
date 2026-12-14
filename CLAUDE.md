@@ -150,7 +150,7 @@ main ────────────────●─────
 - PR 타겟: `main` 직접
 - 이슈 플로우 동일 적용: `/flow` 단일 진입 (issue → spec → 구현 → commit → pr)
 
-반영 경로: 세션 묶음 착수 승인 → 워크트리 → `bump-version.sh add` → 커밋 → PR → 웹 머지 → 릴리즈 워크플로(`.github/workflows/release.yml`). main 직접 push 는 하지 않는다. 릴리즈 PR 은 만들지 않는다.
+반영 경로: 워킹 카피(main)에서 고치고 `bump-version.sh add` 와 함께 What · Why 로컬 커밋을 남긴다(각 60자 이내, How 는 선택). 모든 세션이 이 워킹 카피를 실행하므로 고친 내용은 바로 반영된다. 일과 마무리에 원격에 없는 커밋을 브랜치 하나로 묶어 PR → 웹 머지 → 릴리즈 워크플로(`.github/workflows/release.yml`). main 직접 push 는 하지 않는다. 릴리즈 PR 은 만들지 않는다 ([ADR-0055](docs/adr/0055-issue-flow-lightweight-live-working-copy.md)).
 
 **사람의 판단 자리는 세션마다 둘이다** ([ADR-0040](docs/adr/0040-human-designs-and-decides-ai-ships-fast.md)). 세션에서 처리할 이슈 목록(열린 이슈 중 고른 것 + 이번 세션에서 나온 갭)을 한 번 제시하고 착수 승인을 받는다. 승인 뒤에는 이슈마다 진행을 묻지 않는다. 머지 직전 보고는 「대신 정한 것」(사람에게 묻지 않고 AI 가 고른 설계 · 낱말 · 범위) 목록으로 한다. 묻지 않고 고르는 범위는 되돌릴 수 있는 결정이다. 되돌릴 수 없는 행위 · 공개 표면 · 원칙 · ADR 신설과 번복 · 레포 경계 · 보안은 사람이 판단한다 (ADR-0040 결정 7). 사람이 이슈 하나를 반려하면 그 커밋을 묶음에서 제외한다.
 
