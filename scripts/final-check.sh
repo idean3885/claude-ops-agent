@@ -9,9 +9,9 @@
 # 사용: final-check.sh <PR번호> --notes <파일>
 #   notes  판단 점검 노트. 아래 세 절이 있고 각 본문이 비어 있지 않아야 한다.
 #          ## 설계 반영 / ## 서브 에이전트 산출물 / ## 교정
-#          ## 주장 검증 에는 주장 검증의 회차 기록(리뷰 준비와 머지 준비를 합쳐 2회 이하)을 적는다 (항목 h, ADR-0046).
+#          ## 주장 검증 에는 주장 검증의 회차 기록(2회 이하)이나 생략 줄을 적는다 (항목 h, ADR-0056).
 #          CodeRabbit 의 마지막 리뷰가 HEAD 가 아닐 때는 ## 자체 검증 도 채운다.
-#          세 절에는 「해당 없음」 같은 한 줄도 본문으로 인정한다. 비워 두는 것만 막는다. ## 주장 검증 은 회차 줄이 있어야 한다.
+#          세 절에는 「해당 없음」 같은 한 줄도 본문으로 인정한다. 비워 두는 것만 막는다. ## 주장 검증 은 회차 줄 · 생략 줄 · 긴급 생략 줄 중 하나가 있어야 한다.
 #
 # 실패 조건 (하나라도 걸리면 목록을 출력하고 종료 코드 1). 미해결 리뷰 스레드(b)는 실패로 세지 않고
 # 목록만 안내한다. 스레드 조회 실패만 실패 b 다. 스레드를 닫는 판단은 병합을 승인하는 사람이 한다 (#1130):
@@ -23,14 +23,17 @@
 #      녹음 정리본(같은 자리에 같은 이름의 `.speakers.txt` 가 있는 `.md`, transcribe 스킬 산출물)은 고치지 않는 기록이라 검출에서 제외한다 (#1287)
 #   f. 노트의 세 절 중 없거나 비어 있는 것
 #   g. merge-base 이후 커밋이 여럿인데 제목에 이슈 번호가 없는 커밋이 있거나, 한 이슈의 커밋이 둘 이상 (이슈마다 커밋 하나로 합친다, ADR-0039). 커밋 하나는 통과
-#   h. 노트의 ## 주장 검증 에 주장 검증 회차 기록이 없거나, 형식이 다른 회차 줄(그 절 또는 제목에 「주장」과 「검증」이 든 다른 절의,
+#   h. 주장 검증 (ADR-0056). 필수는 둘 중 하나일 때다: PR 이 레포가 선언한 설계 원천 경로(`.ops-agent/design-sources`,
+#      없으면 docs/adr/)를 바꿨거나, 연결 이슈의 What 이 「작업 시작」 댓글의 지문과 달라졌거나(지문이 없으면 필수로 읽는다).
+#      그 밖은 권장이라 `- 생략: <사유>` 한 줄로 넘긴다. 필수인데 생략 줄만 있으면 실패다.
+#      긴급 모드(한시 권한 emergency 갈래)가 열려 있으면 `- 긴급 생략: <사유>` 로 넘긴다. 머지 뒤 사후 검토는 PR 가이드 절차다.
+#      회차 줄이 있으면 아래를 판정한다: 형식이 다른 회차 줄(그 절 또는 제목에 「주장」과 「검증」이 든 다른 절의,
 #      줄 머리가 숫자 + 회 · 차 · 번째인 줄. 다른 절이면 형식이 맞아도)이 있거나,
-#      회차가 1부터 이어지지 않거나, 2회를 넘거나,
+#      회차가 1부터 이어지지 않거나, 2회를 넘거나, 직전 회차의 차단이 0건인데 회차를 더했거나,
 #      마지막 회차의 차단 지적이 0건이 아니거나, 마지막 회차의 못 본 행 수가 없거나 0 이 아님.
-#      회차 줄 형식은 `- <회차>회: 차단 <건수>건 · 권장 <건수>건 · 사소 <건수>건 · 못 본 행 <수> (HEAD <sha 7자>)`.
-#      회차 상한은 PR 가이드 「주장 검증」이, 심각도 정의는 제로베이스 검토 스킬이 정한다. 마지막 두 회차의 차단이
-#      줄지 않았으면 멈춤 조건이라 사람 판단으로 넘긴다는 안내를 낸다 (#803)
-#      같은 절에 `- 이슈 본문: <경로>` 가 없거나 그 파일이 없거나 비어 있음. 이슈 없는 PR 은 `- 이슈 본문: 없음 — <사유>` (#928)
+#      회차 줄 형식은 `- <회차>회: 차단 <건수>건 · 미결 <건수>건 · 못 본 행 <수> (HEAD <sha 7자>)`.
+#      마지막 두 회차의 차단이 줄지 않았으면 멈춤 조건이라 사람 판단으로 넘긴다는 안내를 낸다 (#803)
+#      회차 줄이 있으면 같은 절에 `- 이슈 본문: <경로>` 가 있고 그 파일이 비어 있지 않아야 한다. 이슈 없는 PR 은 `- 이슈 본문: 없음 — <사유>` (#928)
 #   i. 로컬에서 PR head 브랜치를 보고 있는데 로컬 HEAD 가 PR 의 head 커밋과 다름 (푸시 반영 지연 · 미푸시, #1212)
 #
 # 통과하면 통과 기록을 남기고 레포 유형별 끝 안내를 낸다. 기록의 원천은 이 로컬 기록 하나이고
@@ -63,9 +66,67 @@ pass_guidance() {
   echo "이슈가 끝나면 세션 종료 또는 /clear"
 }
 
-# h. 노트의 ## 주장 검증 절에서 회차 기록을 판정한다. 통과면 아무것도 출력하지 않는다.
-# why: 주장 검증을 맡겼다는 문장만으로는 건너뛰기를 막지 못한다. 회차와 마지막 회차의 차단 수를 읽어 판정한다
+# h. 노트의 ## 주장 검증 절에서 `- <라벨>: <값>` 줄의 값을 낸다. 줄이 없으면 아무것도 내지 않고, 값이 비면 「(빈 값)」을 낸다.
+claim_label_value() {
+  local notes="$1" label="$2"
+  [ -f "$notes" ] || return 0
+  LC_ALL=C awk -v want="$label" '
+    /^##[[:space:]]/ { t=$0; sub(/^##[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); on=(t=="주장 검증"); next }
+    on {
+      h=$0
+      if (!sub(/^[[:space:]]*[-*][[:space:]]*/, "", h)) next
+      if (index(h, want ":") != 1) next
+      v=substr(h, length(want) + 2); sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v)
+      print (v == "" ? "(빈 값)" : v); exit
+    }
+  ' "$notes"
+}
+
+# h. 노트의 ## 주장 검증 절에서 정해진 형식의 회차 줄 수를 낸다.
+claim_round_count() {
+  local notes="$1"
+  [ -f "$notes" ] || { echo 0; return 0; }
+  LC_ALL=C awk '
+    /^##[[:space:]]/ { t=$0; sub(/^##[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); on=(t=="주장 검증"); next }
+    on && /^[[:space:]]*[-*][[:space:]]*[0-9]+회:/ { n++ }
+    END { print n+0 }
+  ' "$notes"
+}
+
+# h. 주장 검증 판정 (ADR-0056). 통과면 아무것도 출력하지 않는다.
+#   $1 노트  $2 필수 사유(비면 권장)  $3 긴급 모드가 열려 있으면 1
+# why: 주장 검증은 설계 · 명세가 바뀐 변경에서만 필수다. 그 밖은 생략 사유 한 줄로 넘기되, 필수를 생략 줄로 넘기지 못하게 한다
 claim_check_failure() {
+  local notes="$1" required="${2:-}" emergency="${3:-0}" em sk rounds
+  [ -f "$notes" ] || { echo "노트 파일이 없다"; return 0; }
+  em=$(claim_label_value "$notes" "긴급 생략")
+  if [ -n "$em" ]; then
+    [ "$em" = "(빈 값)" ] && { echo "긴급 생략 줄에 사유가 없다 (- 긴급 생략: <사유>)"; return 0; }
+    [ "$emergency" = 1 ] && return 0
+    echo "긴급 생략은 긴급 모드(한시 권한 emergency 갈래)가 열려 있을 때만 쓴다. 사람이 갈래를 열거나 주장 검증을 실행한다"
+    return 0
+  fi
+  rounds=$(claim_round_count "$notes")
+  if [ "$rounds" -eq 0 ]; then
+    sk=$(claim_label_value "$notes" "생략")
+    if [ -n "$sk" ]; then
+      [ "$sk" = "(빈 값)" ] && { echo "생략 줄에 사유가 없다 (- 생략: <사유>)"; return 0; }
+      [ -n "$required" ] && echo "설계 · 명세 변경이라 주장 검증이 필수다($required). 생략 줄로 넘기지 않는다"
+      return 0
+    fi
+    if [ -n "$required" ]; then
+      echo "## 주장 검증 에 회차 줄(- <회차>회: 차단 <건수>건 · …)이 없다. 설계 · 명세 변경이라 필수다($required)"
+    else
+      echo "## 주장 검증 에 회차 줄(- <회차>회: 차단 <건수>건 · …)도 생략 줄(- 생략: <사유>)도 없다"
+    fi
+    return 0
+  fi
+  claim_round_failure "$notes"
+}
+
+# h. 회차 기록을 판정한다. 통과면 아무것도 출력하지 않는다.
+# why: 주장 검증을 맡겼다는 문장만으로는 건너뛰기를 막지 못한다. 회차와 마지막 회차의 차단 수를 읽어 판정한다
+claim_round_failure() {
   local notes="$1"
   [ -f "$notes" ] || { echo "노트 파일이 없다"; return 0; }
   # why: UTF-8 로케일의 BSD awk 는 글자 수가 같은 한글 문자열을 == 로 같다고 본다. 바이트 비교로 고정한다
@@ -90,6 +151,8 @@ claim_check_failure() {
       head=substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", head); round=head+0
       n++
       if (round != n && bad == "") bad="회차가 1부터 이어지지 않는다 (" n "번째 줄이 " round "회)"
+      # why: 차단이 없던 회차 뒤에 회차를 더하면 권장 수준 수정 · 못 본 행을 다시 보는 회차가 된다 (ADR-0056)
+      if (n >= 2 && last == 0 && extra == "") extra="직전 회차(" (n-1) "회)의 차단이 0건인데 " n "회를 더했다. 회차는 차단을 고친 뒤에만 더한다. 못 본 행 · 머지 준비의 동작 변경은 상황 보고로 넘긴다 (ADR-0056)"
       prev=last
       if (match($0, /차단[[:space:]]*[0-9]+건/)) { c=substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", c); last=c+0; seen=1 }
       else { last=-1; seen=0 }
@@ -97,16 +160,17 @@ claim_check_failure() {
       else { unseen=-1; useen=0 }
     }
     END {
-      if (odd != "") { print "형식이 다른 회차 줄이 있다(「" odd "」). 회차 줄은 `## 주장 검증` 절 안에 `- <회차>회: 차단 <건수>건 · 권장 <건수>건 · 사소 <건수>건 · 못 본 행 <수>` 형식으로 적는다 (#1169)"; exit }
+      if (odd != "") { print "형식이 다른 회차 줄이 있다(「" odd "」). 회차 줄은 `## 주장 검증` 절 안에 `- <회차>회: 차단 <건수>건 · 미결 <건수>건 · 못 본 행 <수>` 형식으로 적는다 (#1169)"; exit }
       if (n == 0) { print "## 주장 검증 에 회차 줄(- <회차>회: 차단 <건수>건 · …)이 없다"; exit }
       if (bad != "") { print bad; exit }
       if (n > 2) { print "주장 검증이 " n "회다. 상한 2회를 넘는 기록은 통과로 적지 않는다. 회차를 더하지 않고 그 주장을 떼거나 PR 을 쪼갠다 (#1184)"; exit }
+      if (extra != "") { print extra; exit }
       if (!seen) { print "마지막 회차(" n "회) 줄에 차단 건수가 없다"; exit }
       if (last != 0 && n >= 2 && prev > 0 && last >= prev) { print "마지막 두 회차의 차단이 줄지 않았다(" prev "건 → " last "건). 0건이 아니면 통과로 적지 않는다. 회차를 더하지 않고 사람 판단으로 넘긴다"; exit }
       if (last != 0) { print "마지막 회차(" n "회)의 차단 지적이 " last "건이다. 0건이 아니면 통과로 적지 않는다"; exit }
       # why: 시간 상한 안의 대조라 검증자가 보지 못한 행이 남을 수 있다. 보지 못한 행의 차단 0건은 통과가 아니다 (#1184)
       if (!useen) { print "마지막 회차(" n "회) 줄에 못 본 행 수가 없다. 회차 줄에 「못 본 행 <수>」를 적는다 (#1184)"; exit }
-      if (unseen != 0) { print "마지막 회차(" n "회)의 못 본 행이 " unseen "개다. 못 본 행이 남은 회차는 통과로 적지 않는다. 그 행을 떼거나 PR 을 쪼갠 뒤 상한 안이면 남은 행으로 회차를 더한다 (#1184)" }
+      if (unseen != 0) { print "마지막 회차(" n "회)의 못 본 행이 " unseen "개다. 못 본 행이 남은 회차는 통과로 적지 않는다. 회차를 더하지 않고 그 행을 떼거나 통과 기록 없이 상황 보고로 넘긴다 (ADR-0056)" }
     }
   ' "$notes"
 }
@@ -116,7 +180,7 @@ claim_check_failure() {
 #      판정(claim_check_failure)과 독립이다. 형식이 다른 줄은 세지 않고, 판정 실패 여부와 무관하게 값을 낸다
 claim_round_summary() {
   local notes="$1"
-  [ -f "$notes" ] || { echo '{"rounds":0,"blocking":null,"recommended":null,"minor":null,"unseen":null}'; return 0; }
+  [ -f "$notes" ] || { echo '{"rounds":0,"blocking":null,"undecided":null,"unseen":null}'; return 0; }
   LC_ALL=C awk '
     function num(label,   v) { if (match(line, label "[[:space:]]*[0-9]+")) { v=substr(line, RSTART, RLENGTH); gsub(/[^0-9]/, "", v); return v+0 } return "null" }
     /^##[[:space:]]/ { t=$0; sub(/^##[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); on=(t=="주장 검증"); next }
@@ -124,8 +188,8 @@ claim_round_summary() {
     on && !sub_on && /^[[:space:]]*[-*][[:space:]]*[0-9]+회:/ { n++; line=$0 }
     /^##[[:space:]]/ { sub_on=0 }
     END {
-      if (n == 0) { print "{\"rounds\":0,\"blocking\":null,\"recommended\":null,\"minor\":null,\"unseen\":null}"; exit }
-      printf "{\"rounds\":%d,\"blocking\":%s,\"recommended\":%s,\"minor\":%s,\"unseen\":%s}\n", n, num("차단"), num("권장"), num("사소"), num("못 본 행")
+      if (n == 0) { print "{\"rounds\":0,\"blocking\":null,\"undecided\":null,\"unseen\":null}"; exit }
+      printf "{\"rounds\":%d,\"blocking\":%s,\"undecided\":%s,\"unseen\":%s}\n", n, num("차단"), num("미결"), num("못 본 행")
     }
   ' "$notes"
 }
@@ -153,6 +217,55 @@ claim_input_failure() {
   path="${value/#\~/$HOME}"
   if [ ! -f "$path" ]; then echo "이슈 본문 파일이 없다 ($value)"; return 0; fi
   [ -s "$path" ] || echo "이슈 본문 파일이 비어 있다 ($value)"
+}
+
+# h. 필수 판정 1: 바뀐 파일(표준 입력, 한 줄에 하나) 중 설계 원천 경로에 든 것을 낸다.
+#   $1 레포 루트. 선언은 `.ops-agent/design-sources` 한 줄에 하나(`/` 로 끝나면 그 아래 전부, 아니면 셸 글롭. case 글롭이라 * 는 / 도 일치한다). `#` 은 주석.
+#   선언 파일이 없으면 docs/adr/ 만 본다.
+design_source_hits() {
+  local root="$1" decl="$1/.ops-agent/design-sources" pats=() p f
+  if [ -f "$decl" ]; then
+    while IFS= read -r p; do
+      p="${p%%#*}"; p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"
+      [ -n "$p" ] && pats+=("$p")
+    done <"$decl"
+  else
+    pats=("docs/adr/")
+  fi
+  [ "${#pats[@]}" -gt 0 ] || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    for p in "${pats[@]}"; do
+      case "$p" in
+        */) [ "${f#"$p"}" != "$f" ] && { printf '%s\n' "$f"; break; } ;;
+        *) # shellcheck disable=SC2254
+           case "$f" in $p) printf '%s\n' "$f"; break ;; esac ;;
+      esac
+    done
+  done
+}
+
+# h. 필수 판정 2: 이슈 What 이 「작업 시작」 댓글의 지문과 다르면 사유를 낸다. 같으면 아무것도 내지 않는다.
+#   $1 이슈 번호  $2 지금 본문 파일  $3 댓글 본문 파일. 지문은 what-fingerprint.sh 하나로 계산한다 (시작 어댑터와 같은 계산).
+# why: 작성자 신고로 두면 명세를 빠뜨리는 쪽이 판정도 한다. 시작 시점 지문과 대조한다. 지문이 없으면 판정하지 못해 필수로 읽는다
+what_change_reason() {
+  local n="$1" body="$2" comments="$3" started now
+  started=$(LC_ALL=C grep -oE '작업 시작:.*What 지문: [0-9a-f]{12}' "$comments" 2>/dev/null | tail -1 | grep -oE '[0-9a-f]{12}$')
+  if [ -z "$started" ]; then echo "#$n 시작 지문 없음"; return 0; fi
+  now=$(bash "$SCRIPT_DIR/what-fingerprint.sh" <"$body" 2>/dev/null) || now=""
+  [ "$now" = "$started" ] || echo "#$n What 이 작업 시작 뒤 바뀜"
+}
+
+# h. 긴급 모드: 한시 권한 마커에 emergency 갈래가 열려 있고 만료 전이면 0. 마커의 세션은 대조하지 않는다(스크립트는 세션을 모른다).
+emergency_open() {
+  local marker="$HOME_DIR/.claude/ops-agent/.cache/action-gate-allow.json"
+  [ -f "$marker" ] || return 1
+  python3 - "$marker" <<'PY' 2>/dev/null
+import json, sys, time
+m = json.load(open(sys.argv[1]))
+ok = "emergency" in (m.get("scopes") or []) and (not m.get("expiresAt") or time.time() * 1000 < m["expiresAt"])
+sys.exit(0 if ok else 1)
+PY
 }
 
 # g. 커밋 정리: 커밋이 하나면 통과. 여럿이면 커밋마다 제목 줄에 이슈 번호(#N)가 있고, 한 이슈의 커밋은 하나다. 통과면 아무것도 출력하지 않는다.
@@ -229,6 +342,7 @@ ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 
 failed=()
 fail() { failed+=("$1"); printf '실패 %s: %s\n' "$1" "$2"; }
+pr_names=$(gh pr diff "$PR" --name-only 2>/dev/null); pr_names_rc=$?
 
 # i. 원격 head 와 로컬 HEAD. 강제 푸시 직후 API 가 이전 커밋을 돌려주면 통과 기록이 병합할 커밋과 어긋난다 (#1212)
 if head_msg=$(bash "$(dirname "${BASH_SOURCE[0]}")/final-check-head.sh" "$BRANCH" "$HEAD_SHA"); then :; else fail i "$head_msg"; fi
@@ -287,7 +401,6 @@ if [ -f "$COUNTER" ]; then
   trap 'rm -rf "$tmp"' EXIT
   files=()
   # 녹음 정리본은 고치지 않는 받아쓰기 기록이라 항목 e 에서 제외한다 (#1287). HEAD 트리 한 번으로 판별한다.
-  pr_names=$(gh pr diff "$PR" --name-only 2>/dev/null)
   transcripts=$(gh api "repos/$REPO/git/trees/$HEAD_SHA?recursive=1" -q '.tree[].path' 2>/dev/null \
     | bash "$SCRIPT_DIR/final-check-transcripts.sh" $pr_names)
   [ -n "$transcripts" ] && printf '참고 (실패 아님): 녹음 정리본은 항목 e 에서 제외한다:\n%s\n' "$transcripts"
@@ -334,10 +447,35 @@ else
   for sec in "설계 반영" "서브 에이전트 산출물" "교정"; do
     [ -z "$(section_body "$sec")" ] && fail f "노트의 ## $sec 절이 없거나 비어 있다"
   done
-  review_failure=$(claim_check_failure "$NOTES")
+  # 필수 판정 (ADR-0056): 설계 원천 경로 변경 · 연결 이슈의 What 변경. 판정하지 못하면 필수로 읽는다
+  claim_required=()
+  [ "$pr_names_rc" -ne 0 ] && claim_required+=("변경 파일 조회 실패")
+  design_hits=$(printf '%s\n' "$pr_names" | design_source_hits "$ROOT")
+  [ -n "$design_hits" ] && claim_required+=("설계 원천 $(printf '%s\n' "$design_hits" | head -3 | paste -sd, -)")
+  if issues=$(gh pr view "$PR" --json closingIssuesReferences -q '.closingIssuesReferences[].number' 2>/dev/null); then
+    wtmp=$(mktemp -d)
+    for n in $issues; do
+      if gh issue view "$n" --json body -q .body >"$wtmp/body" 2>/dev/null \
+        && gh issue view "$n" --json comments -q '.comments[].body' >"$wtmp/comments" 2>/dev/null; then
+        reason=$(what_change_reason "$n" "$wtmp/body" "$wtmp/comments")
+        [ -n "$reason" ] && claim_required+=("$reason")
+      else
+        claim_required+=("#$n 조회 실패")
+      fi
+    done
+    rm -rf "$wtmp"
+  else
+    claim_required+=("연결 이슈 조회 실패")
+  fi
+  required_reason=$(printf '%s\n' "${claim_required[@]:-}" | sed '/^$/d' | paste -sd';' - | sed 's/;/ · /g')
+  emergency=0; emergency_open && emergency=1
+  if [ -n "$required_reason" ]; then echo "주장 검증: 필수 ($required_reason)"; else echo "주장 검증: 권장"; fi
+  review_failure=$(claim_check_failure "$NOTES" "$required_reason" "$emergency")
   [ -n "$review_failure" ] && fail h "주장 검증: $review_failure"
-  input_failure=$(claim_input_failure "$NOTES")
-  [ -n "$input_failure" ] && fail h "주장 검증 입력: $input_failure"
+  if [ "$(claim_round_count "$NOTES")" -gt 0 ]; then
+    input_failure=$(claim_input_failure "$NOTES")
+    [ -n "$input_failure" ] && fail h "주장 검증 입력: $input_failure"
+  fi
 fi
 
 # g. 커밋 정리: 이슈마다 커밋 하나 (ADR-0039). 머지할 커밋이 로컬에 없으면 PR 의 커밋 목록으로 판정한다.
@@ -372,3 +510,4 @@ record pass
 # 레포 유형 판독은 개방 스크립트의 함수 하나를 같이 쓴다. 판독기가 둘이면 언젠가 다르게 읽는다.
 OPS_AGENT_GATE_LIB=1 . "$SCRIPT_DIR/action-gate-allow.sh"
 pass_guidance "$(repo_type)" "$PR" "$HEAD_SHA" "$RECORD"
+exit 0

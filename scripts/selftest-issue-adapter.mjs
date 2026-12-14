@@ -111,7 +111,7 @@ case "$1 $2" in
   "label list") [ "$FAKE_GH_FAIL" = labels ] && exit 1; printf '%s\\n' $FAKE_LABELS_REPO;;
   "label create") exit 0;;
   "issue create") [ "$FAKE_GH_FAIL" = create ] && exit 1; echo "https://github.com/o/r/issues/42";;
-  "issue view") case "$*" in *title,url*) printf '%s\\t%s\\n' "$FAKE_ISSUE_URL" "$FAKE_ISSUE_TITLE";; *) printf '%s\\n' $FAKE_ISSUE_LABELS;; esac;;
+  "issue view") case "$*" in *title,url*) printf '%s\\t%s\\n' "$FAKE_ISSUE_URL" "$FAKE_ISSUE_TITLE";; *"--json body"*) [ "$FAKE_GH_FAIL" = body ] && exit 1; printf '%b\\n' "$FAKE_ISSUE_BODY";; *) printf '%s\\n' $FAKE_ISSUE_LABELS;; esac;;
   "issue edit") [ "$FAKE_GH_FAIL" = edit ] && exit 1; exit 0;;
   "issue comment") [ "$FAKE_GH_FAIL" = comment ] && exit 1; exit 0;;
   "issue develop") [ "$FAKE_GH_FAIL" = develop ] && exit 1; exit 0;;
@@ -267,7 +267,12 @@ adapterCase('--worktree 는 --start 와 함께만', [...CREATE, '--no-start', 'x
 adapterCase('start: 타입 라벨에서 읽는다', ['start', '42', '--worktree'], 0, { env: { FAKE_ISSUE_LABELS: 'fix priority/high' }, logHas: ['--name fix/42 --base main', '-b fix/42 --track origin/fix/42'], json: { type: 'fix' } });
 adapterCase('start: 타입 라벨 둘 이상은 거부', ['start', '42'], 1, { env: { FAKE_ISSUE_LABELS: 'fix feat' }, logNot: ['issue edit'] });
 adapterCase('start: 타입 라벨 없음은 거부', ['start', '42'], 1, { env: { FAKE_ISSUE_LABELS: 'priority/high' }, logNot: ['issue edit'] });
-adapterCase('start: --type 명시는 라벨을 읽지 않는다', ['start', '42', '--type', 'docs'], 0, { logNot: ['issue view'], json: { type: 'docs' } });
+adapterCase('start: --type 명시는 라벨을 읽지 않는다', ['start', '42', '--type', 'docs'], 0, { logNot: ['--json labels'], json: { type: 'docs' } });
+// What 지문 (#1493). 최종 점검이 「작업 시작」 댓글의 지문과 지금 본문을 비교해 작업 중 명세 변경을 판정한다
+adapterCase('start: 단독 시작은 본문을 읽어 What 지문을 댓글에 싣는다', ['start', '42', '--type', 'docs'], 0, { env: { FAKE_ISSUE_BODY: '## What\\n\\n* 무엇\\n\\n## Why\\n\\n* 왜' }, logHas: ['--json body', '· What 지문: '] });
+adapterCase('start: What 절이 없으면 지문 없이 시작한다', ['start', '42', '--type', 'docs'], 0, { env: { FAKE_ISSUE_BODY: '본문만' }, logNot: ['What 지문'], logHas: ['gh issue comment 42 --body 작업 시작: '] });
+adapterCase('start: 본문 조회 실패는 지문 없이 시작한다', ['start', '42', '--type', 'docs'], 0, { env: { FAKE_GH_FAIL: 'body' }, logNot: ['What 지문'], logHas: ['gh issue comment 42 --body 작업 시작: '] });
+adapterCase('create --start 는 본문 파일로 지문을 내고 본문을 다시 읽지 않는다', [...CREATE, '--start'], 0, { logHas: ['· What 지문: '], logNot: ['--json body'] });
 adapterCase('start: 번호 없음은 거부', ['start', '--type', 'docs'], 1);
 adapterCase('start: -R 전달', ['start', '42', '--type', 'docs', '-R', 'o/r'], 0, { logHas: ['gh issue edit 42 -R o/r', 'gh issue comment 42 -R o/r'] });
 adapterCase('start: 브랜치 없이도 성공', ['start', '42', '--type', 'docs'], 0, { logNot: ['git '] });

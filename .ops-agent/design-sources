@@ -1,0 +1,4 @@
+# 주장 검증 필수 조건의 설계 원천 경로 (ADR-0056). 한 줄에 하나, / 로 끝나면 그 아래 전부, 아니면 셸 글롭(* 는 / 도 일치한다)
+docs/adr/
+CLAUDE.md
+docs/working-principles.md
