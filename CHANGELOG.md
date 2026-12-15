@@ -13,6 +13,8 @@
 
 ## [Unreleased]
 
+## [12.0.0] - 2026-12-15
+
 ### Changed
 * **BREAKING** Nook 자격 증명을 값 · 참조 · 용도로 나누고 모든 전달을 자격 증명 전달 포트와 어댑터로 하며, 에이전트는 nook show · connect 로 항목 · 동작만 요청한다. nook fields 와 사용 기록 파일은 없앤다 (#1485)
 
