@@ -137,7 +137,7 @@ export function loadConfig(repoRoot) {
     keywords: [], patterns: [],
     externalOnly: { keywords: [], patterns: [] },
     personalDevOnly: { keywords: [], patterns: [] },
-    internalHosts: [], localOnlyRepos: [], allowPaths: repoAllowPaths,
+    internalHosts: [], allowPaths: repoAllowPaths,
   };
   if (!existsSync(cfgPath)) return empty;
   try {
@@ -156,9 +156,6 @@ export function loadConfig(repoRoot) {
         patterns: toRegexArray(raw.personalDevOnly && raw.personalDevOnly.patterns),
       },
       internalHosts: toStringArray(raw.internalHosts),
-      // 원격을 정책상 두지 않는 로컬 전용 저장소의 최상위 경로(~ 허용). 원격이 하나도 없을 때만
-      // 그 저장소의 커밋을 private 표면으로 본다. 원격이 생기면 원격 판정이 우선한다 (#1500).
-      localOnlyRepos: toStringArray(raw.localOnlyRepos),
       // 커밋 diff 검사에서 제외할 경로 정규식. 키워드를 정당하게 다루는 문서·설정용.
       // 로컬 선언과 레포 선언을 합친다. 어느 쪽도 다른 쪽을 덮지 않는다.
       allowPaths: [...toRegexArray(raw.allowPaths), ...repoAllowPaths],

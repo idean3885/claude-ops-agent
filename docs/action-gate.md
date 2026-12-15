@@ -63,13 +63,11 @@
 |------|------|-----------|
 | `internal` | 사내 호스트 (`internalHosts` 매칭) | `keywords` + `patterns` + `personalDevOnly` |
 | `public` | 사내 호스트 아님 + 공개 확인 | `keywords` + `patterns` + `externalOnly` |
-| `private` | 사내 호스트 아님 + 비공개 확인, 또는 로컬 전용 선언 저장소 | `keywords` + `patterns` |
+| `private` | 사내 호스트 아님 + 비공개 확인 | `keywords` + `patterns` |
 
 두 방향을 같은 강도로 막습니다. 사내 용어가 공개 표면에 노출되는 것은 대외비 위반이고, 개인 환경 흔적이 사내 공유 표면에 드러나는 것도 막습니다.
 
 호스트 인식은 `gh` 명령이면 `GH_HOST` 환경 변수 또는 `-R host/owner/repo` 플래그에서, `git commit` 이면 현재 레포의 origin 리모트에서 가져옵니다. 공개 여부는 `gh repo view` 로 확인해 7일 캐시하고, **조회가 실패하면 public 으로 닫습니다.**
-
-origin 리모트가 없는 저장소의 커밋도 public 으로 닫습니다. 예외는 `localOnlyRepos` 에 선언한 로컬 전용 저장소입니다. 저장소 최상위가 선언 경로와 같고 원격이 하나도 없을 때만 private 으로 봅니다. 원격이 생기면 선언보다 원격 판정이 우선합니다. 원격을 정책상 두지 않는 저장소가 「고칠 때마다 로컬 커밋」을 정상 흐름으로 두면, 선언 없이는 매 커밋이 다른 경로로 우회하게 됩니다 (#1500).
 
 ### 키워드 소스
 
@@ -81,7 +79,6 @@ origin 리모트가 없는 저장소의 커밋도 public 으로 닫습니다. �
 | `externalOnly` | public 만 |
 | `personalDevOnly` | internal 만 |
 | `allowPaths` | 커밋 diff 검사에서 제외할 경로 정규식 |
-| `localOnlyRepos` | 원격 없는 로컬 전용 저장소의 최상위 경로. 그 저장소의 커밋을 private 으로 판정 |
 
 키워드는 문자열 또는 `{ value, wordBoundary, ignoreCase }` 객체로 씁니다.
 
