@@ -164,8 +164,9 @@ final class ScreenStateTests: XCTestCase {
     // MARK: 값 참조 (ADR-0053 「흐름」 값 참조)
 
     // 상황: 금고에 같은 암호를 쓰는 항목이 있고, 사람이 새 항목에 같은 값을 넣어 저장하려 한다.
-    // 기대: 「참조로 바꿀까요」 후보가 나오고, 문구에는 필드 이름과 쓰는 곳만 있고 값은 없다. 문구에 값이 있으면 화면에 비밀이 나온다.
-    func test_참조_후보_문구에는_쓰는_곳만_있고_값이_없다() throws {
+    // 기대: 「참조로 바꿀까요」 후보가 나오고, 문구에는 필드 이름과 같은 값을 가리키는 「항목 › 필드」만 있고 값은 없다.
+    // 문구에 값이 있으면 화면에 비밀이 나온다.
+    func test_참조_후보_문구에는_항목_필드_경로만_있고_값이_없다() throws {
         let existing = try webItem(name: "기존", password: fixtureValue(5))
         let contents = try vaultContents(existing)
         var form = RegisterForm.new
@@ -178,9 +179,7 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertEqual(prompt.candidates[0].usedBy, [existing.item.id])
         let shown = ([ReferencePrompt.message] + prompt.lines).joined(separator: "\n")
         XCTAssertFalse(shown.contains(fixtureValue(5)), "참조 후보 문구에 값이 있다")
-        XCTAssertTrue(shown.contains("dev/기존"))
-        let choices = ValueChoice.choices(in: contents, file: false)
-        XCTAssertFalse(choices.contains { $0.label.contains(fixtureValue(5)) }, "기존 값 참조 선택지에 값이 있다")
+        XCTAssertTrue(prompt.lines == ["필드 「암호」: 같은 값이 이미 있습니다: dev/기존 › 암호"], "같은 값 안내가 「항목 › 필드」가 아니다")
     }
 
     // 상황: 수정 화면을 열어 값을 건드리지 않고 메모만 고쳐 저장한다(금고에 같은 내용 값이 따로 있다).
@@ -194,31 +193,29 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertNil(ReferencePrompt.make(try form.build(), in: contents))
     }
 
-    // 상황: 사람이 새 항목의 필드에서 「기존 값 참조」로 다른 항목의 암호를 고르고 저장한 뒤, 원래 항목에서 그 값을 바꾼다.
-    // 기대: 값을 복사하지 않고 같은 값을 가리켜, 바꾼 값이 두 항목에 함께 반영된다. 바꾸는 쪽 화면에는 쓰는 곳 둘을 알린다(값은 없다).
-    func test_기존_값을_참조하면_값을_바꿀_때_쓰는_곳에_함께_반영되고_알린다() throws {
+    // 상황: 사람이 「도구」 항목에서 「참조 추가…」로 「원래 › 암호」를 골라 저장한 뒤, 원래 항목의 편집 화면에서 그 값을 바꾼다.
+    // 기대: 값을 복사하지 않고 같은 값을 가리켜, 바꾼 값이 두 항목에 함께 반영된다. 바꾸는 쪽 화면은 함께 바뀌는 곳을
+    // 「항목 › 필드」로 알린다(값은 없다). 알리지 않으면 사람이 모르는 사이 다른 항목의 로그인이 바뀐다.
+    func test_참조를_추가한_값을_바꾸면_두_항목에_반영되고_함께_바뀌는_곳을_알린다() throws {
         let source = try webItem(name: "원래", password: fixtureValue(6))
-        var contents = try vaultContents(source)
-        var form = RegisterForm.new
-        form.name = "참조"
-        form.fields[0].name = "암호"
-        let choice = try XCTUnwrap(ValueChoice.choices(in: contents, file: false).first { $0.isSecret })
-        form.useExistingValue(at: 0, choice)
-        XCTAssertTrue(form.fields[0].value.isEmpty, "참조 줄에 값 내용이 들어왔다")
-        let draft = try form.build()
-        XCTAssertTrue(draft.values.isEmpty, "참조인데 값을 새로 썼다")
-        try contents.save(draft)
-        XCTAssertEqual(contents.usages(ofValue: choice.id).count, 2)
+        var contents = try vaultContents(source, toolItem(bundleID: "com.example.tool", name: "도구"))
+        let tool = try XCTUnwrap(contents.visibleItems.first { $0.name == "도구" })
+        var board = ReferenceBoard(itemID: tool.id)
+        board.selectItem(source.item.id)
+        board.selectField(try XCTUnwrap(contents.referenceFields(of: source.item.id, for: tool.id).first { $0.name == "암호" }),
+                          in: tool)
+        try contents.addReference(try XCTUnwrap(board.addition()))
+        let shared = source.item.fields[1].valueID
+        XCTAssertEqual(contents.usages(ofValue: shared).count, 2)
 
         var editing = RegisterForm.replacing(source.item, in: contents)
-        XCTAssertEqual(editing.valueUsers(at: 1).count, 2)
+        XCTAssertEqual(editing.sharedPlaces(at: 1), ["dev/도구 › 암호"])
         XCTAssertNil(editing.sharedChangeNotice(at: 1), "바꾸기 전에는 알리지 않는다")
         editing.fields[1].value = fixtureValue(7)
         let notice = try XCTUnwrap(editing.sharedChangeNotice(at: 1))
-        XCTAssertTrue(notice.contains("2곳") && notice.contains("dev/원래") && notice.contains("참조"))
-        XCTAssertFalse(notice.contains(fixtureValue(7)) || notice.contains(fixtureValue(6)), "안내에 값이 있다")
+        XCTAssertTrue(notice == "저장하면 함께 바뀝니다: dev/도구 › 암호", "함께 바뀌는 곳이 「항목 › 필드」가 아니다")
         try contents.save(try editing.build())
-        XCTAssertTrue(contents.text(contents.item(id: draft.item.id), "암호") == fixtureValue(7), "참조한 항목에 새 값이 반영되지 않았다")
+        XCTAssertTrue(contents.text(contents.item(id: tool.id), "암호") == fixtureValue(7), "참조한 항목에 새 값이 반영되지 않았다")
     }
 
     // MARK: 편집 화면 입력
@@ -275,7 +272,7 @@ final class ScreenStateTests: XCTestCase {
     // MARK: 조회 화면
 
     // 상황: 두 항목이 쓰는 값을 가진 항목을 연다.
-    // 기대: 조회 화면에는 필드 이름 · 용도와 「참조: 쓰는 곳 2」가 보이고 값 내용은 어디에도 없다.
+    // 기대: 조회 화면에는 필드 이름 · 용도와 함께 바뀌는 곳(「항목 › 필드」)이 보이고 값 내용은 어디에도 없다.
     func test_조회_화면은_값을_가리고_참조와_위임_상태를_보인다() throws {
         let first = try webItem(name: "A", password: fixtureValue(9))
         var contents = try vaultContents(first)
@@ -285,7 +282,7 @@ final class ScreenStateTests: XCTestCase {
         let overview = ItemOverview.make(first.item, in: contents, at: clock.now)
 
         XCTAssertEqual(overview.fields.map(\.name), ["아이디", "암호"])
-        XCTAssertEqual(overview.fields.map(\.reference), [nil, "참조: 쓰는 곳 2"])
+        XCTAssertEqual(overview.fields.map(\.reference), [nil, "함께 바뀌는 곳: dev/B › 암호"])
         XCTAssertEqual(overview.authScheme, "인증 방식 없음")
         let shown = ([overview.title, overview.kind, overview.adapter, overview.authScheme] + overview.delegations
                      + overview.fields.flatMap { [$0.name, $0.purpose, $0.reference ?? ""] }).joined(separator: "\n")
@@ -299,11 +296,11 @@ final class ScreenStateTests: XCTestCase {
     // MARK: 팝오버 · 알림
 
     // 상황: 팝오버를 연다.
-    // 기대: 사용 안내 한 줄에 앱이 등록한 단축키가 들어간다.
+    // 기대: 사용 안내 한 줄에 앱이 등록한 단축키와 입력 길(항목 줄 「입력」)이 들어간다 (#1507).
     func test_사용_안내는_등록한_단축키를_넣는다() {
         let key = HotKeyLabel.text(control: true, option: true, shift: false, command: true, key: "L")
         XCTAssertEqual(key, "⌃⌥⌘L")
-        XCTAssertEqual(UsageGuide.text(hotKey: key), "로그인 입력란에 커서 → ⌃⌥⌘L → 항목 선택 → Enter")
+        XCTAssertEqual(UsageGuide.text(hotKey: key), "입력란에 커서 → ⌃⌥⌘L → 항목 줄 「입력」")
     }
 
     // 상황: 에이전트 줄에 조치 안내를 붙일지 정한다.
@@ -344,5 +341,17 @@ final class ScreenStateTests: XCTestCase {
     private func apiForm() -> RegisterForm {
         let draft = try! apiDraft()
         return RegisterForm.replacing(draft.item, in: try! vaultContents(draft))
+    }
+}
+
+/// 같은 항목의 편집 화면과 참조 추가 윈도우를 함께 열지 않는다 (#1507).
+final class SameItemWindowsTests: XCTestCase {
+    // 상황: 항목 A 의 편집 화면이 열려 있다. A 와 B 의 참조 추가를 연다.
+    // 기대: A 는 겹침으로 막고 B 는 연다. 막지 않으면 편집 저장이 참조 추가로 더한 필드를 조용히 지운다.
+    func test_같은_항목을_고치는_윈도우가_열려_있으면_새로_열지_않는다() {
+        let a = UUID(), b = UUID()
+        XCTAssertTrue(SameItemWindows.conflicts(open: a, requested: a))
+        XCTAssertFalse(SameItemWindows.conflicts(open: a, requested: b))
+        XCTAssertFalse(SameItemWindows.conflicts(open: nil, requested: a), "닫혀 있거나 새 항목 편집이면 막지 않는다")
     }
 }

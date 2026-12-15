@@ -2,24 +2,22 @@ import AppKit
 import NookCore
 import SwiftUI
 
-/// 편집 화면이 고를 거리 (#1485): 「기존 값 참조」 선택지 · 등록한 프로그램 · 터널을 열 SSH 자격 증명 항목. 값은 없다.
+/// 편집 화면이 고를 거리 (#1485): 등록한 프로그램 · 터널을 열 SSH 자격 증명 항목. 값은 없다.
+/// 다른 항목의 값을 가리키는 필드는 조회 화면의 「참조 추가…」가 더한다(#1507). 편집 화면이 열린 채 다른 저장이 겹치지 않게
+/// 편집 화면에는 두지 않는다. 편집 화면은 항목 전체를 저장해, 그 사이 더한 필드를 열 때 읽은 필드 목록으로 덮는다.
 struct EditContext {
     struct Choice: Identifiable {
         let id: String
         let name: String
     }
 
-    var textChoices: [ValueChoice] = []
-    var fileChoices: [ValueChoice] = []
     var programs: [Choice] = []
     var sshItems: [(id: UUID, label: String)] = []
 
     static func make(_ contents: VaultContents, editing: UUID?) -> EditContext {
-        EditContext(textChoices: ValueChoice.choices(in: contents, file: false),
-                    fileChoices: ValueChoice.choices(in: contents, file: true),
-                    programs: contents.registeredPrograms.map { Choice(id: $0.kind.rawValue, name: $0.displayName) },
+        EditContext(programs: contents.registeredPrograms.map { Choice(id: $0.kind.rawValue, name: $0.displayName) },
                     sshItems: contents.visibleItems.filter { $0.credentialKind == .ssh && $0.id != editing }
-                        .map { ($0.id, PickerFlow.label($0)) })
+                        .map { ($0.id, ItemLabel.text($0)) })
     }
 }
 
@@ -44,6 +42,10 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let confirmTouchID: (String) throws -> Void
     /// 저장한 뒤 부른다. 앱은 목록을 새로 읽고 조회 화면을 다시 연다.
     var onSaved: ((UUID) -> Void)?
+    /// 항목 편집을 저장하지 않고 닫으면 부른다(그 항목 id). 하위 진입은 연 자리(조회 화면)로 돌아간다 (#1507 유저 플로우 4).
+    var onCancelled: ((UUID) -> Void)?
+    /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
+    private var returnItemID: UUID?
 
     init(vault: VaultFile, rules: RuleSelection, originals: RemainingOriginals,
          confirmTouchID: @escaping (String) throws -> Void) {
@@ -101,6 +103,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// 편집 화면을 채워 보인다. 비밀 텍스트 필드 값은 언제 열어도 화면에 내지 않는다 (#1426). 비워 두면 저장 값이 남는다 (#1472).
     func present(_ form: RegisterForm, context: EditContext) {
         model.form = form
+        returnItemID = form.editingID
         model.context = context
         window?.title = form.editingID == nil ? "항목 등록" : "항목 편집"
         // 보이기 전에 레이아웃을 끝내고 크기를 맞춘다. 보인 뒤 맞추면 여는 순간 크기가 바뀌어 보였다 (#1474).
@@ -136,6 +139,12 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Touch ID 대화상자가 닫히면 시스템이 앞에 있던 다른 앱을 되살려 이 윈도우가 그 뒤로 숨는다. 확인 뒤에는 다시 앞으로 올린다 (#1483).
+    /// 보이는 편집 화면이 고치는 항목. 새 항목이거나 닫혀 있으면 nil (#1507 겹치는 저장 막기).
+    var openItemID: UUID? { window?.isVisible == true ? model.form.editingID : nil }
+
+    /// 이미 열린 편집 화면을 앞으로 가져온다.
+    func focus() { bringToFront() }
+
     private func bringToFront() {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -241,13 +250,21 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         let item = draft.item
         let host = item.destination.webHost
         do {
+            // 줄을 지워 그 항목만 쓰던 값의 마지막 참조가 사라지면 그 「항목 › 필드」를 보이고 확인받는다. 거절이면 쓰지 않는다 (#1507).
             try vault.update { contents in
-                try contents.save(draft)
-                for candidate in references {
-                    try contents.useReference(itemID: item.id, fieldName: candidate.fieldName, valueID: candidate.valueID)
-                }
+                let applied = try contents.applyConfirmingRemoval({ next in
+                    try next.save(draft)
+                    for candidate in references {
+                        try next.useReference(itemID: item.id, fieldName: candidate.fieldName, valueID: candidate.valueID)
+                    }
+                }, confirm: { names in ValueRemovalConfirm.ask(ValueRemovalNotice.lastReference(names)) })
+                guard applied else { throw NotConfirmed() }
             }
             AppLog.result("save", host: host, code: "ok")
+        } catch is NotConfirmed {
+            AppLog.result("save", host: host, code: "not-confirmed")
+            bringToFront()
+            return false
         } catch {
             let code = LogCode(error: error)
             AppLog.result("save", host: host, code: code)
@@ -264,9 +281,17 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         model.form = .new
+        returnItemID = nil
         window?.close()
         onSaved?(item.id)
         return true
+    }
+
+    /// 저장 없이 닫혔으면(취소 · 버리기 · 닫기 버튼) 연 조회 화면으로 돌아간다.
+    func windowWillClose(_ notification: Notification) {
+        guard let id = returnItemID else { return }
+        returnItemID = nil
+        onCancelled?(id)
     }
 
     /// 생성한 값을 저장하지 않고 닫으려 하면 묻는다. 대상에서 이미 그 값으로 바꿨다면 닫는 순간 잃는다 (#1472).
@@ -314,6 +339,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
             }
+        case VaultContents.ValueRejection.emptyName:
+            return "필드 이름을 넣어 주세요."
         case let rejection as AuthScheme.Rejection:
             switch rejection {
             case .invalidBaseURL: return "인증 방식의 기본 주소는 http · https 로 시작하는 절대 주소입니다."
@@ -443,7 +470,8 @@ private struct RegisterView: View {
         }
     }
 
-    /// 필드 한 줄: 위아래 이동 · 이름 · 용도 · 값(텍스트는 입력란과 생성, 파일 키는 파일 이름, 참조는 쓰는 곳) · 기존 값 참조 · 삭제.
+    /// 필드 한 줄: 위아래 이동 · 이름 · 용도 · 값(텍스트는 입력란과 생성, 파일 키는 파일 이름) · 삭제.
+    /// 다른 항목의 값을 가리키는 필드는 조회 화면의 「참조 추가…」가 더한다 (#1507).
     private func fieldRow(_ index: Int) -> some View {
         // 줄을 지운 직후 SwiftUI 가 지운 자리의 바인딩을 한 번 더 읽을 수 있어, 범위를 벗어나면 빈 값으로 둔다.
         let fields = model.form.fields
@@ -452,7 +480,7 @@ private struct RegisterView: View {
                            set: { model.form.renameField(at: index, to: $0) })
         let value = Binding(get: { model.form.fields.indices.contains(index) ? model.form.fields[index].value : "" },
                             set: { if model.form.fields.indices.contains(index) { model.form.fields[index].value = $0 } })
-        let users = model.form.valueUsers(at: index)
+        let shared = model.form.sharedPlaces(at: index)
         return VStack(alignment: .leading, spacing: Space.tight) {
             HStack(spacing: Space.row) {
                 VStack(spacing: Space.hairline) {
@@ -464,15 +492,7 @@ private struct RegisterView: View {
                 TextField(RegisterForm.placeholderName(at: index), text: name)
                     .frame(width: Column.label)
                 purposePicker(index, field)
-                if field.isReference {
-                    Label(field.referenceLabel ?? "참조", systemImage: "link")
-                        .textStyle(.note)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(field.referenceLabel ?? "")
-                    Spacer()
-                    IconButton("xmark.circle", help: "참조 풀기: 이 필드에 새 값을 넣습니다") { model.form.clearReference(at: index) }
-                } else if field.isFile {
+                if field.isFile {
                     fileLabel(index, field)
                     Spacer()
                 } else {
@@ -486,7 +506,6 @@ private struct RegisterView: View {
                     }
                     ruleMenu
                 }
-                referenceMenu(index, field)
                 IconButton("minus.circle", help: "필드 삭제 (입력 순서에서도 뺍니다)") { model.form.removeField(at: index) }
             }
             if let notice = model.form.sharedChangeNotice(at: index) {
@@ -494,10 +513,10 @@ private struct RegisterView: View {
                     .textStyle(.warning)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, Column.label)
-            } else if users.count > 1 {
-                Text("참조: 쓰는 곳 \(users.count)")
+            } else if !shared.isEmpty {
+                Text("함께 바뀌는 곳: \(ValuePath.summary(shared))")
                     .textStyle(.fine)
-                    .help(users.joined(separator: ", "))
+                    .help(shared.joined(separator: "\n"))
                     .padding(.leading, Column.label)
             }
             if model.form.pendingFieldIndex == index {
@@ -524,24 +543,6 @@ private struct RegisterView: View {
             .frame(width: Column.purpose)
             .help("용도: 인증 방식과 어댑터가 이 값을 대상의 어디에 넣을지 정합니다")
         }
-    }
-
-    /// 「기존 값 참조」: 값 내용은 보이지 않고 그 값을 쓰는 곳 항목 이름으로 고른다.
-    private func referenceMenu(_ index: Int, _ field: RegisterForm.Row) -> some View {
-        let choices = (field.isFile ? model.context.fileChoices : model.context.textChoices).filter { $0.id != field.valueID }
-        return Menu {
-            ForEach(choices) { choice in
-                Button(choice.label) { model.form.useExistingValue(at: index, choice) }
-            }
-        } label: {
-            Image(systemName: "link")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .hoverHighlight()
-        .disabled(choices.isEmpty)
-        .help("기존 값 참조: 다른 항목이 쓰는 값을 복사하지 않고 가리킵니다")
     }
 
     /// 파일 키는 값을 보이지 않는다. 이번에 고른 것은 파일 이름 · 크기, 수정으로 연 것은 「저장됨」이다.

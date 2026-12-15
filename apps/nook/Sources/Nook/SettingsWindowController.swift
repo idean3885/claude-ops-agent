@@ -8,13 +8,16 @@ import SwiftUI
 
 // MARK: 금고 섹션
 
-/// 금고 섹션: 잠금 상태 · 열기 · 잠그기 · 복구 코드 · 키체인에서 가져오기(이관)와 항목 목록(삭제 · 복구 · ⌘Z).
+/// 금고 섹션: 잠금 상태 · 열기 · 잠그기 · 복구 코드 · 키체인에서 가져오기(이관)와 항목 목록(입력 · 삭제 · 복구 · ⌘Z).
+/// 단축키가 여는 관리 윈도우의 첫 화면이다 (#1507).
 struct VaultSectionState: Equatable {
     var access = StatusPopoverModel.VaultAccess.locked
     /// 열려 있으면 승인 윈도우가 끝나는 시각.
     var unlockedUntil: Date?
     var items: [VaultItem] = []
     var rotationPending: Set<UUID> = []
+    /// 단축키 때 기억한 앱이 있다. 없으면 「입력」은 꺼진다.
+    var inputTarget = false
 }
 
 struct VaultSectionActions {
@@ -23,7 +26,10 @@ struct VaultSectionActions {
     let openVaultKey: () -> Void
     let openImport: () -> Void
     let openRegister: () -> Void
+    /// 「용도 다시 맞추기…」 (#1507).
+    let openPurposeReview: () -> Void
     let openItem: (UUID) -> Void
+    let type: (UUID) -> Void
     let delete: (UUID) -> Void
     let restore: (UUID) -> Void
 }
@@ -54,6 +60,14 @@ struct VaultSectionView: View {
                 Spacer()
             }
             if state.access == .unlocked {
+                HStack(spacing: Space.row) {
+                    Button("용도 다시 맞추기…", action: actions.openPurposeReview)
+                        .buttonKind(.secondary)
+                        .help("용도가 암호 · 일반인 필드를 필드 이름으로 다시 보고, 바꿀 후보를 고르면 Touch ID 를 받아 한 번에 바꿉니다")
+                    Spacer()
+                }
+            }
+            if state.access == .unlocked {
                 itemList
             }
         }
@@ -69,9 +83,9 @@ struct VaultSectionView: View {
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 VStack(alignment: .leading, spacing: Space.tight) {
-                    ForEach(ItemListRow.rows(state.items, at: Date())) { row in
+                    ForEach(ItemListRow.rows(state.items, at: Date(), inputTarget: state.inputTarget)) { row in
                         ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
-                                     delete: actions.delete, restore: actions.restore)
+                                     type: actions.type, delete: actions.delete, restore: actions.restore)
                     }
                 }
             }
@@ -111,6 +125,72 @@ struct VaultSectionView: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+}
+
+// MARK: 용도 다시 맞추기 (#1507)
+
+/// 「용도 다시 맞추기…」 시트의 상태: 후보 줄(항목 · 필드 이름 · 지금 용도 → 제안 용도)과 체크. 값은 없다.
+final class PurposeReviewModel: ObservableObject {
+    struct Line: Identifiable {
+        let change: PurposeChange
+        let text: String
+        var id: String { change.id }
+    }
+
+    let lines: [Line]
+    /// 체크한 후보. 처음에는 모두 체크한다.
+    @Published var checked: Set<String>
+
+    init(changes: [PurposeChange], contents: VaultContents) {
+        lines = changes.map { Line(change: $0, text: $0.line(in: contents)) }
+        checked = Set(changes.map(\.id))
+    }
+
+    var chosenChanges: [PurposeChange] {
+        lines.filter { checked.contains($0.id) }.map(\.change)
+    }
+}
+
+struct PurposeReviewView: View {
+    @ObservedObject var model: PurposeReviewModel
+    let cancel: () -> Void
+    let apply: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.section) {
+            SectionTitle("용도 다시 맞추기")
+            Text("용도가 암호 · 일반인 필드를 필드 이름으로 다시 본 후보입니다. 고른 줄만 Touch ID 를 받은 뒤 한 번에 바꿉니다")
+                .textStyle(.fine)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.lines.isEmpty {
+                Text("바꿀 후보가 없습니다")
+                    .textStyle(.note)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.tight) {
+                        ForEach(model.lines) { line in
+                            Toggle(line.text, isOn: Binding(get: { model.checked.contains(line.id) },
+                                                            set: { on in
+                                                                if on { model.checked.insert(line.id) } else { model.checked.remove(line.id) }
+                                                            }))
+                                .toggleStyle(.checkbox)
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+            HStack {
+                Spacer()
+                Button("취소", action: cancel)
+                Button("바꾸기", action: apply)
+                    .buttonKind(.primary)
+                    .disabled(model.chosenChanges.isEmpty)
+            }
+        }
+        .padding(Space.screen)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 // MARK: 백업 섹션
@@ -433,6 +513,8 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     func present(focus: SettingsSection?) {
+        // 「입력」이 앱을 내린 뒤에도 다시 띄울 수 있게 먼저 앱 숨김을 푼다 (#1507).
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

@@ -1,11 +1,14 @@
 import Foundation
 
-/// 값 (ADR-0053 「도메인」 값, #1485). 금고에 저장하는 단독 단위이고, 필드는 id 로 값을 참조한다.
-/// 한 곳에서만 쓰는 값도 단독 값이다. 값을 바꾸면 참조하는 모든 필드가 새 값을 쓰고, 이전 값은 남기지 않는다.
+/// 값 (ADR-0053 「도메인」 값, #1485, #1507). 금고에 저장하는 단독 단위이고 이름 · 내용 · 비밀 여부를 가진다. 필드는 id 로 값을 참조한다.
+/// 참조가 1개 이상일 때만 존재한다. 값을 바꾸면 참조하는 모든 필드가 새 값을 쓰고, 이전 값은 남기지 않는다.
+/// 이름은 필수이고 화면 · 목록에 값 대신 보인다. 같은 항목의 같은 용도 값을 이름으로 가른다.
 /// 파일 키(#1479)는 내용 바이트의 base64 를 값으로 두고, 원래 파일 이름은 표시용으로만 둔다(경로는 두지 않는다).
 /// 문자열 출력에는 값을 싣지 않는다.
 public struct VaultValue: Equatable, Codable, Identifiable {
     public let id: UUID
+    /// 값의 이름. 비어 있으면 저장하지 않는다(VaultContents.save). 형식 2 까지의 금고는 이름이 없어 읽을 때 필드 이름으로 채운다.
+    public var name: String
     public var kind: Kind
     public var value: String
     public var isSecret: Bool
@@ -18,21 +21,43 @@ public struct VaultValue: Equatable, Codable, Identifiable {
         case file
     }
 
-    public init(id: UUID = UUID(), kind: Kind, value: String, isSecret: Bool, fileName: String? = nil) {
+    public init(id: UUID = UUID(), name: String = "", kind: Kind, value: String, isSecret: Bool, fileName: String? = nil) {
         self.id = id
+        self.name = name
         self.kind = kind
         self.value = value
         self.isSecret = isSecret
         self.fileName = fileName
     }
 
-    public static func text(_ value: String, isSecret: Bool, id: UUID = UUID()) -> VaultValue {
-        VaultValue(id: id, kind: .text, value: value, isSecret: isSecret)
+    /// 이름을 비워 두면 필드로 붙일 때 필드 이름이 된다(ItemDraft.addField).
+    public static func text(_ value: String, isSecret: Bool, name: String = "", id: UUID = UUID()) -> VaultValue {
+        VaultValue(id: id, name: name, kind: .text, value: value, isSecret: isSecret)
     }
 
     /// 파일 키 값. 파일 키는 늘 비밀이다.
-    public static func file(contents: Data, fileName: String, id: UUID = UUID()) -> VaultValue {
-        VaultValue(id: id, kind: .file, value: contents.base64EncodedString(), isSecret: true, fileName: fileName)
+    public static func file(contents: Data, fileName: String, name: String = "", id: UUID = UUID()) -> VaultValue {
+        VaultValue(id: id, name: name, kind: .file, value: contents.base64EncodedString(), isSecret: true, fileName: fileName)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, kind, value, isSecret, fileName
+    }
+
+    /// 형식 2 까지의 값에는 이름 키가 없다. 빈 이름으로 읽고 금고 본문이 필드 이름으로 채운다(VaultContents.fillMissingValueNames).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        kind = try container.decode(Kind.self, forKey: .kind)
+        value = try container.decode(String.self, forKey: .value)
+        isSecret = try container.decode(Bool.self, forKey: .isSecret)
+        fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
+    }
+
+    /// 이름이 있다(앞뒤 공백을 뺀 글자가 있다).
+    public var hasName: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     public var isFile: Bool { kind == .file }
@@ -75,8 +100,10 @@ public struct ItemDraft: Equatable {
         self.values = values
     }
 
-    /// 새 단독 값을 만들어 필드로 붙인다.
+    /// 새 단독 값을 만들어 필드로 붙인다. 값에 이름이 없으면 필드 이름을 값 이름으로 쓴다.
     public mutating func addField(_ name: String, purpose: Purpose, value: VaultValue, environmentName: String? = nil) {
+        var value = value
+        if !value.hasName { value.name = name }
         values.append(value)
         item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: value.id, environmentName: environmentName))
     }
@@ -100,12 +127,12 @@ public struct ReferenceCandidate: Equatable {
 private let masked = "<masked>"
 
 extension VaultValue: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "VaultValue(id: \(id), kind: \(kind.rawValue), value: \(masked), isSecret: \(isSecret))" }
+    public var description: String { "VaultValue(id: \(id), name: \(name), kind: \(kind.rawValue), value: \(masked), isSecret: \(isSecret))" }
 
     public var debugDescription: String { description }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["id": id, "kind": kind.rawValue, "value": masked, "isSecret": isSecret])
+        Mirror(self, children: ["id": id, "name": name, "kind": kind.rawValue, "value": masked, "isSecret": isSecret])
     }
 }
 

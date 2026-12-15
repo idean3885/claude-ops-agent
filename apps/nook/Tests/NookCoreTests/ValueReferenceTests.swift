@@ -79,7 +79,7 @@ final class ValueReferenceTests: XCTestCase {
         // B 가 자기 값을 갖게 되면 쓰는 곳은 A 하나다. 그래도 지우지 않는다.
         var own = second
         own.item.fields[1].valueID = UUID()
-        own.values = [VaultValue.text(fixtureValue(3), isSecret: true, id: own.item.fields[1].valueID)]
+        own.values = [VaultValue.text(fixtureValue(3), isSecret: true, name: "B 암호", id: own.item.fields[1].valueID)]
         try contents.save(own)
         XCTAssertEqual(contents.usages(ofValue: shared).map(\.id), [first.item.id])
         XCTAssertThrowsError(try contents.deleteValue(id: shared))

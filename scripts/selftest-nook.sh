@@ -88,7 +88,7 @@ else
 fi
 
 # 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
-#    입구는 허용 목록 둘이다: 생성한 새 암호(copyNewPassword) · 선택 창에서 고른 금고 항목의 칸(copyField).
+#    입구는 허용 목록 둘이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507).
 #    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
 CLIP="$SOURCES/Nook/SecretClipboard.swift"
 PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -v '/Nook/SecretClipboard.swift$' || true)"
@@ -253,13 +253,14 @@ fi
 #     판정 · 조립(에이전트 요청 처리 · 단축키 입력 · XPC 수신)과 포트는 구체 어댑터 타입 · 키 입력기 · 프로세스 생성 · 실행기를 직접 쓰지 않는다.
 #     대상에 닿는 길은 포트로 부른 어댑터뿐이다. 예외: 마지막 수단 nook run 은 AgentService 가 실행기 프로토콜(CommandRunning)로 띄운다.
 #     구체 어댑터를 만들어 등록하는 자리는 앱 조립(AppDelegate.swift)뿐이다. 주석 줄은 보지 않는다.
-CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/Nook/PickerController.swift" "$SOURCES/Nook/AgentListener.swift")
+# 단축키 입력은 선택 창(PickerController)이 없어지고 TypingController 가 맡는다 (#1507).
+CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/Nook/TypingController.swift" "$SOURCES/Nook/AgentListener.swift")
 CONCRETE='\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter|ChildProcessRunner|Process|NSTask|KeyTyper[[:space:]]*\.[[:space:]]*type)\b'
 DIRECT="$(grep -nE "$CONCRETE" "${CORE_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
 MISSING_CORE=""; for file in "${CORE_FILES[@]}"; do [ -f "$file" ] || MISSING_CORE="$MISSING_CORE $(basename "$file")"; done
 ASSEMBLY="$(grep -rlnE --include='*.swift' '\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter)[[:space:]]*\(' "$SOURCES/Nook" | grep -v '/Nook/AppDelegate.swift$' || true)"
 if [ -z "$DIRECT$MISSING_CORE$ASSEMBLY" ] && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookCore/AgentService.swift" \
-  && grep -q 'port: CredentialDeliveryPort' "$SOURCES/Nook/PickerController.swift"; then
+  && grep -q 'port: CredentialDeliveryPort' "$SOURCES/Nook/TypingController.swift"; then
   ok "판정 · 조립은 자격 증명 전달 포트만 거치고 구체 어댑터 · 프로세스를 직접 쓰지 않음(마지막 수단 run 예외)"
 else
   fail "판정 · 조립이 포트를 거치지 않는다:$MISSING_CORE"; echo "$DIRECT$ASSEMBLY"
@@ -276,6 +277,89 @@ if [ -f "$SOURCES/NookCore/ScreenState.swift" ] && [ -z "$FORBIDDEN_WORDS" ]; th
   ok "화면 문구에 금지 낱말(칸 · 역할 · 커넥터 · 사용법 · 사용자 확인 뜻의 지문) 없음"
 else
   fail "화면 문구에 금지 낱말:"; echo "$FORBIDDEN_WORDS"
+fi
+
+# 16. 상단 바 아이콘이 가려져도 앱 다시 열기로 설정에 닿는다 (#1507). 팝오버 · 설정의 입구가 아이콘 하나뿐이면
+#     메뉴 막대가 좁을 때 Nook 에 갈 길이 없다. 다시 열기 처리가 설정 윈도우를 띄우는지 본다.
+REOPEN="$(awk '/func applicationShouldHandleReopen/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/AppDelegate.swift" 2>/dev/null)"
+if printf '%s' "$REOPEN" | grep -q 'openSettings('; then
+  ok "앱을 다시 열면 설정 윈도우가 뜬다(아이콘이 가려졌을 때의 입구)"
+else
+  fail "앱 다시 열기가 설정 윈도우를 띄우지 않는다"
+fi
+
+# 17. 전역 단축키는 하나(⌃⌥⌘L)이고 관리 윈도우를 연다 (ADR-0053 「흐름」 단축키 입력, #1507).
+#     단축키를 더하면 사람이 외울 것이 늘고, 단축키가 관리 윈도우가 아닌 다른 창을 열면 입력 · 관리의 입구가 다시 갈린다.
+#     등록 호출(RegisterEventHotKey)은 소스 전체에 하나, 그 등록을 부르는 자리(hotKey.register)도 하나이고,
+#     그 자리가 부르는 openFromHotKey 는 앞 앱을 기억하고 설정(관리) 윈도우를 띄운다. 주석 줄은 보지 않는다.
+HOTKEY_REGS="$(grep -rnE --include='*.swift' 'RegisterEventHotKey[[:space:]]*\(' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | wc -l | tr -d ' ')"
+HOTKEY_CALLS="$(grep -rnE --include='*.swift' 'hotKey\.register[[:space:]]*\{' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+HOTKEY_OPEN="$(awk '/private func openFromHotKey/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/AppDelegate.swift" 2>/dev/null)"
+if [ "$HOTKEY_REGS" = "1" ] && [ "$(printf '%s\n' "$HOTKEY_CALLS" | grep -c .)" = "1" ] \
+  && printf '%s' "$HOTKEY_CALLS" | grep -q 'openFromHotKey()' \
+  && printf '%s' "$HOTKEY_OPEN" | grep -q 'rememberFrontApp()' && printf '%s' "$HOTKEY_OPEN" | grep -q 'showSettings('; then
+  ok "전역 단축키 등록은 하나이고 앞 앱을 기억한 뒤 관리 윈도우를 연다"
+else
+  fail "전역 단축키 등록이 하나가 아니거나 관리 윈도우를 열지 않는다: 등록=$HOTKEY_REGS"; echo "$HOTKEY_CALLS"
+fi
+
+# 18. 입력은 관리 윈도우 항목 줄의 「입력」 버튼으로만 한다 (#1507). 키보드로 고르는 입력 전용 목록 윈도우와 그 키 처리가 없고,
+#     입력은 Nook 윈도우를 내린 뒤 앞 앱 대조(InputDecision)를 통과해야만 포트로 넘긴다.
+#     - 선택 창 파일(PickerController.swift · PickerFlow.swift)이 없다
+#     - 화면 코드 · NookCore 에 검색 칸 키 처리(doCommandBy) · Enter 선택(insertNewline) · 검색 입력란(NSSearchField)이 없다(팝오버 패널은 키 처리가 없어 보지 않는다)
+#     - TypingController 는 앱을 내리고(NSApp.hide) 대조한 뒤에 deliver 를 부른다(파일 안 순서)
+TYPING="$SOURCES/Nook/TypingController.swift"
+KEY_LIST="$(grep -rnE --include='*.swift' 'doCommandBy|insertNewline|NSSearchField' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+HIDE_AT="$(grep -n 'NSApp\.hide(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
+DECIDE_AT="$(grep -n 'InputDecision\.decide(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
+GUARD_AT="$(grep -n 'guard decision == \.type else' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
+DELIVER_AT="$(grep -n 'port\.deliver(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
+DELIVERS="$(grep -c 'port\.deliver(' "$TYPING" 2>/dev/null || true)"
+if [ ! -e "$SOURCES/Nook/PickerController.swift" ] && [ ! -e "$SOURCES/NookCore/PickerFlow.swift" ] && [ -z "$KEY_LIST" ] \
+  && [ -n "$HIDE_AT" ] && [ -n "$DECIDE_AT" ] && [ -n "$GUARD_AT" ] && [ -n "$DELIVER_AT" ] && [ "$DELIVERS" = "1" ] \
+  && [ "$HIDE_AT" -lt "$DECIDE_AT" ] && [ "$DECIDE_AT" -lt "$GUARD_AT" ] && [ "$GUARD_AT" -lt "$DELIVER_AT" ]; then
+  ok "입력 전용 목록 윈도우와 키보드 입력 경로가 없고, 입력은 윈도우를 내리고 앞 앱 대조 뒤에만 포트로 넘김"
+else
+  fail "입력 전용 목록 · 키보드 입력 경로가 남았거나 앞 앱 대조 순서가 다르다: hide=$HIDE_AT decide=$DECIDE_AT guard=$GUARD_AT deliver=$DELIVER_AT($DELIVERS)"; echo "$KEY_LIST"
+fi
+
+# 19. 입력 · 복사로 진입 목적을 이루면 윈도우를 닫는다 (#1507 유저 플로우 1 · 2). 닫지 않으면 비밀을 꺼낸 뒤에도 관리 화면이 남는다.
+APPD="$SOURCES/Nook/AppDelegate.swift"
+COPY_BODY="$(awk '/private func copyField\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
+CLOSE_BODY="$(awk '/private func closeAfterPurpose\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
+if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && printf '%s' "$COPY_BODY" | grep -q 'closeAfterPurpose()' \
+  && grep -q 'onTyped?()' "$SOURCES/Nook/TypingController.swift" 2>/dev/null \
+  && printf '%s' "$CLOSE_BODY" | grep -q 'itemViewWindow?.dismiss()' \
+  && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()' \
+  && printf '%s' "$CLOSE_BODY" | grep -q 'typing.forget()'; then
+  ok "입력 · 복사를 마치면 조회 화면과 관리 윈도우를 닫는다"
+else
+  fail "입력 · 복사 뒤 윈도우를 닫지 않는다"
+fi
+
+# 20. 하위 진입(수정 · 참조 추가)은 같은 항목끼리 함께 열지 않고, 저장 없이 닫으면 연 조회 화면으로 돌아간다 (#1507 유저 플로우 3 · 4).
+#     판정 함수(SameItemWindows)는 단위 테스트가 보고, 여기서는 두 진입이 그 판정을 거치는지와 돌아가는 배선을 본다.
+EDIT_BODY="$(awk '/private func editItem\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
+REF_BODY="$(awk '/private func openReference\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
+RETURNS=1
+for W in RegisterWindowController ReferenceWindowController; do
+  WB="$(awk '/func windowWillClose\(/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/$W.swift" 2>/dev/null)"
+  printf '%s' "$WB" | grep -q 'onCancelled?(id)' || RETURNS=0
+  WF="$SOURCES/Nook/$W.swift"
+  grep -q 'window.delegate = self' "$WF" || RETURNS=0
+  # 열 때 돌아갈 항목을 적고, 저장하면 비운다(저장은 onSaved 가 조회 화면을 연다)
+  PB="$(awk '/    func present\(/{f=1} f{print} f&&/^    }/{exit}' "$WF")"
+  printf '%s' "$PB" | grep -Eq 'returnItemID = (itemID|form\.editingID)' || RETURNS=0
+  grep -B2 'onSaved?(' "$WF" | grep -q 'returnItemID = nil' || RETURNS=0
+done
+# 참조 추가의 Touch ID 취소는 저장하지 않고 닫는다(닫히면 조회 화면으로 돌아간다)
+grep -A3 '"not-confirmed"' "$SOURCES/Nook/ReferenceWindowController.swift" | grep -q 'window?.close()' || RETURNS=0
+if printf '%s' "$EDIT_BODY" | grep -q 'SameItemWindows.conflicts(open: reference.openItemID' \
+  && printf '%s' "$REF_BODY" | grep -q 'SameItemWindows.conflicts(open: editor.openItemID' \
+  && [ "$(grep -c 'onCancelled = { \[weak self\] id in self?.openItem(id) }' "$APPD")" -eq 2 ] && [ "$RETURNS" -eq 1 ]; then
+  ok "같은 항목의 하위 진입은 함께 열지 않고, 취소하면 조회 화면으로 돌아간다"
+else
+  fail "하위 진입의 같은 항목 판정 또는 조회 화면 복귀 배선이 없다"
 fi
 
 echo "---"

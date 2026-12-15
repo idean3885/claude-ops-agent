@@ -40,6 +40,10 @@ enum Column {
     static let slotButton: CGFloat = 52
     /// 편집 화면 필드 줄의 용도 선택.
     static let purpose: CGFloat = 86
+    /// 참조 추가 열 보기의 열 하나 폭 (#1507). 항목 이름 · 필드 줄(이름 · 용도)이 한 줄에 들어간다.
+    static let reference: CGFloat = 280
+    /// 참조 추가 열 보기의 열 높이. 필드 열을 펼쳐도 윈도우 높이는 그대로이고 열 안이 스크롤된다.
+    static let referenceHeight: CGFloat = 440
 }
 
 /// 흐리게 보이는 정도.
@@ -60,6 +64,8 @@ enum Palette {
     static let cardBorderWidth: CGFloat = 1
     /// 마우스를 올린 아이콘 버튼의 배경. 어느 줄의 어느 버튼을 누를지 보이게 한다.
     static let hoverFill = Color.primary.opacity(0.1)
+    /// 열 보기에서 고른 줄 · 놓을 필드의 배경 (#1507). 어느 항목 · 필드에 값을 놓는지 보이게 한다.
+    static let selectedFill = Color.accentColor.opacity(0.18)
 }
 
 /// 글꼴과 글자 색을 묶은 글자 모양. `.textStyle(.note)` 로 쓴다.
