@@ -45,8 +45,8 @@ struct LogCode: ExpressibleByStringLiteral {
             text = "keychain-read:\(failure.status)"
         } else if let rejection = error as? KeychainImport.Rejection {
             text = "import:\(rejection)"
-        } else if let failure = error as? UsageLogFile.Failure {
-            text = "usage-log:\(failure)"
+        } else if let failure = error as? PreviousUsageLog.Failure {
+            text = "usage-log-remove:\(failure.code)"
         } else {
             text = "error:\(type(of: error))"
         }

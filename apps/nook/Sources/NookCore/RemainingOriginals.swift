@@ -88,9 +88,11 @@ public final class RemainingOriginals {
 
     /// 성공한 실행 뒤 물을 것: 그 항목의 기억 중 실행에 쓰인 파일 키(같은 이름의 파일 키 칸)가 있는 것.
     /// 실행 성공 여부는 부르는 쪽(AgentService)이 본다. 실패 · 거부 · 중단이면 부르지 않는다.
-    public func offers(afterRunOf item: VaultItem) -> [Offer] {
+    /// fields 는 그 실행에 쓴 칸과 값이다.
+    public func offers(afterRunOf item: VaultItem, fields: [ResolvedField]) -> [Offer] {
         entries(itemID: item.id).compactMap { original in
-            guard let field = item.field(named: original.fieldName), field.isFile, let contents = field.fileContents else { return nil }
+            guard let field = fields.first(where: { $0.name == original.fieldName }), field.isFile,
+                  let contents = field.fileContents else { return nil }
             return Offer(original: original, expected: contents)
         }
     }

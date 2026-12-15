@@ -77,7 +77,7 @@ final class ImportWindowController: NSWindowController {
         fitWindow()
     }
 
-    /// 금고를 열고(잠겨 있으면 지문) 값을 읽어 한 번에 저장한다. 키마다 키체인 확인 대화상자가 뜰 수 있다.
+    /// 금고를 열고(잠겨 있으면 Touch ID) 값을 읽어 한 번에 저장한다. 키마다 키체인 확인 대화상자가 뜰 수 있다.
     private func move() {
         guard let plan = model.plan else { return }
         model.message = nil
@@ -107,7 +107,7 @@ final class ImportWindowController: NSWindowController {
         case KeychainImport.Rejection.previousAppService:
             return "이전 암호 앱 항목은 「이전 암호 앱 항목」에서 옮깁니다."
         case VaultFile.Failure.notSetUp:
-            return "금고가 없습니다. 팝오버 「금고」 카드에서 먼저 만드세요."
+            return "금고가 없습니다. 설정의 「금고」 섹션에서 먼저 만드세요."
         case let failure as KeychainReadFailure:
             return "키체인 목록을 읽지 못했습니다 (상태 \(failure.status))."
         case is EnclaveFailure:
@@ -151,9 +151,9 @@ private struct ImportView: View {
             switch model.origin {
             case .service:
                 TextField("키체인 서비스 이름", text: $model.serviceName)
-                note("키 이름(계정)의 마지막 / 앞이 항목, 뒤가 칸이다. example/dev/api-key → 환경 example · 이름 dev 의 칸 api-key, team/api-key → 이름 team 의 칸 api-key. / 가 없으면 칸 이름은 「값」이다.")
+                note("키 이름(계정)의 마지막 / 앞이 항목, 뒤가 필드입니다. example/dev/api-key → 환경 example · 이름 dev 의 필드 api-key, team/api-key → 이름 team 의 필드 api-key. / 가 없으면 필드 이름은 「값」입니다.")
             case .previousApp:
-                note("이전 버전이 키체인에 둔 호스트 · 아이디 · 암호를 웹 목적지 항목(칸 아이디 · 암호)으로 옮긴다. 회전 보류는 옮기지 않는다.")
+                note("이전 버전이 키체인에 둔 호스트 · 아이디 · 암호를 웹 목적지 항목(필드 아이디 · 암호)으로 옮깁니다. 회전 보류는 옮기지 않습니다.")
             }
             HStack {
                 Spacer()
@@ -187,7 +187,7 @@ private struct ImportView: View {
             if !plan.pendingAccounts.isEmpty {
                 warning("회전 보류 \(plan.pendingAccounts.count)개는 옮기지 않는다(\(plan.pendingAccounts.joined(separator: ", "))). 목적지에서 새 값으로 바꿨다면 옮긴 뒤 그 항목을 수정해 새 값을 넣는다.")
             }
-            note("「옮기기」를 누르면 금고를 열고(잠겨 있으면 지문) 키마다 값을 읽는다. 다른 프로그램이 만든 항목이라 macOS 가 키마다 Nook 의 키체인 접근을 묻는 대화상자를 띄울 수 있다. 키체인 암호를 물으면 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다. 거부한 키는 결과에 남고 나머지는 계속 옮긴다.")
+            note("「옮기기」를 누르면 금고를 열고(잠겨 있으면 Touch ID) 키마다 값을 읽는다. 다른 프로그램이 만든 항목이라 macOS 가 키마다 Nook 의 키체인 접근을 묻는 대화상자를 띄울 수 있다. 키체인 암호를 물으면 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다. 거부한 키는 결과에 남고 나머지는 계속 옮긴다.")
             HStack {
                 Spacer()
                 Button("옮기기", action: move)
@@ -212,7 +212,7 @@ private struct ImportView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(item?.reference ?? "")
-                Text("원래 키 \(item?.keys.map(\.account).joined(separator: ", ") ?? "") · 칸 \(item?.fieldNames.joined(separator: ", ") ?? "") · \(item?.destination.label ?? "")")
+                Text("원래 키 \(item?.keys.map(\.account).joined(separator: ", ") ?? "") · 필드 \(item?.fieldNames.joined(separator: ", ") ?? "") · \(item?.destination.label ?? "")")
                     .textStyle(.note)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -222,7 +222,7 @@ private struct ImportView: View {
     private func resultCard(_ result: ImportResult) -> some View {
         GlassCard {
             SectionTitle("결과")
-            Text("원래 키 \(result.originalKeys) · 옮긴 키 \(result.movedKeys)(칸 \(result.movedFields)) · 이미 있어 건너뜀 \(result.skippedKeys) · 실패 \(result.failures.count)")
+            Text("원래 키 \(result.originalKeys) · 옮긴 키 \(result.movedKeys)(필드 \(result.movedFields)) · 이미 있어 건너뜀 \(result.skippedKeys) · 실패 \(result.failures.count)")
                 .textStyle(.emphasis)
             if !result.skippedItems.isEmpty {
                 note("같은 환경 · 이름이 금고에 있어 건너뛴 항목: " + result.skippedItems.joined(separator: ", "))
@@ -254,7 +254,7 @@ private struct ImportView: View {
 
     private static func reasonText(_ reason: KeyFailure.Reason) -> String {
         switch reason {
-        case .unsplittableName: return "이름의 조각이 비어 항목 · 칸으로 나눌 수 없음"
+        case .unsplittableName: return "이름의 조각이 비어 항목 · 필드로 나눌 수 없음"
         case .invalidHost: return "호스트 이름 규칙을 벗어남"
         case .denied: return "확인 대화상자에서 거부함"
         case .missing: return "키가 없어짐"
@@ -263,7 +263,7 @@ private struct ImportView: View {
         case .notCredential: return "아이디 · 암호 형식이 아님"
         case .orphanRepair: return "원래 키 없이 되돌리기 흔적만 남음 — 키체인 접근으로 직접 확인"
         case .otherKeyFailed: return "같은 항목의 다른 키가 실패해 항목째 옮기지 않음"
-        case .rejected: return "항목 검사에 걸림 (칸의 환경 변수 이름이 겹치는 등)"
+        case .rejected: return "항목 검사에 걸림 (필드의 환경 변수 이름이 겹치는 등)"
         }
     }
 

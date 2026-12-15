@@ -17,8 +17,10 @@ final class VaultFileTests: XCTestCase {
     }
 
     private func contents() throws -> VaultContents {
-        let item = try webItem(password: fixtureValue(80))
-        return VaultContents(items: [item], pending: [PendingSecret(itemID: item.id, fieldName: "암호", value: fixtureValue(81))])
+        let draft = try webItem(password: fixtureValue(80))
+        var contents = try vaultContents(draft)
+        contents.pending = [PendingSecret(valueID: draft.item.fields[1].valueID, value: fixtureValue(81))]
+        return contents
     }
 
     // 같은 키로 연 금고는 저장한 항목 · 보류를 그대로 돌려줘야 단축키 · 회전이 이어진다. 파일에는 평문 값이 없어야 한다.

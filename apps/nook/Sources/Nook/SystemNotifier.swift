@@ -6,6 +6,24 @@ import UserNotifications
 final class SystemNotifier {
     private var askedPermission = false
 
+    /// 지금 알림 권한(묻지 않는다). nil 이면 아직 묻지 않았다. 설정의 에이전트 섹션이 연 때마다 본다.
+    func authorization(_ completion: @escaping (Bool?) -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let allowed: Bool?
+            switch settings.authorizationStatus {
+            case .authorized, .provisional: allowed = true
+            case .notDetermined: allowed = nil
+            default: allowed = false
+            }
+            DispatchQueue.main.async { completion(allowed) }
+        }
+    }
+
+    /// macOS 시스템 설정의 Nook 알림 화면.
+    static var settingsURL: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")
+    }
+
     func post(title: String, body: String, granted: @escaping (Bool) -> Void = { _ in }) {
         let center = UNUserNotificationCenter.current()
         let deliver = { (allowed: Bool) in

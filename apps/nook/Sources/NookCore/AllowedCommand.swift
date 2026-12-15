@@ -128,7 +128,7 @@ public enum RunEnvironment {
         case missingFilePath(field: String)
     }
 
-    public static func build(callerEnvironment: [String: String], fields: [VaultItem.Field],
+    public static func build(callerEnvironment: [String: String], fields: [ResolvedField],
                              filePaths: [String: String] = [:]) throws -> [String: String] {
         var environment = callerEnvironment
         for field in fields {

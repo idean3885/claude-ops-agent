@@ -26,9 +26,9 @@ final class VaultLockTests: XCTestCase {
         let vault = VaultFile(url: url, keySource: lock)
         let newVault = try lock.prepareNewVault()
         try lock.create(vault, newVault)
-        let item = try webItem()
-        try vault.update { try $0.save(item) }
-        return (vault, newVault.recoveryCode, item)
+        let draft = try webItem()
+        try vault.update { try $0.save(draft) }
+        return (vault, newVault.recoveryCode, draft.item)
     }
 
     // 처음 설정은 복구 코드를 보이는 단계와 쓰는 단계가 나뉜다. 사람이 적었다고 확인하기 전에는 금고가 생기지 않는다.

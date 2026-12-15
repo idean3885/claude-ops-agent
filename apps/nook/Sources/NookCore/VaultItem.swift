@@ -1,7 +1,8 @@
 import Foundation
 
-/// 항목 (ADR-0053 「도메인」): 환경 · 이름 · 목적지 · 필드 하나 이상 · 입력 순서를 가진 단위.
-/// 한 목적지에 항목이 여럿일 수 있어 식별자는 목적지가 아니라 id 다. 문자열 출력에는 필드 값과 메모를 싣지 않는다.
+/// 항목 (ADR-0053 「도메인」): 환경 · 이름 · 목적지 · 필드 하나 이상 · 입력 순서 · 위임 · 인증 방식을 가진 단위.
+/// 한 목적지에 항목이 여럿일 수 있어 식별자는 목적지가 아니라 id 다. 필드는 값을 담지 않고 금고의 값을 참조한다(#1485).
+/// 문자열 출력에는 메모를 싣지 않는다.
 public struct VaultItem: Equatable, Codable, Identifiable {
     public let id: UUID
     public var environment: String
@@ -9,18 +10,28 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var destination: Destination
     public var fields: [Field]
     public var inputOrder: [InputStep]
-    /// 에이전트가 이 항목의 칸을 환경 변수로 넣어 실행할 수 있는 명령 (ADR-0053 「도메인」 허용 목록, #1468).
+    /// 마지막 수단 `nook run` 이 이 항목의 칸을 환경 변수로 넣어 실행할 수 있는 명령 (ADR-0053 「도메인」 허용 목록, #1468).
     /// 비어 있으면 어떤 명령도 실행하지 않는다(디폴트 디나이).
     public var allowedCommands: [AllowedCommand]
     /// 호스트 같은 부가 정보를 적는 자유 텍스트 (#1472). 금고 안에 항목과 함께 암호화된다.
     /// 값이 아니라 가리지 않지만 로그 · 문자열 출력에는 싣지 않는다.
     public var memo: String?
-    /// 파일 키 항목의 SSH 위임 (#1483). nil 이면 기본(조회만, delegation)이다. 파일 키가 없는 항목에는 두지 않는다.
-    public var sshDelegation: SSHDelegation?
+    /// 어댑터별 위임 (ADR-0053 「도메인」 위임, #1485). 없는 어댑터는 기본(읽기만)이다.
+    public var delegations: [AdapterKind: Delegation]
+    /// 인증 방식 (ADR-0053 「도메인」 인증 방식, #1485). 정하지 않았으면 nil 이다.
+    public var authScheme: AuthScheme?
+    /// 에이전트 요청에 쓸 어댑터 (ADR-0053 「흐름」 어댑터 등록: 항목은 등록한 어댑터를 대상 종류로 고를 수 있다, #1485).
+    /// nil 이면 항목 종류로 정한다(deliveryAdapter).
+    public var adapter: AdapterKind?
+    /// 터널 너머 API (ADR-0053 「흐름」 에이전트 요청, #1485). API 자격 증명 항목이 터널을 여는 SSH 자격 증명 항목을 가리킨다. 이전 금고는 nil 이다.
+    public var tunnel: Tunnel?
+    /// 삭제 예정이 된 시각 (ADR-0053 「흐름」 삭제 · 복구, #1485). nil 이면 삭제 예정이 아니다.
+    public internal(set) var deletedAt: Date?
 
     public init(id: UUID = UUID(), environment: String, name: String, destination: Destination,
                 fields: [Field], inputOrder: [InputStep], allowedCommands: [AllowedCommand] = [], memo: String? = nil,
-                sshDelegation: SSHDelegation? = nil) {
+                delegations: [AdapterKind: Delegation] = [:], authScheme: AuthScheme? = nil,
+                adapter: AdapterKind? = nil, tunnel: Tunnel? = nil) {
         self.id = id
         self.environment = environment
         self.name = name
@@ -29,16 +40,17 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         self.inputOrder = inputOrder
         self.allowedCommands = allowedCommands
         self.memo = memo
-        self.sshDelegation = sshDelegation
+        self.delegations = delegations
+        self.authScheme = authScheme
+        self.adapter = adapter
+        self.tunnel = tunnel
+        deletedAt = nil
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, environment, name, destination, fields, inputOrder, allowedCommands, memo, sshDelegation
+        case id, environment, name, destination, fields, inputOrder, allowedCommands, memo, delegations, authScheme, adapter, tunnel, deletedAt
     }
 
-    /// #1468 이전 금고 본문에는 허용 목록이 없다. 없으면 빈 목록(전부 거부)으로 읽는다.
-    /// #1472 이전 금고 본문에는 메모가 없다. 없으면 nil 로 읽는다.
-    /// #1483 이전 금고 본문에는 SSH 위임이 없다. 없으면 nil(기본: 조회만)로 읽는다.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -49,10 +61,14 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         inputOrder = try container.decode([InputStep].self, forKey: .inputOrder)
         allowedCommands = try container.decodeIfPresent([AllowedCommand].self, forKey: .allowedCommands) ?? []
         memo = try container.decodeIfPresent(String.self, forKey: .memo)
-        sshDelegation = try container.decodeIfPresent(SSHDelegation.self, forKey: .sshDelegation)
+        delegations = try container.decodeIfPresent([AdapterKind: Delegation].self, forKey: .delegations) ?? [:]
+        authScheme = try container.decodeIfPresent(AuthScheme.self, forKey: .authScheme)
+        adapter = try container.decodeIfPresent(AdapterKind.self, forKey: .adapter)
+        tunnel = try container.decodeIfPresent(Tunnel.self, forKey: .tunnel)
+        deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 
-    /// 목록 · 알림 · 사용 기록에 보이는 이름. 환경이 있으면 「환경/이름」이다. 에이전트도 이 이름으로 항목을 가리킨다.
+    /// 목록 · 알림에 보이는 이름. 환경이 있으면 「환경/이름」이다. 에이전트도 이 이름으로 항목을 가리킨다.
     public var reference: String {
         environment.isEmpty ? name : "\(environment)/\(name)"
     }
@@ -80,63 +96,23 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         }
     }
 
-    /// 항목 안의 이름 붙은 값 하나(아이디 · 암호 · 키 · 토큰 등). 비밀 칸은 보안 입력칸으로 받는다.
-    /// 파일 키(#1479)는 PEM 같은 파일 내용을 담는다. 값은 내용 바이트의 base64 이고, 원래 파일 이름은 표시용으로만 둔다(경로는 두지 않는다).
+    /// 항목 안에서 용도 하나와 값 하나를 잇는 자리 (ADR-0053 「도메인」 필드, #1485). 값은 복사하지 않고 id 로 참조한다.
     public struct Field: Equatable, Codable {
         public var name: String
-        public var value: String
-        public var isSecret: Bool
-        /// 에이전트 실행에서 이 칸 값을 넣을 환경 변수 이름. nil 이면 칸 이름에서 만든 기본 이름을 쓴다(#1468).
-        /// 이전 금고 본문에는 없어 nil 로 읽힌다.
+        public var purpose: Purpose
+        public var valueID: UUID
+        /// 마지막 수단 `nook run` 에서 이 칸 값을 넣을 환경 변수 이름. nil 이면 칸 이름에서 만든 기본 이름을 쓴다(#1468).
         public var environmentName: String?
-        public var kind: Kind
-        /// 파일 키의 원래 파일 이름. 텍스트 칸은 nil 이다.
-        public var fileName: String?
 
-        /// 칸의 종류. 텍스트는 타이핑 · 복사 · 환경 변수 값으로 쓰고, 파일은 실행 동안만 임시 파일로 꺼내 그 경로를 쓴다.
-        public enum Kind: String, Codable {
-            case text
-            case file
-        }
-
-        public init(name: String, value: String, isSecret: Bool, environmentName: String? = nil) {
+        public init(name: String, purpose: Purpose, valueID: UUID, environmentName: String? = nil) {
             self.name = name
-            self.value = value
-            self.isSecret = isSecret
+            self.purpose = purpose
+            self.valueID = valueID
             self.environmentName = environmentName
-            kind = .text
-            fileName = nil
         }
 
-        /// 파일 키 칸. 파일 키는 늘 비밀이다.
-        public static func file(name: String, contents: Data, fileName: String, environmentName: String? = nil) -> Field {
-            var field = Field(name: name, value: contents.base64EncodedString(), isSecret: true, environmentName: environmentName)
-            field.kind = .file
-            field.fileName = fileName
-            return field
-        }
-
-        public var isFile: Bool { kind == .file }
-
-        /// 파일 키의 내용 바이트. 텍스트 칸이면 nil 이다.
-        public var fileContents: Data? {
-            isFile ? Data(base64Encoded: value) : nil
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case name, value, isSecret, environmentName, kind, fileName
-        }
-
-        /// #1479 이전 금고 본문의 칸에는 종류가 없다. 없으면 텍스트로 읽는다.
-        public init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            name = try container.decode(String.self, forKey: .name)
-            value = try container.decode(String.self, forKey: .value)
-            isSecret = try container.decode(Bool.self, forKey: .isSecret)
-            environmentName = try container.decodeIfPresent(String.self, forKey: .environmentName)
-            kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .text
-            fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
-        }
+        /// 파일 키 칸. 파일 키 용도의 칸만 파일 값을 참조한다(VaultContents.save 가 맞춰 본다).
+        public var isFile: Bool { purpose == .fileKey }
 
         /// 실행에 쓰는 환경 변수 이름. 정한 이름이 있으면 그것, 없으면 칸 이름의 기본 이름이다. 둘 다 없으면 nil.
         public var effectiveEnvironmentName: String? {
@@ -145,26 +121,38 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         }
     }
 
+    /// 터널: viaItemID 의 SSH 자격 증명 항목으로 remoteHost:remotePort 에 이르는 로컬 포워딩을 연다. 주소 · 포트는 값이 아니다.
+    public struct Tunnel: Equatable, Codable {
+        public var viaItemID: UUID
+        public var remoteHost: String
+        public var remotePort: Int
+
+        public init(viaItemID: UUID, remoteHost: String, remotePort: Int) {
+            self.viaItemID = viaItemID
+            self.remoteHost = remoteHost
+            self.remotePort = remotePort
+        }
+
+        /// 원격 주소는 호스트 이름 · IPv4 글자만(ssh -L 인자에 그대로 들어간다), 포트는 1...65535 다.
+        public var isValid: Bool {
+            !remoteHost.isEmpty && remoteHost.unicodeScalars.allSatisfy { Self.hostCharacters.contains($0) }
+                && (1...65535).contains(remotePort)
+        }
+
+        static let hostCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+    }
+
+    /// 에이전트 요청(nook connect)에 쓸 어댑터: 정해 둔 것, 없으면 항목 종류(SSH 자격 증명 → SSH, API 자격 증명 → API 통신).
+    /// 로그인 · 일반 항목은 에이전트가 쓸 어댑터가 없다. 타이핑은 단축키 입력이 쓴다.
+    public var deliveryAdapter: AdapterKind? {
+        adapter ?? credentialKind.deliveryAdapter
+    }
+
     /// 단축키 입력에서 타이핑할 필드와 Tab · Enter 의 순서 한 칸.
     public enum InputStep: Equatable, Codable {
         case field(name: String)
         case tab
         case enter
-    }
-
-    /// 입력 순서를 타이핑 단계로 바꾼다. 순서가 가리키는 필드가 없으면 아무것도 타이핑하지 않도록 실패한다.
-    public func typingSteps() throws -> [TypingStep] {
-        try inputOrder.map { step in
-            switch step {
-            case .field(let fieldName):
-                guard let field = field(named: fieldName) else { throw Rejection.unknownFieldInOrder }
-                // 파일 키는 타이핑하지 않는다. 내용(PEM 등)을 앞 앱에 쳐 넣으면 값이 화면 · 입력 기록에 남는다 (#1479).
-                guard !field.isFile else { throw Rejection.fileFieldInOrder }
-                return .text(field.value)
-            case .tab: return .tab
-            case .enter: return .enter
-            }
-        }
     }
 
     public func field(named fieldName: String) -> Field? {
@@ -187,10 +175,17 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         case missingEnvironmentName
         /// 허용 명령의 실행 파일이 절대 경로가 아니다.
         case relativeCommandPath
+        /// 터널의 원격 주소 · 포트가 형식 밖이거나 자기 자신을 가리킨다 (#1485).
+        case invalidTunnel
+        /// 칸이 가리키는 값이 금고에 없다 (#1485).
+        case missingValue
+        /// 파일 키 용도의 칸이 텍스트 값을, 다른 용도의 칸이 파일 값을 가리킨다 (#1485).
+        case purposeKindMismatch
     }
 
     /// 저장 전 검사. 필드는 하나 이상이고(ADR-0053 「도메인」), 입력 순서가 필드를 이름으로 가리키므로
-    /// 필드 이름은 비지 않고 겹치지 않으며, 순서의 필드는 모두 있어야 한다.
+    /// 필드 이름은 비지 않고 겹치지 않으며, 순서의 필드는 모두 있어야 한다. 인증 방식이 있으면 그 검사도 통과해야 한다.
+    /// 칸이 가리키는 값이 있는지는 금고 본문이 본다(VaultContents.save).
     public func validate() throws {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { throw Rejection.emptyName }
         guard !fields.isEmpty else { throw Rejection.noFields }
@@ -202,6 +197,8 @@ public struct VaultItem: Equatable, Codable, Identifiable {
             guard !field.isFile else { throw Rejection.fileFieldInOrder }
         }
         try validateAgentSettings()
+        if let tunnel, !tunnel.isValid || tunnel.viaItemID == id { throw Rejection.invalidTunnel }
+        try authScheme?.validate(purposes: fields.map(\.purpose))
     }
 
     /// 에이전트 실행 설정 검사 (#1468). 정한 환경 변수 이름은 형식을 지키고 칸끼리 겹치지 않으며,
@@ -239,7 +236,7 @@ private let masked = "<masked>"
 extension VaultItem: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
         let fieldList = fields.map(\.description).joined(separator: ", ")
-        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)], allowedCommands: \(allowedCommands.count))"
+        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)], allowedCommands: \(allowedCommands.count), deletionPending: \(deletedAt != nil))"
     }
 
     public var debugDescription: String { description }
@@ -251,12 +248,12 @@ extension VaultItem: CustomStringConvertible, CustomDebugStringConvertible, Cust
 }
 
 extension VaultItem.Field: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "Field(name: \(name), kind: \(kind.rawValue), value: \(masked), isSecret: \(isSecret))" }
+    public var description: String { "Field(name: \(name), purpose: \(purpose.rawValue), valueID: \(valueID))" }
 
     public var debugDescription: String { description }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["name": name, "kind": kind.rawValue, "value": masked, "isSecret": isSecret])
+        Mirror(self, children: ["name": name, "purpose": purpose.rawValue, "valueID": valueID])
     }
 }
 

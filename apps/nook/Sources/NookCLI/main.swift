@@ -1,12 +1,12 @@
 import Foundation
 import NookCore
 
-// 에이전트용 명령줄 도구 nook (ADR-0053 「흐름」 에이전트 실행, #1468).
-// 값을 받지 않는다. 앱에 XPC 로 요청하고, 앱이 허용된 명령을 실행해 가린 출력만 흘려보낸다.
-// 파일 키는 실행 동안만 임시 파일로 꺼내고, 인자의 {{환경변수이름}} 을 그 경로로 바꾼다(셸이 풀지 않게 작은따옴표로 감싼다).
-//   nook run [--write] <항목> -- <명령> [인자...]
-//   nook fields <항목>
+// 에이전트용 명령줄 도구 nook (ADR-0053 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485).
+// 값을 받지 않는다. 앱에 XPC 로 항목 · 동작만 요청하고, 앱이 어댑터로 대상에 건네 가린 출력만 흘려보낸다.
+//   nook show <항목>
+//   nook connect [--auth-scheme <json>] [--body] <항목> <동작> [인자...]
 //   nook list
+//   nook run [--write] <항목> -- <명령> [인자...]   (마지막 수단)
 
 let standardError = FileHandle.standardError
 
@@ -60,19 +60,29 @@ case .run(let item, let command, let write):
         if let denial { standardError.write(Data("nook: 거부: \(denial)\n".utf8)) }
         exit(exitCode)
     }
-case .fields(let item):
-    service.fields(item) { body, denial in
+case .show(let item):
+    service.show(item) { body, denial in
         if let denial { fail("거부: \(denial)", AgentExitCode.denied) }
-        guard let body, let fields = try? JSONDecoder().decode([AgentField].self, from: body) else {
+        guard let body, let shown = try? JSONDecoder().decode(AgentShownItem.self, from: body) else {
             fail("앱의 응답을 읽지 못했다", AgentExitCode.unavailable)
         }
-        for field in fields {
-            let name = field.environmentName ?? "(환경 변수 이름 없음)"
-            // 파일 키는 환경 변수에 임시 파일 경로가 들어가고, 인자의 {{이름}} 도 그 경로로 바뀐다 (#1479).
-            let note = field.isFile == true ? "\t파일 키: 경로, 인자에 {{\(name)}}" : ""
-            print("\(field.name)\t\(name)\(note)")
-        }
+        print(AgentShowing.render(shown))
         exit(0)
+    }
+case .connect(let item, let action, let arguments, let authScheme, let readsBody):
+    // 본문은 값이 아니라 에이전트가 보낸 것 그대로다. --body 일 때만 표준 입력을 읽는다(읽지 않으면 막히지 않게).
+    var body: Data?
+    if readsBody {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        guard data.count <= AgentConnectRequest.bodyLimit else { fail("요청 본문이 1 MiB 를 넘는다", AgentExitCode.usage) }
+        body = data
+    }
+    let request = AgentConnectRequest(item: item, action: action, arguments: arguments, authScheme: authScheme, body: body,
+                                      workingDirectory: FileManager.default.currentDirectoryPath)
+    guard let encoded = try? JSONEncoder().encode(request) else { fail("요청을 만들지 못했다", AgentExitCode.usage) }
+    service.connect(encoded) { exitCode, denial in
+        if let denial { standardError.write(Data("nook: 거부: \(denial)\n".utf8)) }
+        exit(exitCode)
     }
 case .list:
     service.list { body, denial in

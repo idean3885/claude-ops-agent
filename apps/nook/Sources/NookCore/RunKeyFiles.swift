@@ -27,7 +27,7 @@ public final class RunKeyFiles {
 
     /// 파일 키를 꺼낸다. 파일 키가 없으면 디렉토리를 만들지 않는다.
     /// 중간에 실패하면 이미 쓴 것을 지우고 던진다.
-    public func stage(_ fields: [VaultItem.Field]) throws -> StagedKeyFiles {
+    public func stage(_ fields: [ResolvedField]) throws -> StagedKeyFiles {
         let files = fields.enumerated().filter { $0.element.isFile }
         guard !files.isEmpty else { return StagedKeyFiles(directory: nil, paths: [:]) }
         try Self.makePrivateDirectory(root)

@@ -44,7 +44,7 @@ public enum PickerFlow {
 
     /// 목록 순서: 앞 앱이 데스크톱 도구 목적지와 번들 ID 가 같으면 그 항목들을 위에 둔다. 나머지는 환경 → 이름 순서다.
     public static func ordered(_ items: [VaultItem], frontBundleID: String?) -> [VaultItem] {
-        let sorted = VaultContents(items: items).sortedItems
+        let sorted = VaultContents(items: items, values: [], pending: []).sortedItems
         guard let frontBundleID else { return sorted }
         let matches: (VaultItem) -> Bool = {
             if case .tool(let bundleID, _) = $0.destination { return bundleID == frontBundleID }

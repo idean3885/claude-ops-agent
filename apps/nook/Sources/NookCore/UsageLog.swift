@@ -1,6 +1,6 @@
 import Foundation
 
-/// 에이전트 사용 기록 한 줄 (ADR-0053 「결정과 근거」 사용 기록, #1468). 값은 담지 않는다.
+/// 에이전트 실행 · 거부 한 건 (#1468). 값은 담지 않는다. 앱은 알림과 메모리의 최근 실행에만 쓰고 파일로 남기지 않는다(#1485).
 /// 항목은 「환경/이름」(찾지 못한 요청은 에이전트가 보낸 이름), 명령은 실행 파일 경로(찾지 못하면 보낸 이름)다. 인자는 담지 않는다.
 public struct UsageEntry: Equatable, Codable {
     public enum Decision: String, Codable {
@@ -38,22 +38,14 @@ public struct UsageEntry: Equatable, Codable {
         self.callerPID = callerPID
         self.action = action
     }
-
-    /// JSON 한 줄. 키 순서를 고정한다.
-    public func jsonLine() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var line = try encoder.encode(self)
-        line.append(0x0a)
-        return line
-    }
 }
 
-/// 사용 기록 파일. 한 줄에 하나씩 덧붙인다. 권한 0600, 폴더가 없으면 0700 으로 만든다.
-public final class UsageLogFile {
-    public enum Failure: Error, Equatable {
-        case writeFailed(Int32)
+/// 이전 버전이 남긴 사용 기록 파일 (ADR-0053 「결정과 근거」, #1485). 사용 기록 파일은 더 쓰지 않고, 앱 시작 때 남은 파일을 지운다.
+/// 읽는 곳이 없고 지우는 주기도 없이 접속 이력이 디스크에 쌓이며, 같은 사용자 권한의 공격자가 고칠 수 있어 막는 위협이 없다.
+public enum PreviousUsageLog {
+    public struct Failure: Error, Equatable {
+        /// 지우지 못한 errno.
+        public let code: Int32
     }
 
     public static var defaultURL: URL {
@@ -61,22 +53,12 @@ public final class UsageLogFile {
             .appendingPathComponent("Library/Application Support/Nook/usage.log")
     }
 
-    public let url: URL
-
-    public init(url: URL = UsageLogFile.defaultURL) {
-        self.url = url
-    }
-
-    public func append(_ entry: UsageEntry) throws {
-        let line = try entry.jsonLine()
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-        guard descriptor >= 0 else { throw Failure.writeFailed(errno) }
-        defer { Darwin.close(descriptor) }
-        let failure: Int32? = line.withUnsafeBytes { buffer in
-            Darwin.write(descriptor, buffer.baseAddress!, buffer.count) == buffer.count ? nil : errno
-        }
-        if let failure { throw Failure.writeFailed(failure) }
+    /// 파일을 지운다. 지웠으면 true, 처음부터 없었으면 false 다. 그 밖의 실패는 던진다.
+    @discardableResult
+    public static func remove(at url: URL = PreviousUsageLog.defaultURL) throws -> Bool {
+        if unlink(url.path) == 0 { return true }
+        let code = errno
+        guard code == ENOENT else { throw Failure(code: code) }
+        return false
     }
 }

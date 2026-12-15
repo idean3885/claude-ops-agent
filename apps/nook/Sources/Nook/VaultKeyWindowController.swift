@@ -175,7 +175,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         case VaultFile.Failure.alreadyExists:
             return "이미 금고가 있습니다. 지금 금고를 덮어쓰지 않습니다."
         case EnclaveFailure.unavailable:
-            return "지문(보안 칩)을 쓸 수 없습니다. 시스템 설정에서 지문을 등록한 뒤 다시 하세요."
+            return "Touch ID(보안 칩)를 쓸 수 없습니다. 시스템 설정에서 지문을 등록한 뒤 다시 하세요."
         default:
             return "실패했습니다 (\(LogCode(error: error).text))."
         }
@@ -217,7 +217,7 @@ private struct VaultKeyView: View {
     private var start: some View {
         GlassCard {
             SectionTitle("금고가 없습니다")
-            Text("새 금고는 지문으로만 열리고, 지문이 바뀌거나 기기를 바꿀 때는 복구 코드로 엽니다.")
+            Text("새 금고는 Touch ID 로만 열리고, 등록된 지문이 바뀌거나 기기를 바꿀 때는 복구 코드로 엽니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -234,7 +234,7 @@ private struct VaultKeyView: View {
                 .textStyle(.codeLarge)
                 .textSelection(.disabled)
                 .padding(.vertical, Space.tight)
-            Text("이 화면을 닫으면 다시 볼 수 없습니다. 지문이 바뀌거나 기기를 바꿀 때 이 코드와 백업 파일로 금고를 엽니다. 둘을 함께 잃으면 금고를 열 수 없습니다.")
+            Text("이 화면을 닫으면 다시 볼 수 없습니다. 등록된 지문이 바뀌거나 기기를 바꿀 때 이 코드와 백업 파일로 금고를 엽니다. 둘을 함께 잃으면 금고를 열 수 없습니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("종이에 적었습니다", isOn: $model.wroteDown)
@@ -249,10 +249,10 @@ private struct VaultKeyView: View {
 
     private func codeEntry(restoring: Bool) -> some View {
         GlassCard {
-            SectionTitle(restoring ? "백업에서 복구" : "지문 목록이 바뀌어 금고가 잠겼습니다")
+            SectionTitle(restoring ? "백업에서 복구" : "등록된 지문이 바뀌어 금고가 잠겼습니다")
             Text(restoring
-                 ? "백업 폴더의 금고 사본과 복구 코드로 열고 이 기기의 지문으로 다시 잠급니다."
-                 : "복구 코드로 열고 지금 지문으로 다시 잠급니다. 복구 코드는 그대로 씁니다.")
+                 ? "백업 폴더의 금고 사본과 복구 코드로 열고 이 기기의 Touch ID 로 다시 잠급니다."
+                 : "복구 코드로 열고 지금 등록된 지문의 Touch ID 로 다시 잠급니다. 복구 코드는 그대로 씁니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             if restoring {

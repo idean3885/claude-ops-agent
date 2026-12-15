@@ -18,7 +18,7 @@ enum SecretClipboard {
     }
 
     /// 선택 창에서 고른 칸 하나를 복사한다. 금고에서 꺼낸 칸만 받는다. 파일 키는 복사하지 않는다 (#1479).
-    static func copyField(_ field: VaultItem.Field) {
+    static func copyField(_ field: ResolvedField) {
         guard !field.isFile else { return }
         write(field.value)
     }

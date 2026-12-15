@@ -87,12 +87,16 @@ final class KeychainImportTests: XCTestCase {
         try source.putCredential(host: "login.dev.example.com", username: "dummy-user", password: fixtureValue(90))
         let result = try KeychainImport.run(try KeychainImport.plan(.previousApp, source: source), source: source, vault: vault)
 
-        let item = try XCTUnwrap(try vault.load().items.first)
+        let contents = try vault.load()
+        let item = try XCTUnwrap(contents.items.first)
         XCTAssertEqual(item.name, "login.dev.example.com")
         XCTAssertEqual(item.environment, "")
         XCTAssertEqual(item.destination, .web(host: try HostName(normalizing: "login.dev.example.com")))
-        XCTAssertEqual(item.fields, [.init(name: "아이디", value: "dummy-user", isSecret: false),
-                                     .init(name: "암호", value: fixtureValue(90), isSecret: true)])
+        XCTAssertEqual(item.fields.map(\.name), ["아이디", "암호"])
+        XCTAssertEqual(item.fields.map(\.purpose), [.account, .password])
+        let resolved = try contents.resolvedFields(of: item)
+        XCTAssertEqual(resolved.map(\.value), ["dummy-user", fixtureValue(90)])
+        XCTAssertEqual(resolved.map(\.isSecret), [false, true])
         XCTAssertEqual(item.inputOrder, WebDefaults.inputOrder)
         XCTAssertEqual(result.movedKeys, 1)
         XCTAssertEqual(result.movedFields, 2)
@@ -110,7 +114,8 @@ final class KeychainImportTests: XCTestCase {
         let result = try KeychainImport.run(plan, source: source, vault: vault)
         XCTAssertEqual(result.pendingAccounts, ["login.dev.example.com"])
         XCTAssertFalse(source.reads.contains { $0.service == KeychainImport.previousAppPendingService })
-        XCTAssertEqual(try vault.load().items.first?.field(named: "암호")?.value, fixtureValue(91))
+        let contents = try vault.load()
+        XCTAssertEqual(contents.text(contents.items.first, "암호"), fixtureValue(91))
     }
 
     // 옛 앱의 접근 목록 되돌리기가 중간에 멈추면 `<호스트>.repair` 가 남는다. 호스트 항목으로 옮기면 가짜 항목이 생기므로
@@ -184,9 +189,10 @@ final class KeychainImportTests: XCTestCase {
     // 다시 실행해도 안전해야 한다. 같은 이름의 항목은 덮어쓰지 않고, 그 항목의 값은 읽지도 않는다(대화상자를 줄인다).
     func test_같은_이름의_항목이_금고에_있으면_덮어쓰지_않고_값도_읽지_않는다() throws {
         let vault = try setUpVault(at: url)
-        let existing = VaultItem(environment: "example", name: "dev", destination: .none,
-                                 fields: [.init(name: "api-key", value: fixtureValue(95), isSecret: true)], inputOrder: [])
-        try vault.update { try $0.save(existing) }
+        var draft = ItemDraft(item: VaultItem(environment: "example", name: "dev", destination: .none, fields: [], inputOrder: []))
+        draft.addText("api-key", fixtureValue(95))
+        let existing = draft.item
+        try vault.update { try $0.save(draft) }
         let source = MemoryKeychain()
         source.put(service: service, account: "example/dev/api-key", data: Data(fixtureValue(96).utf8))
         source.put(service: service, account: "other/token", data: Data(fixtureValue(97).utf8))
@@ -209,8 +215,8 @@ final class KeychainImportTests: XCTestCase {
     // 같은 이름이라도 환경이 다르면 다른 항목이다(dev 와 prod 의 같은 이름). 건너뛰지 않고 따로 들어가야 한다.
     func test_같은_이름이라도_환경이_다르면_따로_옮긴다() throws {
         let vault = try setUpVault(at: url)
-        let existing = VaultItem(environment: "prod", name: "dev", destination: .none,
-                                 fields: [.init(name: "api-key", value: fixtureValue(111), isSecret: true)], inputOrder: [])
+        var existing = ItemDraft(item: VaultItem(environment: "prod", name: "dev", destination: .none, fields: [], inputOrder: []))
+        existing.addText("api-key", fixtureValue(111))
         try vault.update { try $0.save(existing) }
         let source = MemoryKeychain()
         source.put(service: service, account: "example/dev/api-key", data: Data(fixtureValue(112).utf8))
@@ -245,11 +251,13 @@ final class KeychainImportTests: XCTestCase {
         source.put(service: service, account: "example/dev/api-secret", data: Data(fixtureValue(102).utf8))
         _ = try KeychainImport.run(try KeychainImport.plan(.service(service), source: source), source: source, vault: vault)
 
-        let item = try XCTUnwrap(try vault.load().items.first)
+        let contents = try vault.load()
+        let item = try XCTUnwrap(contents.items.first)
         XCTAssertEqual(item.environment, "example")
         XCTAssertEqual(item.name, "dev")
-        XCTAssertEqual(item.fields.map(\.value), [fixtureValue(101), fixtureValue(102)])
-        XCTAssertTrue(item.fields.allSatisfy(\.isSecret))
+        let resolved = try contents.resolvedFields(of: item)
+        XCTAssertEqual(resolved.map(\.value), [fixtureValue(101), fixtureValue(102)])
+        XCTAssertTrue(resolved.allSatisfy(\.isSecret))
         XCTAssertEqual(item.fields.map(\.effectiveEnvironmentName), ["API_KEY", "API_SECRET"])
     }
 

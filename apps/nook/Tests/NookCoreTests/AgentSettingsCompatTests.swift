@@ -2,9 +2,10 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// #1468 이전 금고 본문(허용 목록 · 환경 변수 이름 없음)을 읽는다. 이전 금고가 열리지 않으면 모든 항목을 잃는다.
+/// 형식 1 금고 본문(필드가 값을 직접 가진다)을 읽어 형식 2(값 참조)로 옮긴다 (#1485). 이전 금고가 열리지 않으면 모든 항목을 잃는다.
 final class AgentSettingsCompatTests: XCTestCase {
     private static let id = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+    private static let webID = "7F9619FF-8B86-D011-B42D-00C04FC964FF"
     /// #1467 까지의 본문 모양 그대로다(allowedCommands · environmentName 키가 없다).
     private static let previousBody = """
     {"formatVersion":1,"pending":[],"items":[{"id":"\(id)","environment":"dev","name":"콘솔",\
@@ -12,31 +13,111 @@ final class AgentSettingsCompatTests: XCTestCase {
     "inputOrder":[{"field":{"name":"암호"}}]}]}
     """
 
+    /// #1483 까지의 본문: 웹 항목(아이디 · 암호, 두 칸 값이 같다) · 파일 키와 SSH 위임 · 허용 명령 · 환경 변수 이름 · 회전 보류.
+    private static var lastBody: String {
+        let pem = Data("-----BEGIN DUMMY KEY-----\n".utf8).base64EncodedString()
+        return """
+        {"formatVersion":1,"pending":[{"itemID":"\(webID)","fieldName":"암호","value":"\(fixtureValue(3))"}],"items":[\
+        {"id":"\(webID)","environment":"dev","name":"콘솔","destination":{"web":{"host":"login.dev.example.com"}},\
+        "fields":[{"name":"아이디","value":"\(fixtureValue(2))","isSecret":false,"kind":"text"},\
+        {"name":"암호","value":"\(fixtureValue(2))","isSecret":true,"kind":"text"}],\
+        "inputOrder":[{"field":{"name":"아이디"}},{"tab":{}},{"field":{"name":"암호"}},{"enter":{}}],"allowedCommands":[]},\
+        {"id":"\(id)","environment":"prod","name":"bastion","destination":{"none":{}},\
+        "fields":[{"name":"PEM","value":"\(pem)","isSecret":true,"kind":"file","fileName":"bastion.pem"},\
+        {"name":"token","value":"\(fixtureValue(4))","isSecret":true,"kind":"text","environmentName":"API_TOKEN"}],\
+        "inputOrder":[],"allowedCommands":[{"executable":"/usr/bin/ssh","argumentPrefix":["-T"]}],"memo":"메모",\
+        "sshDelegation":{"read":false}}]}
+        """
+    }
+
+    private func sealed(_ body: String, key: SymmetricKey) throws -> Data {
+        let header = VaultHeader()
+        return header.encoded() + (try AES.GCM.seal(Data(body.utf8), using: key, authenticating: header.encoded()).combined!)
+    }
+
     // 이전 본문의 항목은 허용 목록이 비어 있게(전부 거부) 읽히고, 칸은 정한 환경 변수 이름이 없게 읽힌다.
     func test_이전_금고_본문은_허용_목록_없음으로_읽힌다() throws {
         let contents = try JSONDecoder().decode(VaultContents.self, from: Data(Self.previousBody.utf8))
         let item = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.id)!))
         XCTAssertEqual(item.allowedCommands, [])
         XCTAssertNil(item.fields[0].environmentName)
-        XCTAssertEqual(item.fields[0].value, fixtureValue(1))
+        XCTAssertEqual(contents.text(item, "암호"), fixtureValue(1))
         XCTAssertFalse(item.permits(resolvedExecutable: "/bin/echo", arguments: []))
+    }
+
+    // 상황: 형식 1 금고 파일을 가진 사람이 새 앱으로 업데이트하고 단축키로 로그인한다.
+    // 기대: 금고 파일이 열리고, 옮긴 항목이 같은 값을 같은 순서로 타이핑한다. 열리지 않거나 값이 바뀌면 모든 로그인을 잃는다.
+    func test_옛_형식_금고_파일을_읽어_값이_그대로_타이핑된다() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nook-legacy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("vault.nook")
+        let keys = FixedKeySource()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try sealed(Self.lastBody, key: keys.key).write(to: url)
+
+        let vault = VaultFile(url: url, keySource: keys)
+        let contents = try vault.load()
+        XCTAssertEqual(contents.formatVersion, VaultContents.currentFormatVersion)
+        let web = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.webID)!))
+        XCTAssertEqual(try contents.typingSteps(for: web), [.text(fixtureValue(2)), .tab, .text(fixtureValue(2)), .enter])
+
+        // 새 형식으로 다시 쓴 뒤에도 같다.
+        try vault.save(contents)
+        let reopened = try vault.load()
+        XCTAssertEqual(reopened, contents)
+        XCTAssertEqual(try reopened.typingSteps(for: web), [.text(fixtureValue(2)), .tab, .text(fixtureValue(2)), .enter])
+    }
+
+    // 상황: 형식 1 금고를 옮긴다.
+    // 기대: 칸마다 단독 값이 생기고 같은 내용이어도 합치지 않는다(합치면 사람이 모르는 사이 두 칸이 함께 회전된다).
+    // 용도는 파일 → 파일 키, 비밀 → 암호, 웹 기본 아이디 칸 → 계정이다. SSH 위임 · 허용 명령 · 환경 변수 이름 · 메모는 그대로,
+    // 회전 보류는 그 칸이 가리키게 된 값의 보류가 된다.
+    func test_옛_형식을_옮기면_칸마다_단독_값이_생기고_설정은_그대로다() throws {
+        let contents = try JSONDecoder().decode(VaultContents.self, from: Data(Self.lastBody.utf8))
+        let web = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.webID)!))
+        let server = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.id)!))
+
+        XCTAssertEqual(contents.values.count, 4)
+        XCTAssertNotEqual(web.fields[0].valueID, web.fields[1].valueID, "같은 내용 값을 저절로 합치지 않는다")
+        XCTAssertEqual(web.fields.map(\.purpose), [.account, .password])
+        XCTAssertEqual(server.fields.map(\.purpose), [.fileKey, .password])
+        XCTAssertEqual(server.credentialKind, .ssh)
+        XCTAssertEqual(try contents.resolvedFields(of: server)[0].fileName, "bastion.pem")
+        XCTAssertEqual(server.fields[1].environmentName, "API_TOKEN")
+        XCTAssertEqual(server.allowedCommands, [AllowedCommand(executable: "/usr/bin/ssh", argumentPrefix: ["-T"])])
+        XCTAssertEqual(server.memo, "메모")
+        XCTAssertEqual(server.delegation(for: .ssh), Delegation(read: false))
+        XCTAssertEqual(web.delegation(for: .ssh), .default)
+        XCTAssertEqual(Rotation.pending(contents, itemID: web.id), PendingSecret(valueID: web.fields[1].valueID, value: fixtureValue(3)))
+
+        // 같은 내용은 참조 후보로만 알린다. 합칠지는 사람이 정한다.
+        let candidates = contents.referenceCandidates(for: ItemDraft(item: web))
+        XCTAssertEqual(Set(candidates.map(\.fieldName)), ["아이디", "암호"])
     }
 
     // 이전 앱이 봉인한 금고 파일도 그대로 열린다.
     func test_이전_앱이_봉인한_금고_파일이_열린다() throws {
         let key = SymmetricKey(size: .bits256)
-        let header = VaultHeader()
-        let sealed = try AES.GCM.seal(Data(Self.previousBody.utf8), using: key, authenticating: header.encoded()).combined!
-        let contents = try VaultFile.open(header.encoded() + sealed, key: key)
+        let contents = try VaultFile.open(try sealed(Self.previousBody, key: key), key: key)
         XCTAssertEqual(contents.items.map(\.name), ["콘솔"])
+    }
+
+    // 모르는 형식(앞으로의 앱이 쓴 본문)은 읽지 않는다. 모르는 칸을 버린 채 다시 쓰면 그 칸을 잃는다.
+    func test_모르는_형식의_금고_본문은_읽지_않는다() throws {
+        let key = SymmetricKey(size: .bits256)
+        let body = #"{"formatVersion":99,"items":[],"values":[],"pending":[]}"#
+        XCTAssertThrowsError(try VaultFile.open(try sealed(body, key: key), key: key)) {
+            XCTAssertEqual($0 as? VaultFile.Failure, .unsupportedVersion)
+        }
     }
 
     // 허용 목록과 환경 변수 이름은 금고 본문에 저장되고 다시 열면 그대로다.
     func test_허용_목록과_환경_변수_이름은_금고_본문에_남는다() throws {
-        let item = VaultItem(environment: "dev", name: "api", destination: .none,
-                             fields: [.init(name: "암호", value: fixtureValue(2), isSecret: true, environmentName: "PASSWORD")],
-                             inputOrder: [], allowedCommands: [AllowedCommand(executable: "/usr/bin/curl", argumentPrefix: ["-s"])])
-        let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONEncoder().encode(VaultContents(items: [item])))
-        XCTAssertEqual(decoded.items, [item])
+        var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: [],
+                                              allowedCommands: [AllowedCommand(executable: "/usr/bin/curl", argumentPrefix: ["-s"])]))
+        draft.addText("암호", fixtureValue(2), environmentName: "PASSWORD")
+        let contents = try vaultContents(draft)
+        let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONEncoder().encode(contents))
+        XCTAssertEqual(decoded.items, [draft.item])
     }
 }

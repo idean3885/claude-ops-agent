@@ -94,15 +94,38 @@ final class AgentSession: NSObject, NookAgentService {
         }
     }
 
-    func fields(_ item: String, reply: @escaping (Data?, String?) -> Void) {
+    /// 항목 보기 (#1485). 값 없는 AgentShownItem 만 답한다.
+    func show(_ item: String, reply: @escaping (Data?, String?) -> Void) {
         DispatchQueue.main.async { [self] in
             do {
-                reply(try JSONEncoder().encode(try service.fields(item)), nil)
+                reply(try JSONEncoder().encode(try service.show(item)), nil)
             } catch let denial as AgentService.Denial {
                 reply(nil, denial.message)
             } catch {
-                reply(nil, "칸 이름을 읽지 못했다")
+                reply(nil, "항목을 읽지 못했다")
             }
+        }
+    }
+
+    /// 항목으로 동작 요청 (#1485). 앱이 어댑터로 대상에 건네고 가린 출력만 흘려보낸다.
+    func connect(_ request: Data, reply: @escaping (Int32, String?) -> Void) {
+        guard let decoded = try? JSONDecoder().decode(AgentConnectRequest.self, from: request),
+              (decoded.body?.count ?? 0) <= AgentConnectRequest.bodyLimit else {
+            reply(AgentExitCode.usage, "요청을 읽지 못했다")
+            return
+        }
+        let callerPID = connection?.processIdentifier ?? 0
+        let output = connection?.remoteObjectProxy as? NookAgentOutput
+        DispatchQueue.main.async { [self] in
+            guard !cancelled else { return }
+            running = service.connect(decoded, callerPID: callerPID, output: { stream, data in
+                output?.write(data, stream: stream.rawValue)
+            }, completion: { result in
+                switch result {
+                case .success(let exitCode): reply(exitCode, nil)
+                case .failure(let denial): reply(AgentExitCode.denied, denial.message)
+                }
+            })
         }
     }
 

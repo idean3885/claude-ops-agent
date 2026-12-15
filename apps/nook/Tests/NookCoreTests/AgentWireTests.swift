@@ -4,9 +4,9 @@ import XCTest
 
 /// 에이전트 통신 규약과 명령줄 인자 (ADR-0053 「결정과 근거」 값을 돌려주는 요청을 두지 않는다, #1468).
 final class AgentWireTests: XCTestCase {
-    // 앱이 받는 요청은 「항목으로 명령 실행」 · 「칸 이름 목록」 · 「항목 목록」(#1483) 셋뿐이다.
+    // 앱이 받는 요청은 「항목 보기」 · 「항목으로 동작 요청」(#1485) · 「항목 목록」(#1483) · 마지막 수단 「명령 실행」 넷뿐이다.
     // 하나라도 더해지면 값을 돌려주는 길이 생길 수 있다. 항목 목록의 응답에 값이 없는 것은 SSHDelegationTests 가 본다.
-    func test_XPC_요청은_명령_실행_칸_이름_목록_항목_목록_셋뿐이다() {
+    func test_XPC_요청은_보기_동작_요청_목록_마지막_수단_실행_넷뿐이다() {
         var names: [String] = []
         for required in [true, false] {
             var count: UInt32 = 0
@@ -14,7 +14,7 @@ final class AgentWireTests: XCTestCase {
             names += (0..<Int(count)).compactMap { list[$0].name.map(NSStringFromSelector) }
             free(list)
         }
-        XCTAssertEqual(Set(names), ["run:reply:", "fields:reply:", "listWithReply:"])
+        XCTAssertEqual(Set(names), ["run:reply:", "show:reply:", "connect:reply:", "listWithReply:"])
     }
 
     // 애드혹 빌드는 인증서가 없다. 요건을 만들 수 없으면 리스너를 열지 않아 아무 연결도 받지 않는다.
@@ -72,15 +72,36 @@ final class AgentWireTests: XCTestCase {
         }
     }
 
-    func test_fields_는_항목_하나를_받는다() throws {
-        XCTAssertEqual(try AgentCommandLine.parse(["fields", "dev/api"]), .fields(item: "dev/api"))
-        XCTAssertThrowsError(try AgentCommandLine.parse(["fields"]))
-        XCTAssertThrowsError(try AgentCommandLine.parse(["fields", "a", "b"]))
+    // 사용법: nook show <항목> (#1485). 기존 fields 는 show 로 대체했다.
+    func test_show_는_항목_하나를_받는다() throws {
+        XCTAssertEqual(try AgentCommandLine.parse(["show", "dev/api"]), .show(item: "dev/api"))
+        XCTAssertThrowsError(try AgentCommandLine.parse(["show"]))
+        XCTAssertThrowsError(try AgentCommandLine.parse(["show", "a", "b"]))
+        XCTAssertThrowsError(try AgentCommandLine.parse(["fields", "dev/api"]))
+    }
+
+    // 사용법: nook connect [--auth-scheme <json>] [--body] <항목> <동작> [인자...] (#1485).
+    // 선택은 항목 앞에만 온다. 항목 뒤는 모두 동작 · 인자라 「--」 와 옵션처럼 보이는 것도 그대로 어댑터로 간다.
+    func test_connect_는_선택_뒤의_항목_동작_인자를_받는다() throws {
+        XCTAssertEqual(try AgentCommandLine.parse(["connect", "dev/api", "GET", "/v1/items"]),
+                       .connect(item: "dev/api", action: "GET", arguments: ["/v1/items"], authScheme: nil, readsBody: false))
+        XCTAssertEqual(try AgentCommandLine.parse(["connect", "prod/bastion", "exec", "--", "ls", "--body"]),
+                       .connect(item: "prod/bastion", action: "exec", arguments: ["--", "ls", "--body"], authScheme: nil, readsBody: false))
+        let json = #"{"baseURL":"https://api.example.com","placements":[{"purpose":"appKey","location":"header","name":"X-App-Key"}]}"#
+        XCTAssertEqual(try AgentCommandLine.parse(["connect", "--auth-scheme", json, "--body", "dev/api", "POST", "/v1/items"]),
+                       .connect(item: "dev/api", action: "POST", arguments: ["/v1/items"],
+                                authScheme: AuthScheme(baseURL: "https://api.example.com",
+                                                       placements: [.init(purpose: .appKey, location: .header, name: "X-App-Key")]),
+                                readsBody: true))
+        for arguments in [["connect"], ["connect", "dev/api"], ["connect", "--auth-scheme", "{", "dev/api", "GET", "/"],
+                          ["connect", "--unknown", "dev/api", "GET", "/"], ["connect", "--body", "--body", "dev/api", "GET", "/"]] {
+            XCTAssertThrowsError(try AgentCommandLine.parse(arguments), "\(arguments)")
+        }
     }
 
     // 값을 출력하는 하위 명령은 없다. 모르는 하위 명령은 사용법 오류다.
     func test_값을_출력하는_하위_명령은_없다() {
-        for command in ["get", "show", "read", "export", "env"] {
+        for command in ["get", "read", "export", "env", "fields"] {
             XCTAssertThrowsError(try AgentCommandLine.parse([command, "dev/api"]), command)
         }
         XCTAssertEqual(try AgentCommandLine.parse([]), .help)
