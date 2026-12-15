@@ -24,7 +24,7 @@ final class AllowedCommandTests: XCTestCase {
 
     private func item(_ commands: [AllowedCommand]) -> VaultItem {
         VaultItem(environment: "dev", name: "토큰", destination: .none,
-                  fields: [.init(name: "token", value: fixtureValue(1), isSecret: true)], inputOrder: [],
+                  fields: [.init(name: "token", purpose: .password, valueID: UUID())], inputOrder: [],
                   allowedCommands: commands)
     }
 
@@ -78,7 +78,7 @@ final class AllowedCommandTests: XCTestCase {
     // 사람이 목록을 적으면 그 목록이 기본을 대신한다(ssh 도 목록에 없으면 거부) (#1479).
     func test_파일_키_항목은_목록이_비면_ssh_가_기본이고_적으면_대신한다() {
         var pem = item([])
-        pem.fields = [.file(name: "pem", contents: Data("dummy".utf8), fileName: "dummy.pem")]
+        pem.fields = [.init(name: "pem", purpose: .fileKey, valueID: UUID())]
         XCTAssertTrue(pem.permits(resolvedExecutable: "/usr/bin/ssh", arguments: ["host"]))
         XCTAssertFalse(pem.permits(resolvedExecutable: tool, arguments: []))
         pem.allowedCommands = [AllowedCommand(executable: tool)]

@@ -25,7 +25,7 @@ final class PickerFlowTests: XCTestCase {
 
     // 칸 목록은 칸마다 입력 · 복사 두 줄이다. 그때그때 다른 값을 넣는 자리에 칸 하나만 넣을 수 있어야 한다.
     func test_칸_목록은_칸마다_입력과_복사를_준다() throws {
-        let item = try webItem()
+        let item = try webItem().item
         XCTAssertEqual(PickerFlow.fieldActions(item), [.type(fieldName: "아이디"), .copy(fieldName: "아이디"),
                                                        .type(fieldName: "암호"), .copy(fieldName: "암호")])
         XCTAssertEqual(PickerFlow.fieldActions(item).map(\.label), ["아이디 입력", "아이디 복사", "암호 입력", "암호 복사"])
@@ -37,7 +37,7 @@ final class PickerFlowTests: XCTestCase {
         let otherTool = toolItem(bundleID: "com.example.other", environment: "b", name: "다른 도구")
         let mine1 = toolItem(bundleID: "com.example.tool", environment: "c", name: "도구 1")
         let mine2 = toolItem(bundleID: "com.example.tool", environment: "c", name: "도구 2")
-        let items = [mine2, web, otherTool, mine1]
+        let items = [mine2, web, otherTool, mine1].map(\.item)
         XCTAssertEqual(PickerFlow.ordered(items, frontBundleID: "com.example.tool").map(\.name), ["도구 1", "도구 2", "웹", "다른 도구"])
         XCTAssertEqual(PickerFlow.ordered(items, frontBundleID: "com.example.unknown").map(\.name), ["웹", "다른 도구", "도구 1", "도구 2"])
         XCTAssertEqual(PickerFlow.ordered(items, frontBundleID: nil).map(\.name), ["웹", "다른 도구", "도구 1", "도구 2"])
@@ -45,8 +45,8 @@ final class PickerFlowTests: XCTestCase {
 
     // 목적지가 같은 항목이 여럿이면 이름 · 환경으로 찾아 고른다. 목적지는 줄에 안 보여도 찾고, 값으로는 찾지 않는다.
     func test_검색은_환경_이름_목적지에서만_찾는다() throws {
-        let admin = try webItem(environment: "prod", name: "관리자")
-        let reader = try webItem(environment: "dev", name: "읽기")
+        let admin = try webItem(environment: "prod", name: "관리자").item
+        let reader = try webItem(environment: "dev", name: "읽기").item
         XCTAssertEqual(PickerFlow.filter([admin, reader], query: "PROD").map(\.name), ["관리자"])
         XCTAssertEqual(PickerFlow.filter([admin, reader], query: "login.dev").count, 2)
         XCTAssertEqual(PickerFlow.filter([admin, reader], query: "dummy-user"), [])
@@ -54,7 +54,7 @@ final class PickerFlowTests: XCTestCase {
 
     // 목록 줄은 북마크처럼 환경 · 이름만 보인다(#1472). 주소를 기억하지 않으려고 이름을 붙였는데 주소가 붙으면 줄이 길어진다.
     func test_목록_줄은_목적지를_덧붙이지_않고_환경과_이름만_보인다() throws {
-        XCTAssertEqual(PickerFlow.label(try webItem(environment: "prod", name: "관리자")), "prod · 관리자")
-        XCTAssertEqual(PickerFlow.label(toolItem(bundleID: "com.example.tool", environment: "", name: "도구")), "도구")
+        XCTAssertEqual(PickerFlow.label(try webItem(environment: "prod", name: "관리자").item), "prod · 관리자")
+        XCTAssertEqual(PickerFlow.label(toolItem(bundleID: "com.example.tool", environment: "", name: "도구").item), "도구")
     }
 }

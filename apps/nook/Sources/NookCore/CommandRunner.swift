@@ -8,19 +8,22 @@ public struct CommandLaunch: Equatable {
     public let workingDirectory: String
     /// 출력에서 가릴 값의 바이트. 텍스트 칸은 UTF-8, 파일 키는 파일 내용 그대로다 (#1479).
     public let secrets: [Data]
+    /// 자식의 표준 입력으로 넘길 바이트. nil 이면 비운다(/dev/null). 어댑터는 값을 여기로만 넘긴다(ADR-0053 「결정과 근거」, #1485).
+    public let standardInput: Data?
 
     public init(executable: String, arguments: [String], environment: [String: String], workingDirectory: String,
-                secrets: [Data]) {
+                secrets: [Data], standardInput: Data? = nil) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
         self.secrets = secrets
+        self.standardInput = standardInput
     }
 }
 
 extension CommandLaunch: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "CommandLaunch(executable: \(executable), arguments: \(arguments.count), environment: <masked>)" }
+    public var description: String { "CommandLaunch(executable: \(executable), arguments: \(arguments.count), environment: <masked>, standardInput: \(standardInput == nil ? "none" : "<masked>"))" }
 
     public var debugDescription: String { description }
 

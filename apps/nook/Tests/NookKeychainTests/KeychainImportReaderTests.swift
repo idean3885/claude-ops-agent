@@ -56,11 +56,13 @@ final class KeychainImportReaderTests: XCTestCase {
         XCTAssertEqual(result.originalKeys, 3)
         XCTAssertEqual(result.movedKeys, 3)
         XCTAssertTrue(result.allowsDeletingSource)
-        let items = try vault.load().items
+        let contents = try vault.load()
+        let items = contents.items
         let grouped = try XCTUnwrap(items.first { $0.reference == "example/dev" })
         XCTAssertEqual(grouped.fields.map(\.name), ["api-key", "api-secret"])
-        XCTAssertEqual(grouped.fields.map(\.value), [fixtureValue(20), fixtureValue(21)])
-        XCTAssertEqual(items.first { $0.name == "deploy-token" }?.field(named: "값")?.value, fixtureValue(22))
+        XCTAssertEqual(try contents.resolvedFields(of: grouped).map(\.value), [fixtureValue(20), fixtureValue(21)])
+        let single = try XCTUnwrap(items.first { $0.name == "deploy-token" })
+        XCTAssertEqual(try contents.resolvedFields(of: single).first { $0.name == "값" }?.value, fixtureValue(22))
     }
 
     // 원천 2: 이전 암호 앱이 남긴 항목(이 앱만 신뢰 · 암호 요구)도 값까지 웹 항목으로 옮기고, 보류는 옮기지 않는다.
@@ -78,10 +80,10 @@ final class KeychainImportReaderTests: XCTestCase {
 
         XCTAssertEqual(result.service, KeychainImport.previousAppService)
         XCTAssertTrue(result.allowsDeletingSource)
-        let item = try XCTUnwrap(try vault.load().items.first)
+        let contents = try vault.load()
+        let item = try XCTUnwrap(contents.items.first)
         XCTAssertEqual(item.destination, .web(host: host))
-        XCTAssertEqual(item.field(named: "아이디")?.value, "dummy-user")
-        XCTAssertEqual(item.field(named: "암호")?.value, fixtureValue(23))
+        XCTAssertEqual(try contents.typingSteps(for: item), [.text("dummy-user"), .tab, .text(fixtureValue(23))])
         XCTAssertNotNil(try previous.get(host: host), "앱은 원래 항목을 지우지 않는다")
     }
 

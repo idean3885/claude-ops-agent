@@ -3,8 +3,10 @@ import NookCore
 
 /// 단축키 선택기. 단축키 시점의 앞 앱을 기억하고, 고른 항목을 그 앱이 그대로 앞일 때만 타이핑한다.
 /// 항목 목록에서 Enter 는 입력 순서대로 입력하고, Tab 은 그 항목의 칸 목록(칸마다 입력 · 복사)을 연다 (#1466).
+/// 타이핑은 자격 증명 전달 포트로 타이핑 어댑터에 요청한다(ADR-0053 「컴포넌트 다이어그램」 단축키 입력 → 판정 · 조립 → 포트, #1485).
 final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let vault: VaultFile
+    private let port: CredentialDeliveryPort
     private var panel: NSPanel?
     private let searchField = NSSearchField()
     private let table = NSTableView()
@@ -15,15 +17,16 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
     private var fieldsOf: VaultItem?
     private var remembered: NSRunningApplication?
 
-    init(vault: VaultFile) {
+    init(vault: VaultFile, port: CredentialDeliveryPort) {
         self.vault = vault
+        self.port = port
         super.init()
     }
 
     func open() {
         remembered = NSWorkspace.shared.frontmostApplication
         do {
-            allItems = PickerFlow.ordered(try vault.load().items, frontBundleID: remembered?.bundleIdentifier)
+            allItems = PickerFlow.ordered(try vault.load().visibleItems, frontBundleID: remembered?.bundleIdentifier)
         } catch {
             AppLog.result("list", host: nil, code: LogCode(error: error))
             allItems = []
@@ -79,7 +82,7 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
 
     private func reloadRows() {
         hint.stringValue = fieldsOf == nil
-            ? "Enter 입력 순서대로 · Tab 칸 하나 고르기 · Esc 닫기"
+            ? "Enter 입력 순서대로 · Tab 필드 하나 고르기 · Esc 닫기"
             : "\(fieldsOf.map(PickerFlow.label) ?? "") · Enter 실행 · Esc 항목 목록"
         table.reloadData()
         if rowCount > 0 { table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
@@ -151,21 +154,22 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
         if let item = fieldsOf {
             switch PickerFlow.fieldActions(item)[row] {
             case .type(let fieldName):
-                // 파일 키는 칸 목록에 없지만, 목록과 금고가 어긋나도 타이핑하지 않는다 (#1479).
-                typeWhenFront(item) { $0.field(named: fieldName).flatMap { $0.isFile ? nil : [.text($0.value)] } ?? [] }
+                // 파일 키는 칸 목록에 없지만, 목록과 금고가 어긋나도 타이핑 어댑터가 타이핑하지 않는다 (#1479).
+                typeWhenFront(item, action: "type-field", arguments: [fieldName])
             case .copy(let fieldName):
                 copy(item, fieldName: fieldName)
             }
             return
         }
-        typeWhenFront(shownItems[row]) { try $0.typingSteps() }
+        typeWhenFront(shownItems[row], action: "type", arguments: [])
     }
 
     /// 칸 하나를 복사한다. 타이핑이 아니라서 앞 앱 대조 없이 복사하고 앞 앱으로 돌아간다.
     private func copy(_ item: VaultItem, fieldName: String) {
         let host = item.destination.webHost
         close(reactivate: true)
-        guard let field = (try? vault.load())?.item(id: item.id)?.field(named: fieldName) else {
+        guard let contents = try? vault.load(), let stored = contents.item(id: item.id), stored.deletedAt == nil,
+              let field = stored.field(named: fieldName).flatMap({ try? contents.resolved($0) }) else {
             AppLog.result("copy-field", host: host, code: "not-found")
             return
         }
@@ -173,7 +177,7 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
         AppLog.result("copy-field", host: host, code: "ok")
     }
 
-    private func typeWhenFront(_ item: VaultItem, steps: @escaping (VaultItem) throws -> [TypingStep]) {
+    private func typeWhenFront(_ item: VaultItem, action: String, arguments: [String]) {
         let host = item.destination.webHost
         guard let target = remembered else {
             AppLog.result("type", host: host, code: "no-front-app")
@@ -181,7 +185,7 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
             return
         }
         close(reactivate: true)
-        waitUntilFront(target, itemID: item.id, host: host, steps: steps, attemptsLeft: Self.frontWaitAttempts)
+        waitUntilFront(target, itemID: item.id, host: host, action: action, arguments: arguments, attemptsLeft: Self.frontWaitAttempts)
     }
 
     private func close(reactivate: Bool) {
@@ -192,11 +196,12 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
 
     /// 기억한 앱이 다시 앞에 오기를 짧게 기다린 뒤 대조한다. 끝내 다르면 아무것도 입력하지 않는다.
     private func waitUntilFront(_ target: NSRunningApplication, itemID: UUID, host: HostName?,
-                                steps: @escaping (VaultItem) throws -> [TypingStep], attemptsLeft: Int) {
+                                action: String, arguments: [String], attemptsLeft: Int) {
         let current = NSWorkspace.shared.frontmostApplication
         if current?.processIdentifier != target.processIdentifier, attemptsLeft > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.frontWaitInterval) {
-                self.waitUntilFront(target, itemID: itemID, host: host, steps: steps, attemptsLeft: attemptsLeft - 1)
+                self.waitUntilFront(target, itemID: itemID, host: host, action: action, arguments: arguments,
+                                    attemptsLeft: attemptsLeft - 1)
             }
             return
         }
@@ -207,28 +212,44 @@ final class PickerController: NSObject, NSSearchFieldDelegate, NSTableViewDataSo
             AppLog.result("type", host: host, code: "front-app-changed")
             return
         }
-        typeItem(itemID, host: host, steps: steps)
+        typeItem(itemID, host: host, action: action, arguments: arguments)
     }
 
     /// 값은 타이핑 직전에 금고에서 다시 읽는다. 선택 창이 떠 있는 사이 바뀐 값을 쓰지 않는다.
-    private func typeItem(_ itemID: UUID, host: HostName?, steps: (VaultItem) throws -> [TypingStep]) {
-        let typing: [TypingStep]
+    /// 사람이 고른 입력이라 위임은 보지 않는다. 포트가 등록표 · 실행 파일 고정을 보고 타이핑 어댑터로 넘긴다.
+    private func typeItem(_ itemID: UUID, host: HostName?, action: String, arguments: [String]) {
+        let plan: DeliveryPlan
+        let fields: [ResolvedField]
         do {
-            guard let item = try vault.load().item(id: itemID) else {
+            let contents = try vault.load()
+            guard let item = contents.item(id: itemID), item.deletedAt == nil else {
                 AppLog.result("type", host: host, code: "not-found")
                 return
             }
-            typing = try steps(item)
-            guard !typing.isEmpty else {
-                AppLog.result("type", host: host, code: "not-found")
-                return
-            }
+            plan = try port.plan(DeliveryRequest(item: item, adapter: .typing, action: action, arguments: arguments),
+                                 registry: contents.adapterRegistry)
+            // 타이핑하지 않는 칸의 값이 없어도 막지 않는다. 타이핑할 칸이 없으면 어댑터가 거부한다.
+            fields = item.fields.compactMap { try? contents.resolved($0) }
+        } catch let rejection as AdapterRejection {
+            AppLog.result("type", host: host, code: Self.logCode(rejection))
+            return
         } catch {
             AppLog.result("type", host: host, code: LogCode(error: error))
             return
         }
-        let outcome = KeyTyper.type(typing)
-        AppLog.result("type", host: host, code: LogCode(outcome))
+        port.deliver(plan, context: DeliveryContext(fields: fields), tunnel: nil, output: { _, _ in }) { result in
+            switch result {
+            case .success(let outcome):
+                AppLog.result("type", host: host, code: LogCode(KeyTyper.Outcome(exitCode: outcome.exitCode)))
+            case .failure(let rejection):
+                AppLog.result("type", host: host, code: Self.logCode(rejection))
+            }
+        }
+    }
+
+    private static func logCode(_ rejection: AdapterRejection) -> LogCode {
+        if case .needsReconfirmation = rejection { return "needs-reconfirmation" }
+        return "not-found"
     }
 
     private static func identity(_ app: NSRunningApplication) -> AppIdentity {

@@ -1,8 +1,11 @@
 import Foundation
 
-/// 등록 화면의 입력 값 (#1426, #1466, #1472, #1479). 값은 화면 입력으로만 받는다.
-/// 등록 화면은 이름 하나 · 「키 이름 · 값」 줄 N개(텍스트 키 · 파일 키) · 메모 · 허용 명령 · SSH 위임(파일 키가 있을 때, #1483)만 받는다.
-/// 환경 · 목적지 · 입력 순서 · 환경 변수 이름은 화면에서 정하지 않고, 수정이면 저장돼 있던 것을 그대로 저장한다.
+/// 등록 · 편집 화면의 입력 값 (#1426, #1466, #1472, #1479, #1485). 값은 화면 입력으로만 받는다.
+/// 편집 화면은 이름 · 필드 줄 N개(텍스트 · 파일 키, 필드마다 용도 · 기존 값 참조 · 순서) · 메모 · 어댑터 · 인증 방식 · 터널 ·
+/// 어댑터별 AI 위임 · 직접 지정(허용 명령 · 환경 변수 이름)을 받는다 (#1485).
+/// 환경 · 목적지 · 입력 순서는 화면에서 정하지 않고, 수정이면 저장돼 있던 것을 그대로 저장한다.
+/// 줄은 금고의 값을 참조한다(#1485). 수정으로 연 줄의 값을 바꾸면 그 값을 바꾸는 것이라 같은 값을 참조하는 모든 항목에 반영되고,
+/// 바꾸지 않은 줄은 값을 다시 쓰지 않고 참조만 남긴다. 화면이 열린 사이 다른 항목에서 바꾼 값을 옛 값으로 덮지 않는다.
 /// 수정으로 열 때 비밀 텍스트 키의 값은 화면에 채우지 않는다(지금 비밀 값이 화면에 나오지 않게).
 /// 비워 둔 채 저장하면 저장돼 있던 값을 그대로 둔다. 회전이 키마다 수정 화면에서 이뤄져, 키 A 만 바꿔 저장할 때
 /// 비워 둔 키 B 가 빈 값으로 덮이면 안 된다 (#1472). 바꾸려면 입력하고, 빈 값으로 만들려면 그 키를 지운다.
@@ -16,7 +19,7 @@ public struct RegisterForm: Equatable {
     public var name: String
     /// 수정이면 저장돼 있던 목적지, 새 항목은 없음. 등록 화면은 바꾸지 않는다 (#1472).
     public private(set) var destination: VaultItem.Destination
-    public var fields: [VaultItem.Field]
+    public var fields: [Row]
     public private(set) var inputOrder: [VaultItem.InputStep]
     /// 수정으로 열 때 입력 순서에 없던 칸. 저장할 때 끝에 더하지 않아 저장된 입력 순서를 지킨다.
     private var unorderedFieldNames: Set<String>
@@ -24,9 +27,18 @@ public struct RegisterForm: Equatable {
     public var memo: String
     /// 허용 목록의 입력 줄 (#1468). 인자 앞부분은 공백으로 나눈 한 줄로 받는다.
     public var allowedCommands: [CommandDraft]
-    /// 파일 키가 있을 때의 SSH 위임 (#1483). 저장 버튼이 다른 칸과 함께 금고에 쓴다. 파일 키가 없으면 저장하지 않는다.
-    /// 쓰기는 화면이 지문을 받은 뒤 grantWrite 로만 켠다.
-    public private(set) var sshDelegation: SSHDelegation
+    /// 어댑터별 위임 (#1483, #1485). 수정으로 열면 저장돼 있던 것이다. 저장할 때 이 항목에서 뜻이 있는 어댑터(delegationTargets)의
+    /// 위임만 쓰고, 뜻이 없어진 SSH 위임은 지운다. 쓰기는 화면이 Touch ID 를 받은 뒤 requestWrite 로만 켠다.
+    public private(set) var delegations: [AdapterKind: Delegation]
+    /// 인증 방식 편집 (#1485). nil 이면 인증 방식이 없다. 저장된 것과 달라지면 저장 전에 Touch ID 를 받는다(authSchemeChanged).
+    public var authSchemeDraft: AuthSchemeDraft?
+    private var loadedAuthScheme: AuthScheme?
+    /// 에이전트 요청에 쓸 어댑터. nil 이면 항목 종류로 정한다(SSH 자격 증명 → SSH, API 자격 증명 → API 통신).
+    public var adapter: AdapterKind?
+    /// 터널 너머 API (#1485). nil 이면 터널이 없다.
+    public var tunnel: TunnelDraft?
+    /// 수정으로 열 때 금고 값마다 그 값을 쓰는 항목 이름. 둘 이상이 쓰는 값을 바꾸면 쓰는 곳을 보인다.
+    private var valueUsers: [UUID: [String]]
     /// 금고에 남아 있는 이 항목의 회전 보류 (#1472). 수정 화면이 그 칸 옆에 「넣기」로 보인다.
     public private(set) var pending: PendingSlot?
     /// 「생성」으로 만든 값. 이 값이 칸에 남아 있으면 저장하지 않고 닫기 전에 묻는다.
@@ -35,9 +47,69 @@ public struct RegisterForm: Equatable {
     public private(set) var pickedFiles: [PickedFile]
     /// 수정으로 열 때 이 항목의 「원본 남음」 기억. 칸 이름을 바꾸면 따라가고, 줄을 지우면 빠진다.
     private var carriedOriginals: [RemainingOriginal]
-    /// 줄마다 수정으로 열 때 저장돼 있던 비밀 텍스트 값. 화면에 내지 않고, 그 줄을 비워 저장하면 이 값을 쓴다.
-    /// fields 와 같은 순서이고 새 줄은 nil 이다. 줄을 더하고 지우는 것은 아래 함수만 해서 순서가 어긋나지 않는다.
-    private var storedSecrets: [String?]
+    /// 줄마다 수정으로 열 때 그 줄이 참조하던 값. 비밀 텍스트는 화면에 내지 않고, 그 줄을 비워 저장하면 이 값을 그대로 참조한다.
+    /// 값이 이것과 같으면 다시 쓰지 않는다. fields 와 같은 순서이고 새 줄은 nil 이다. 줄을 더하고 지우는 것은 아래 함수만 해서 순서가 어긋나지 않는다.
+    private var loadedValues: [VaultValue?]
+
+    /// 등록 화면의 「키 이름 · 값」 한 줄. 수정으로 열면 금고 값의 id 를 기억한다.
+    public struct Row: Equatable {
+        public var name: String
+        public var value: String
+        public var isSecret: Bool
+        public var kind: VaultValue.Kind
+        /// 파일 키의 원래 파일 이름. 텍스트 줄은 nil 이다.
+        public var fileName: String?
+        public var environmentName: String?
+        /// 용도. nil 이면 저장할 때 종류 · 비밀 여부 · 이름으로 정한다(Purpose.inferred).
+        public var purpose: Purpose?
+        /// 수정으로 연 줄이 참조하던 값 · 「기존 값 참조」로 고른 값. 새 줄은 nil 이다.
+        public fileprivate(set) var valueID: UUID?
+        /// 「기존 값 참조」로 금고의 다른 값을 가리키는 줄. 값 내용은 화면에 없고 referenceLabel(쓰는 곳)만 보인다.
+        public fileprivate(set) var isReference: Bool
+        public fileprivate(set) var referenceLabel: String?
+
+        public init(name: String, value: String, isSecret: Bool, environmentName: String? = nil) {
+            self.name = name
+            self.value = value
+            self.isSecret = isSecret
+            kind = .text
+            fileName = nil
+            self.environmentName = environmentName
+            purpose = nil
+            valueID = nil
+            isReference = false
+            referenceLabel = nil
+        }
+
+        /// 파일 키 줄. 값은 내용 바이트의 base64 이고 늘 비밀이다.
+        public static func file(name: String, contents: Data, fileName: String) -> Row {
+            var row = Row(name: name, value: contents.base64EncodedString(), isSecret: true)
+            row.kind = .file
+            row.fileName = fileName
+            row.purpose = .fileKey
+            return row
+        }
+
+        fileprivate init(_ field: VaultItem.Field, stored: VaultValue) {
+            name = field.name
+            value = stored.value
+            isSecret = stored.isSecret
+            kind = stored.kind
+            fileName = stored.fileName
+            environmentName = field.environmentName
+            purpose = field.purpose
+            valueID = stored.id
+            isReference = false
+            referenceLabel = nil
+        }
+
+        public var isFile: Bool { kind == .file }
+
+        /// 파일 키의 내용 바이트. 텍스트 줄이면 nil 이다.
+        public var fileContents: Data? {
+            isFile ? Data(base64Encoded: value) : nil
+        }
+    }
 
     /// 파일 키 크기 상한. PEM · 인증서 키는 수 KiB 이다. 큰 파일은 금고와 백업 사본을 함께 불린다.
     public static let fileKeyLimit = 64 * 1024
@@ -89,18 +161,19 @@ public struct RegisterForm: Equatable {
     public static var new: RegisterForm {
         RegisterForm(title: "항목 등록", editingID: nil, environment: "", name: "", destination: .none,
                      fields: [Self.newTextKey], inputOrder: [], unorderedFieldNames: [], memo: "",
-                     allowedCommands: [], sshDelegation: .default, pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [],
-                     storedSecrets: [nil])
+                     allowedCommands: [], delegations: [:], authSchemeDraft: nil, loadedAuthScheme: nil, adapter: nil, tunnel: nil,
+                     valueUsers: [:], pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
     }
 
     /// 새 텍스트 키는 비밀이다. 보이는 칸으로 받을 값(아이디 등)도 가려져 있을 뿐 저장 · 입력은 같다.
-    private static var newTextKey: VaultItem.Field {
-        .init(name: "", value: "", isSecret: true)
+    private static var newTextKey: Row {
+        Row(name: "", value: "", isSecret: true)
     }
 
-    /// 항목 줄의 수정: 그 항목으로 채운다. 비밀 텍스트 키 값은 화면에서 비우고(저장 값은 따로 둔다), 파일 키는 그대로 둔다.
-    /// pending 은 금고에 남아 있는 그 항목의 회전 보류, originals 는 그 항목의 「원본 남음」 기억이다.
-    public static func replacing(_ item: VaultItem, pending: PendingSecret? = nil,
+    /// 항목 줄의 수정: 그 항목과 그 항목이 참조하는 금고 값으로 채운다. 비밀 텍스트 키 값은 화면에서 비우고(참조는 따로 둔다),
+    /// 파일 키는 그대로 둔다. pending 은 금고에 남아 있는 그 항목의 회전 보류, originals 는 그 항목의 「원본 남음」 기억이다.
+    /// 값을 찾지 못한 칸은 빈 새 줄로 연다.
+    public static func replacing(_ item: VaultItem, in contents: VaultContents, pending: PendingSecret? = nil,
                                  originals: [RemainingOriginal] = []) -> RegisterForm {
         var form = RegisterForm.new
         form.title = "항목 수정"
@@ -108,47 +181,72 @@ public struct RegisterForm: Equatable {
         form.environment = item.environment
         form.name = item.name
         form.destination = item.destination
-        form.fields = item.fields.map { field in
-            guard field.isSecret, !field.isFile else { return field }
-            var blanked = field
-            blanked.value = ""
-            return blanked
+        let stored = item.fields.map { contents.value(id: $0.valueID) }
+        form.fields = zip(item.fields, stored).map { field, value in
+            guard let value else { return Row(name: field.name, value: "", isSecret: true) }
+            var row = Row(field, stored: value)
+            if value.isSecret, !value.isFile { row.value = "" }
+            return row
         }
-        form.storedSecrets = item.fields.map { $0.isSecret && !$0.isFile ? $0.value : nil }
+        form.loadedValues = stored
         form.inputOrder = item.inputOrder
         form.unorderedFieldNames = Set(item.fields.map(\.name)).subtracting(item.inputOrder.fieldNames)
         form.memo = item.memo ?? ""
         form.allowedCommands = item.allowedCommands.map(CommandDraft.init)
-        form.sshDelegation = item.delegation
+        form.delegations = item.delegations
+        form.authSchemeDraft = item.authScheme.map(AuthSchemeDraft.init)
+        form.loadedAuthScheme = item.authScheme
+        form.adapter = item.adapter
+        form.tunnel = item.tunnel.map(TunnelDraft.init)
+        for valueID in Set(item.fields.map(\.valueID)) {
+            form.valueUsers[valueID] = contents.usages(ofValue: valueID).map(\.reference)
+        }
         form.carriedOriginals = originals.filter { $0.itemID == item.id && item.field(named: $0.fieldName)?.isFile == true }
-        if let pending, pending.itemID == item.id,
-           item.field(named: pending.fieldName).map({ !$0.isFile }) == true {
-            form.pending = PendingSlot(fieldName: pending.fieldName, value: pending.value)
+        if let pending, let field = item.fields.first(where: { $0.valueID == pending.valueID }), !field.isFile {
+            form.pending = PendingSlot(fieldName: field.name, value: pending.value)
         }
         return form
     }
 
-    /// 저장할 항목을 만든다. 항목 검사(VaultItem.Rejection)를 통과해야 한다.
-    public func build() throws -> VaultItem {
+    /// 저장할 항목과 이번에 새로 넣거나 바꾸는 값을 만든다. 항목 검사(VaultItem.Rejection)를 통과해야 한다.
+    /// 수정으로 연 줄의 값이 그대로면(비밀 텍스트를 비워 둔 줄 포함) 값을 넣지 않고 참조만 남긴다.
+    public func build() throws -> ItemDraft {
+        var values: [VaultValue] = []
         // 키 이름을 비워 두면 줄 순서로 「키N」을 쓴다. 환경 변수 이름을 비워 두면 기본 이름(키 이름에서 만든 것)을 쓴다.
-        let named = fields.enumerated().map { offset, field -> VaultItem.Field in
-            var field = field
-            if !field.isFile, field.value.isEmpty, let stored = storedSecret(at: offset) { field.value = stored }
-            let trimmed = field.name.trimmingCharacters(in: .whitespaces)
-            field.name = trimmed.isEmpty ? Self.placeholderName(at: offset) : trimmed
-            let environmentName = field.environmentName?.trimmingCharacters(in: .whitespaces) ?? ""
-            field.environmentName = environmentName.isEmpty ? nil : environmentName
-            return field
+        let named = fields.enumerated().map { offset, row -> VaultItem.Field in
+            let trimmed = row.name.trimmingCharacters(in: .whitespaces)
+            let name = trimmed.isEmpty ? Self.placeholderName(at: offset) : trimmed
+            let environmentName = row.environmentName?.trimmingCharacters(in: .whitespaces) ?? ""
+            let purpose = row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret, name: name)
+            let loaded = loadedValue(at: offset)
+            let valueID: UUID
+            if row.isReference, let referenced = row.valueID {
+                valueID = referenced
+            } else if let loaded, loaded.id == row.valueID,
+               keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.value == row.value && loaded.isSecret == row.isSecret) {
+                valueID = loaded.id
+            } else {
+                let value = VaultValue(id: row.valueID ?? UUID(), kind: row.kind, value: row.value, isSecret: row.isSecret,
+                                       fileName: row.fileName)
+                values.append(value)
+                valueID = value.id
+            }
+            return VaultItem.Field(name: name, purpose: purpose, valueID: valueID,
+                                   environmentName: environmentName.isEmpty ? nil : environmentName)
         }
         let commands = allowedCommands.map(\.command).filter { !$0.executable.isEmpty }
         let trimmedMemo = memo.trimmingCharacters(in: .whitespacesAndNewlines)
+        var saved = delegations
+        let targets = delegationTargets
+        for target in targets { saved[target] = delegation(for: target) }
+        if !targets.contains(.ssh) { saved[.ssh] = nil }
         let item = VaultItem(id: editingID ?? UUID(), environment: environment.trimmingCharacters(in: .whitespaces),
                              name: name.trimmingCharacters(in: .whitespaces), destination: destination,
                              fields: named, inputOrder: completedInputOrder(named), allowedCommands: commands,
-                             memo: trimmedMemo.isEmpty ? nil : memo,
-                             sshDelegation: named.contains(where: \.isFile) ? sshDelegation : nil)
+                             memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
+                             adapter: adapter, tunnel: try resolvedTunnel())
         try item.validate()
-        return item
+        return ItemDraft(item: item, values: values)
     }
 
     /// 파일 키가 있어 SSH 위임 카드를 보일 때.
@@ -156,29 +254,172 @@ public struct RegisterForm: Equatable {
         fields.contains(where: \.isFile)
     }
 
-    /// 「조회 · 터널링」 체크. 끄고 켜는 데 지문을 받지 않는다.
+    /// SSH 위임 (#1483). 정한 것이 없으면 기본(읽기만)이다.
+    public var sshDelegation: Delegation { delegation(for: .ssh) }
+
+    /// SSH 「읽기」 체크. 끄고 켜는 데 Touch ID 를 받지 않는다.
     public mutating func setReadDelegated(_ on: Bool) {
-        sshDelegation.read = on
+        setRead(on, for: .ssh)
     }
 
-    /// 「쓰기」 체크를 켠다. 화면이 지문을 받은 뒤에만 부른다. 그 시각부터 30분이다.
+    /// SSH 「쓰기」를 켠다. 화면이 Touch ID 를 받은 뒤에만 부른다. 그 시각부터 30분이다.
     public mutating func grantWrite(at now: Date) {
-        sshDelegation.grantWrite(at: now)
+        delegations[.ssh, default: .default].grantWrite(at: now)
     }
 
-    /// 「쓰기」 체크를 끈다. 지문 없이 끈다.
+    /// SSH 「쓰기」를 끈다. Touch ID 없이 끈다.
     public mutating func revokeWrite() {
-        sshDelegation.revokeWrite()
+        revokeWrite(for: .ssh)
     }
 
-    private func storedSecret(at index: Int) -> String? {
-        storedSecrets.indices.contains(index) ? storedSecrets[index] : nil
+    public func delegation(for adapter: AdapterKind) -> Delegation {
+        delegations[adapter] ?? .default
+    }
+
+    /// 어댑터 체크(「SSH」 · 「API 통신」 · 등록한 프로그램)는 읽기나 쓰기가 하나라도 켜져 있으면 켜진 것이다.
+    public func isDelegated(_ adapter: AdapterKind, at now: Date) -> Bool {
+        let delegation = delegation(for: adapter)
+        return delegation.read || delegation.writeAllowed(at: now)
+    }
+
+    /// 어댑터 체크를 켜면 읽기(기본)를 켜고, 끄면 읽기 · 쓰기를 모두 끈다. Touch ID 를 받지 않는다(쓰기를 켜지 않는다).
+    public mutating func setDelegated(_ on: Bool, for adapter: AdapterKind) {
+        var delegation = delegation(for: adapter)
+        delegation.read = on
+        if !on { delegation.revokeWrite() }
+        delegations[adapter] = delegation
+    }
+
+    public mutating func setRead(_ on: Bool, for adapter: AdapterKind) {
+        delegations[adapter, default: .default].read = on
+    }
+
+    /// 「쓰기 (긴급, 30분 · Touch ID)」를 켜려 할 때. confirm 은 Touch ID 확인이고, 확인된 시각부터 30분이 켜진다.
+    /// 거절이면 꺼진 채다. 켜졌는지를 돌려준다.
+    @discardableResult
+    public mutating func requestWrite(for adapter: AdapterKind, confirm: () -> Bool, now: () -> Date) -> Bool {
+        guard confirm() else { return false }
+        delegations[adapter, default: .default].grantWrite(at: now())
+        return true
+    }
+
+    public mutating func revokeWrite(for adapter: AdapterKind) {
+        delegations[adapter, default: .default].revokeWrite()
+    }
+
+    /// 줄의 용도: 고른 것, 없으면 저장할 때 정할 용도(Purpose.inferred).
+    public func purpose(at index: Int) -> Purpose {
+        guard fields.indices.contains(index) else { return .general }
+        let row = fields[index]
+        let trimmed = row.name.trimmingCharacters(in: .whitespaces)
+        return row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret,
+                                               name: trimmed.isEmpty ? Self.placeholderName(at: index) : trimmed)
+    }
+
+    /// 텍스트 줄이 고를 수 있는 용도. 파일 키는 파일을 고른 줄만이다.
+    public static let textPurposes = Purpose.allCases.filter { $0 != .fileKey }
+
+    /// 용도로 정한 항목 종류 (VaultItem.credentialKind 와 같은 규칙).
+    public var credentialKind: CredentialKind {
+        CredentialKind.of(purposes: Set(fields.indices.map(purpose(at:))))
+    }
+
+    /// 에이전트 요청에 쓸 어댑터 (VaultItem.deliveryAdapter 와 같은 규칙).
+    public var deliveryAdapter: AdapterKind? {
+        adapter ?? credentialKind.deliveryAdapter
+    }
+
+    /// 이 항목에서 뜻이 있는 위임 어댑터 (VaultItem.delegationTargets 와 같은 규칙).
+    public var delegationTargets: [AdapterKind] {
+        VaultItem.delegationTargets(hasFileKey: hasFileKey, deliveryAdapter: deliveryAdapter)
+    }
+
+    /// 저장할 인증 방식. 기본 주소와 자리가 모두 비었으면 없음이다.
+    public var resolvedAuthScheme: AuthScheme? {
+        guard let draft = authSchemeDraft, !draft.isEmpty else { return nil }
+        return draft.scheme
+    }
+
+    /// 인증 방식이 저장된 것과 다르다. 저장 전에 「이 인증 방식을 저장할까요」로 Touch ID 를 받는다(지우는 것은 묻지 않는다).
+    public var authSchemeChanged: Bool {
+        guard let scheme = resolvedAuthScheme else { return false }
+        return scheme != loadedAuthScheme
+    }
+
+    private func resolvedTunnel() throws -> VaultItem.Tunnel? {
+        guard let tunnel else { return nil }
+        guard let via = tunnel.viaItemID else {
+            if tunnel.remoteHost.trimmingCharacters(in: .whitespaces).isEmpty, tunnel.remotePort.trimmingCharacters(in: .whitespaces).isEmpty {
+                return nil
+            }
+            throw VaultItem.Rejection.invalidTunnel
+        }
+        return VaultItem.Tunnel(viaItemID: via, remoteHost: tunnel.remoteHost.trimmingCharacters(in: .whitespaces),
+                                remotePort: Int(tunnel.remotePort.trimmingCharacters(in: .whitespaces)) ?? 0)
+    }
+
+    /// 「기존 값 참조」: 그 줄이 금고의 다른 값을 가리키게 한다. 값 내용은 화면에 오지 않는다. 파일 값이면 용도는 파일 키다.
+    public mutating func useExistingValue(at index: Int, _ choice: ValueChoice) {
+        guard fields.indices.contains(index) else { return }
+        var row = fields[index]
+        row.valueID = choice.id
+        row.value = ""
+        row.isSecret = choice.isSecret
+        row.kind = choice.isFile ? .file : .text
+        row.fileName = choice.fileName
+        row.isReference = true
+        row.referenceLabel = choice.label
+        if choice.isFile {
+            row.purpose = .fileKey
+        } else if row.purpose == .fileKey {
+            row.purpose = nil
+        }
+        fields[index] = row
+        if loadedValues.indices.contains(index) { loadedValues[index] = nil }
+        inputOrder.removeAll { choice.isFile && $0 == .field(name: row.name) }
+    }
+
+    /// 참조를 풀고 빈 새 값으로 되돌린다.
+    public mutating func clearReference(at index: Int) {
+        guard fields.indices.contains(index), fields[index].isReference else { return }
+        var row = Self.newTextKey
+        row.name = fields[index].name
+        fields[index] = row
+    }
+
+    /// 필드 줄을 위아래로 옮긴다. delta 는 -1(위) · +1(아래)이다. 입력 순서는 이름으로 가리키므로 그대로다.
+    public mutating func moveField(at index: Int, by delta: Int) {
+        let target = index + delta
+        guard fields.indices.contains(index), fields.indices.contains(target) else { return }
+        fields.swapAt(index, target)
+        while loadedValues.count < fields.count { loadedValues.append(nil) }
+        loadedValues.swapAt(index, target)
+    }
+
+    /// 수정으로 연 줄의 값을 쓰는 항목 이름(이 항목 포함). 새 줄 · 참조로 바꾼 줄은 빈 목록이다.
+    public func valueUsers(at index: Int) -> [String] {
+        guard let loaded = loadedValue(at: index), fields.indices.contains(index), fields[index].valueID == loaded.id else { return [] }
+        return valueUsers[loaded.id] ?? []
+    }
+
+    /// 둘 이상이 쓰는 값을 이 줄에서 바꿨을 때의 안내. 쓰는 곳 이름만 있고 값은 없다.
+    public func sharedChangeNotice(at index: Int) -> String? {
+        let users = valueUsers(at: index)
+        guard users.count > 1, let loaded = loadedValue(at: index), !keepsStoredValue(at: index) else { return nil }
+        let row = fields[index]
+        guard row.value != loaded.value || row.isSecret != loaded.isSecret else { return nil }
+        return "이 값을 쓰는 곳 \(users.count)곳이 함께 바뀝니다: \(users.joined(separator: ", "))"
+    }
+
+    private func loadedValue(at index: Int) -> VaultValue? {
+        loadedValues.indices.contains(index) ? loadedValues[index] : nil
     }
 
     /// 수정으로 연 비밀 텍스트 키를 비워 둔 줄. 저장하면 저장돼 있던 값이 남는다(화면 자리 표시 「저장됨 — 바꾸려면 입력」).
     public func keepsStoredValue(at index: Int) -> Bool {
-        guard fields.indices.contains(index), !fields[index].isFile, fields[index].value.isEmpty else { return false }
-        return storedSecret(at: index) != nil
+        guard fields.indices.contains(index), !fields[index].isFile, fields[index].value.isEmpty,
+              let loaded = loadedValue(at: index) else { return false }
+        return loaded.isSecret && !loaded.isFile && loaded.id == fields[index].valueID
     }
 
     /// 키 이름 칸의 자리 표시이자 비워 저장할 때의 이름. 줄 순서로 1부터 센다.
@@ -210,7 +451,7 @@ public struct RegisterForm: Equatable {
     /// 「키 추가」: 빈 텍스트 키 한 줄. 저장할 때 입력 순서 끝에 Tab · 칸으로 붙는다.
     public mutating func addKey() {
         fields.append(Self.newTextKey)
-        storedSecrets.append(nil)
+        loadedValues.append(nil)
     }
 
     /// 「파일 키 추가…」: 고른 파일의 내용을 파일 키 한 줄로 더한다. 상한보다 크면 더하지 않는다.
@@ -218,9 +459,9 @@ public struct RegisterForm: Equatable {
         guard contents.count <= Self.fileKeyLimit else { throw FileKeyRejection.tooLarge }
         // 이름 · 값이 모두 빈 텍스트 줄(새 항목의 첫 줄 등)은 파일 키로 바꿔 끼운다. 남기면 파일 키 위에 빈 줄이 생겼다 (#1479).
         for index in fields.indices.reversed() where isBlankTextRow(at: index) { removeField(at: index) }
-        let field = VaultItem.Field.file(name: "", contents: contents, fileName: fileName)
+        let field = Row.file(name: "", contents: contents, fileName: fileName)
         fields.append(field)
-        storedSecrets.append(nil)
+        loadedValues.append(nil)
         pickedFiles.append(PickedFile(source: source, fileName: fileName, size: contents.count, encoded: field.value))
     }
 
@@ -228,7 +469,7 @@ public struct RegisterForm: Equatable {
     private func isBlankTextRow(at index: Int) -> Bool {
         let field = fields[index]
         return !field.isFile && field.name.trimmingCharacters(in: .whitespaces).isEmpty
-            && field.value.isEmpty && storedSecret(at: index) == nil
+            && field.value.isEmpty && loadedValue(at: index) == nil
     }
 
     /// 이번에 고른 파일 키 줄인가. 아니면(수정으로 연 파일 키) 「저장됨」으로 보인다.
@@ -244,15 +485,16 @@ public struct RegisterForm: Equatable {
     }
 
     /// 저장한 뒤 기억할 「원본 남음」: 이번에 고른 파일과 수정으로 열 때부터 남아 있던 것 중,
-    /// 금고에서 다시 읽은 항목(stored)의 같은 줄에 같은 바이트의 파일 키가 있는 것만이다. 이름은 저장된 칸 이름을 따른다.
+    /// 금고에서 다시 읽은 항목(stored, 값은 contents)의 같은 줄에 같은 바이트의 파일 키가 있는 것만이다. 이름은 저장된 칸 이름을 따른다.
     /// 저장이 실패했거나 줄을 지웠으면 기억하지 않는다. 금고에 없는 키의 원본을 지우자고 하면 키를 잃는다.
-    public func remainingOriginals(stored: VaultItem) -> [RemainingOriginal] {
+    public func remainingOriginals(stored: VaultItem, in contents: VaultContents) -> [RemainingOriginal] {
         var seenPaths: Set<String> = []
         return fields.indices.compactMap { index -> RemainingOriginal? in
             let field = fields[index]
             guard field.isFile, stored.fields.indices.contains(index) else { return nil }
             let saved = stored.fields[index]
-            guard saved.isFile, saved.value == field.value else { return nil }
+            guard saved.isFile, let savedValue = contents.value(id: saved.valueID), savedValue.isFile,
+                  savedValue.value == field.value else { return nil }
             let source: (fileName: String, path: String)
             if let picked = pickedFiles.last(where: { $0.encoded == field.value }) {
                 source = (picked.fileName, picked.source.path)
@@ -302,7 +544,7 @@ public struct RegisterForm: Equatable {
         guard fields.indices.contains(index) else { return }
         let removedField = fields.remove(at: index)
         let removed = removedField.name
-        if storedSecrets.indices.contains(index) { storedSecrets.remove(at: index) }
+        if loadedValues.indices.contains(index) { loadedValues.remove(at: index) }
         if removedField.isFile { carriedOriginals.removeAll { $0.fieldName == removed } }
         inputOrder.removeAll { $0 == .field(name: removed) }
         unorderedFieldNames.remove(removed)
@@ -325,5 +567,51 @@ public struct RegisterForm: Equatable {
 private extension Array where Element == VaultItem.InputStep {
     var fieldNames: Set<String> {
         Set(compactMap { if case .field(let name) = $0 { return name } else { return nil } })
+    }
+}
+
+/// 편집 화면의 인증 방식 입력 (#1485). 기본 주소와 자리 목록(용도 · 헤더/경로/질의 · 이름 · 헤더 접두)이다. 값은 담지 않는다.
+public struct AuthSchemeDraft: Equatable {
+    public var baseURL: String
+    public var placements: [AuthScheme.Placement]
+
+    public init(baseURL: String = "", placements: [AuthScheme.Placement] = []) {
+        self.baseURL = baseURL
+        self.placements = placements
+    }
+
+    public init(_ scheme: AuthScheme) {
+        self.init(baseURL: scheme.baseURL, placements: scheme.placements)
+    }
+
+    public var isEmpty: Bool {
+        baseURL.trimmingCharacters(in: .whitespaces).isEmpty && placements.isEmpty
+    }
+
+    /// 앞뒤 공백을 걷고, 헤더가 아닌 자리 · 빈 접두는 접두 없음으로 둔다. 검사는 저장할 때 항목 검사가 한다.
+    public var scheme: AuthScheme {
+        AuthScheme(baseURL: baseURL.trimmingCharacters(in: .whitespaces), placements: placements.map { placement in
+            let prefix = placement.prefix ?? ""
+            return AuthScheme.Placement(purpose: placement.purpose, location: placement.location,
+                                        name: placement.name.trimmingCharacters(in: .whitespaces),
+                                        prefix: placement.location == .header && !prefix.isEmpty ? prefix : nil)
+        })
+    }
+}
+
+/// 편집 화면의 터널 입력 (#1485). SSH 자격 증명 항목 · 원격 호스트 · 포트(글자 그대로)다.
+public struct TunnelDraft: Equatable {
+    public var viaItemID: UUID?
+    public var remoteHost: String
+    public var remotePort: String
+
+    public init(viaItemID: UUID? = nil, remoteHost: String = "", remotePort: String = "") {
+        self.viaItemID = viaItemID
+        self.remoteHost = remoteHost
+        self.remotePort = remotePort
+    }
+
+    public init(_ tunnel: VaultItem.Tunnel) {
+        self.init(viaItemID: tunnel.viaItemID, remoteHost: tunnel.remoteHost, remotePort: String(tunnel.remotePort))
     }
 }

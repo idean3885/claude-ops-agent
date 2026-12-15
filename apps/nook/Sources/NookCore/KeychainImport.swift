@@ -244,11 +244,11 @@ public enum KeychainImport {
                 switch materialize(planned, origin: plan.origin, source: source) {
                 case .failure(let failures):
                     result.failures += failures
-                case .success(let item):
+                case .success(let draft):
                     do {
-                        try contents.save(item)
+                        try contents.save(draft)
                         result.movedKeys += planned.keys.count
-                        result.movedFields += item.fields.count
+                        result.movedFields += draft.item.fields.count
                         result.movedItems.append(planned.reference)
                     } catch let rejection as VaultItem.Rejection {
                         result.failures += planned.keys.map { KeyFailure(account: $0.account, reason: .rejected(rejection)) }
@@ -260,13 +260,13 @@ public enum KeychainImport {
     }
 
     private enum Materialized {
-        case success(VaultItem)
+        case success(ItemDraft)
         case failure([KeyFailure])
     }
 
     /// 값을 읽어 항목을 만든다. 키 하나라도 실패하면 항목을 만들지 않고, 나머지 키는 「다른 키 실패」로 센다.
     private static func materialize(_ planned: PlannedItem, origin: ImportOrigin, source: KeychainItemSource) -> Materialized {
-        var fields: [VaultItem.Field] = []
+        var fields: [(name: String, value: VaultValue)] = []
         var failed: [KeyFailure] = []
         for key in planned.keys {
             do {
@@ -294,20 +294,28 @@ public enum KeychainImport {
                 offset == 0 ? [.field(name: name)] : [.tab, .field(name: name)]
             }
         }
-        return .success(VaultItem(environment: planned.environment.trimmingCharacters(in: .whitespaces), name: planned.name,
-                                  destination: planned.destination, fields: fields, inputOrder: inputOrder))
+        // 옮긴 값은 칸마다 단독 값이 되고, 용도는 옛 금고를 옮길 때와 같은 규칙으로 고른다(#1485).
+        var draft = ItemDraft(item: VaultItem(environment: planned.environment.trimmingCharacters(in: .whitespaces),
+                                              name: planned.name, destination: planned.destination, fields: [],
+                                              inputOrder: inputOrder))
+        for field in fields {
+            draft.addField(field.name, purpose: Purpose.inferred(kind: field.value.kind, isSecret: field.value.isSecret,
+                                                                 name: field.name), value: field.value)
+        }
+        return .success(draft)
     }
 
-    private static func fieldsFrom(_ data: Data, key: PlannedKey, origin: ImportOrigin, planned: PlannedItem) throws -> [VaultItem.Field] {
+    private static func fieldsFrom(_ data: Data, key: PlannedKey, origin: ImportOrigin,
+                                   planned: PlannedItem) throws -> [(name: String, value: VaultValue)] {
         switch origin {
         case .service:
             guard let text = String(data: data, encoding: .utf8) else { throw KeyFailure.Reason.notText }
-            return [VaultItem.Field(name: key.fieldNames[0], value: text, isSecret: true)]
+            return [(key.fieldNames[0], .text(text, isSecret: true))]
         case .previousApp:
             guard let host = planned.destination.webHost,
                   let entry = try? CredentialEntry(host: host, payloadJSON: data) else { throw KeyFailure.Reason.notCredential }
-            return [VaultItem.Field(name: WebDefaults.usernameField, value: entry.username, isSecret: false),
-                    VaultItem.Field(name: WebDefaults.passwordField, value: entry.password, isSecret: true)]
+            return [(WebDefaults.usernameField, .text(entry.username, isSecret: false)),
+                    (WebDefaults.passwordField, .text(entry.password, isSecret: true))]
         }
     }
 

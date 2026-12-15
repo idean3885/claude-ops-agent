@@ -2,19 +2,64 @@ import CryptoKit
 import Foundation
 @testable import NookCore
 
-/// 테스트 항목. 값은 fixtureValue 로만 만든다.
+/// 테스트 항목. 값은 fixtureValue 로만 만든다. 필드마다 단독 값을 새로 만든 초안이다.
 func webItem(_ host: String = "login.dev.example.com", environment: String = "dev", name: String = "콘솔",
-             password: String = fixtureValue(1)) throws -> VaultItem {
-    VaultItem(environment: environment, name: name, destination: .web(host: try HostName(normalizing: host)),
-              fields: [.init(name: "아이디", value: "dummy-user", isSecret: false),
-                       .init(name: "암호", value: password, isSecret: true)],
-              inputOrder: WebDefaults.inputOrder)
+             password: String = fixtureValue(1)) throws -> ItemDraft {
+    var draft = ItemDraft(item: VaultItem(environment: environment, name: name,
+                                          destination: .web(host: try HostName(normalizing: host)),
+                                          fields: [], inputOrder: WebDefaults.inputOrder))
+    draft.addField("아이디", purpose: .account, value: .text("dummy-user", isSecret: false))
+    draft.addField("암호", purpose: .password, value: .text(password, isSecret: true))
+    return draft
 }
 
-func toolItem(bundleID: String, environment: String = "dev", name: String) -> VaultItem {
-    VaultItem(environment: environment, name: name, destination: .tool(bundleID: bundleID, displayName: "도구"),
-              fields: [.init(name: "토큰", value: fixtureValue(7), isSecret: true)],
-              inputOrder: [.field(name: "토큰"), .enter])
+func toolItem(bundleID: String, environment: String = "dev", name: String) -> ItemDraft {
+    var draft = ItemDraft(item: VaultItem(environment: environment, name: name,
+                                          destination: .tool(bundleID: bundleID, displayName: "도구"),
+                                          fields: [], inputOrder: [.field(name: "토큰"), .enter]))
+    draft.addField("토큰", purpose: .secret, value: .text(fixtureValue(7), isSecret: true))
+    return draft
+}
+
+/// 텍스트 값 하나를 가진 필드 초안을 붙인다. 용도를 정하지 않으면 옛 금고를 옮길 때와 같은 규칙으로 고른다.
+extension ItemDraft {
+    mutating func addText(_ name: String, _ value: String, isSecret: Bool = true, purpose: Purpose? = nil,
+                          environmentName: String? = nil) {
+        addField(name, purpose: purpose ?? Purpose.inferred(kind: .text, isSecret: isSecret, name: name),
+                 value: .text(value, isSecret: isSecret), environmentName: environmentName)
+    }
+
+    mutating func addFile(_ name: String, contents: Data, fileName: String, environmentName: String? = nil) {
+        addField(name, purpose: .fileKey, value: .file(contents: contents, fileName: fileName),
+                 environmentName: environmentName)
+    }
+}
+
+extension VaultContents {
+    /// 항목의 그 칸이 참조하는 값. 테스트 대조에만 쓴다.
+    func text(_ item: VaultItem?, _ fieldName: String) -> String? {
+        item?.field(named: fieldName).flatMap { value(id: $0.valueID)?.value }
+    }
+}
+
+extension ItemDraft {
+    /// 저장할 그 칸의 값: 이번에 넣는 값, 없으면 금고에 있는 참조한 값이다.
+    func stored(_ fieldName: String, in contents: VaultContents = VaultContents()) -> VaultValue? {
+        guard let field = item.field(named: fieldName) else { return nil }
+        return values.last { $0.id == field.valueID } ?? contents.value(id: field.valueID)
+    }
+
+    /// 칸 순서대로 저장할 값의 내용.
+    func storedValues(in contents: VaultContents = VaultContents()) -> [String?] {
+        item.fields.map { stored($0.name, in: contents)?.value }
+    }
+}
+
+/// 초안들을 차례로 저장한 금고 본문.
+func vaultContents(_ drafts: ItemDraft...) throws -> VaultContents {
+    var contents = VaultContents()
+    for draft in drafts { try contents.save(draft) }
+    return contents
 }
 
 /// 메모리 안 마스터 키. 보안 칩 · 키체인을 거치지 않는다.

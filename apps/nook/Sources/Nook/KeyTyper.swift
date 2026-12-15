@@ -54,3 +54,28 @@ enum KeyTyper {
     /// 받는 앱이 이벤트를 놓치지 않도록 글자 사이에 두는 간격.
     private static let interKeyDelayMicroseconds: useconds_t = 3_000
 }
+
+/// 타이핑 어댑터(NookCore)에 주입하는 키 입력기 (#1485). 결과는 종료 코드로 넘기고 단축키 입력이 Outcome 으로 되돌린다.
+final class AppKeyTyper: KeyTyping {
+    func type(_ steps: [TypingStep]) -> Int32 {
+        KeyTyper.type(steps).exitCode
+    }
+}
+
+extension KeyTyper.Outcome {
+    var exitCode: Int32 {
+        switch self {
+        case .typed: return 0
+        case .noAccessibility: return 1
+        case .eventFailed: return 2
+        }
+    }
+
+    init(exitCode: Int32) {
+        switch exitCode {
+        case 0: self = .typed
+        case 1: self = .noAccessibility
+        default: self = .eventFailed
+        }
+    }
+}

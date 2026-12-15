@@ -23,11 +23,12 @@ final class AgentServiceTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func item(name: String = "api", environment: String = "dev", commands: [AllowedCommand]? = nil) -> VaultItem {
-        VaultItem(environment: environment, name: name, destination: .none,
-                  fields: [.init(name: "token", value: fixtureValue(1), isSecret: true),
-                           .init(name: "아이디", value: "dummy-user", isSecret: false, environmentName: "USER_ID")],
-                  inputOrder: [], allowedCommands: commands ?? [AllowedCommand(executable: tool, argumentPrefix: ["get"])])
+    private func item(name: String = "api", environment: String = "dev", commands: [AllowedCommand]? = nil) -> ItemDraft {
+        var draft = ItemDraft(item: VaultItem(environment: environment, name: name, destination: .none, fields: [], inputOrder: [],
+                                              allowedCommands: commands ?? [AllowedCommand(executable: tool, argumentPrefix: ["get"])]))
+        draft.addText("token", fixtureValue(1))
+        draft.addText("아이디", "dummy-user", isSecret: false, environmentName: "USER_ID")
+        return draft
     }
 
     private func request(_ reference: String = "dev/api", _ command: [String]? = nil) -> AgentRunRequest {
@@ -42,11 +43,13 @@ final class AgentServiceTests: XCTestCase {
         let service: AgentService
     }
 
-    private func makeService(_ items: [VaultItem], open: Bool = true) -> Fixture {
-        let vault = FakeAgentVault(contents: VaultContents(items: items), isOpen: open)
+    /// 저장 검사를 거치지 않은 금고 본문(검사 전 금고)도 만들 수 있게 항목과 값을 그대로 넣는다.
+    private func makeService(_ items: [ItemDraft], open: Bool = true) -> Fixture {
+        let vault = FakeAgentVault(contents: VaultContents(items: items.map(\.item), values: items.flatMap(\.values), pending: []),
+                                   isOpen: open)
         let runner = FakeRunner()
         let events = RecordedEvents()
-        let service = AgentService(vault: vault, approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner,
+        let service = AgentService(vault: vault, approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner, port: runOnlyPort(),
                                    events: events, originals: RemainingOriginals(url: directory.appendingPathComponent("remaining.json")),
                                    now: { [clock] in clock.now })
         return Fixture(vault: vault, runner: runner, events: events, service: service)
@@ -150,8 +153,8 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(Set(launch.secrets), [Data(fixtureValue(1).utf8), Data("dummy-user".utf8)])
     }
 
-    // 응답 · 사용 기록 · 거부 사유 어디에도 칸 값이 없어야 에이전트 대화에 값이 남지 않는다.
-    func test_응답과_사용_기록과_거부_사유에_값이_없다() throws {
+    // 응답 · 알림과 최근 실행에 쓰는 실행 기록 · 거부 사유 어디에도 칸 값이 없어야 에이전트 대화에 값이 남지 않는다.
+    func test_응답과_실행_기록과_거부_사유에_값이_없다() throws {
         let fixture = makeService([item(), item(name: "api", environment: "prod")])
         var texts: [String] = []
         for request in [request(), request("dev/api", ["other"]), request("api"), request("없음"), request("dev/api", ["missing"])] {
@@ -161,9 +164,9 @@ final class AgentServiceTests: XCTestCase {
             case nil: break
             }
         }
-        texts += try fixture.service.fields("dev/api").map { "\($0.name) \($0.environmentName ?? "")" }
+        texts += [AgentShowing.render(try fixture.service.show("dev/api"))]
         let entries = fixture.events.started + fixture.events.finished + fixture.events.denied
-        texts += try entries.map { String(decoding: try $0.jsonLine(), as: UTF8.self) }
+        texts += try entries.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         texts += fixture.runner.launches.map(\.description)
         XCTAssertEqual(entries.count, 6)
         for text in texts {
@@ -185,17 +188,21 @@ final class AgentServiceTests: XCTestCase {
     // 「환경/이름」이 맞으면 그 항목, 아니면 이름이 하나뿐일 때 그 항목이다. 이름이 여럿이면 고르지 않는다.
     func test_항목은_환경과_이름_또는_유일한_이름으로_찾는다() throws {
         let fixture = makeService([item(), item(name: "api", environment: "prod"), item(name: "db")])
-        XCTAssertEqual(try fixture.service.fields("prod/api").count, 2)
-        XCTAssertEqual(try fixture.service.fields("db").count, 2)
-        XCTAssertThrowsError(try fixture.service.fields("api")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .ambiguousItem) }
-        XCTAssertThrowsError(try fixture.service.fields("없음")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
+        XCTAssertEqual(try fixture.service.show("prod/api").reference, "prod/api")
+        XCTAssertEqual(try fixture.service.show("db").reference, "dev/db")
+        XCTAssertThrowsError(try fixture.service.show("api")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .ambiguousItem) }
+        XCTAssertThrowsError(try fixture.service.show("없음")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
     }
 
-    // 칸 이름 목록은 승인 없이 이름과 환경 변수 이름만 준다. 값은 없다.
-    func test_칸_이름_목록은_승인_없이_이름만_준다() throws {
+    // 상황: 에이전트가 nook show 로 항목을 본다 (ADR-0053 「흐름」 에이전트 요청 첫 단계, #1485).
+    // 기대: 승인(지문) 없이 필드 이름 · 용도 · 종류만 준다. 값이 실리면 대화에 남고, 지문을 물으면 보기마다 사람을 부른다.
+    func test_항목_보기는_승인_없이_필드_이름과_용도만_준다() throws {
         let fixture = makeService([item()])
-        XCTAssertEqual(try fixture.service.fields("dev/api"),
-                       [AgentField(name: "token", environmentName: "TOKEN"), AgentField(name: "아이디", environmentName: "USER_ID")])
+        let shown = try fixture.service.show("dev/api")
+        XCTAssertEqual(shown.fields, [AgentShownItem.Field(name: "token", purpose: .password),
+                                      AgentShownItem.Field(name: "아이디", purpose: .account)])
+        XCTAssertEqual(shown.kind, CredentialKind.login.rawValue)
+        XCTAssertNil(shown.adapter)
         XCTAssertEqual(fixture.vault.confirmReasons, [])
     }
 
@@ -207,10 +214,22 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(fixture.vault.confirmReasons, [])
     }
 
+    // 상황: 사람이 항목을 지워 삭제 예정(10분)이 된 사이 AI 가 그 항목으로 실행 · 칸 이름 · 목록을 요청한다.
+    // 기대: 없는 항목으로 거부하고 목록에도 없다. 삭제 예정 항목이 쓰이면 사람이 지운 자격 증명이 10분 동안 계속 쓰인다.
+    func test_삭제_예정_항목은_에이전트_요청에서_없는_항목이다() throws {
+        let fixture = makeService([item(), item(name: "db")])
+        fixture.vault.contents.delete(id: fixture.vault.contents.visibleItems.first { $0.name == "api" }!.id, at: clock.now)
+        guard case .failure(let denial)? = run(fixture, request()) else { return XCTFail() }
+        XCTAssertEqual(denial.code, .unknownItem)
+        XCTAssertThrowsError(try fixture.service.show("dev/api")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
+        XCTAssertEqual(try fixture.service.list().map(\.reference), ["dev/db"])
+        XCTAssertTrue(fixture.runner.launches.isEmpty)
+    }
+
     // 환경 변수 이름이 없는 칸이 있는 항목(검사 전 금고)은 값을 빼고 돌리지 않고 거부한다.
     func test_환경_변수_이름이_없는_칸이_있으면_실행하지_않는다() {
         var bare = item()
-        bare.fields.append(.init(name: "인증 코드", value: fixtureValue(2), isSecret: true))
+        bare.addText("인증 코드", fixtureValue(2))
         let fixture = makeService([bare])
         guard case .failure(let denial)? = run(fixture, request()) else { return XCTFail() }
         XCTAssertEqual(denial.code, .missingEnvironmentName)
@@ -231,15 +250,16 @@ final class LockedVaultAgentTests: XCTestCase {
         let vault = VaultFile(url: directory.appendingPathComponent("vault.nook"), keySource: lock)
         try lock.create(vault, try lock.prepareNewVault())
         for name in ["api", "db"] {
-            try vault.update { try $0.save(VaultItem(environment: "dev", name: name, destination: .none,
-                                                     fields: [.init(name: "token", value: fixtureValue(1), isSecret: true)],
-                                                     inputOrder: [], allowedCommands: [AllowedCommand(executable: "/bin/echo")])) }
+            var draft = ItemDraft(item: VaultItem(environment: "dev", name: name, destination: .none, fields: [], inputOrder: [],
+                                                  allowedCommands: [AllowedCommand(executable: "/bin/echo")]))
+            draft.addText("token", fixtureValue(1))
+            try vault.update { try $0.save(draft) }
         }
         lock.lock()
 
         let runner = FakeRunner()
         let service = AgentService(vault: LockedVault(vault: vault, lock: lock), approvals: ItemApprovals(now: { [clock] in clock.now }),
-                                   runner: runner, events: RecordedEvents(),
+                                   runner: runner, port: runOnlyPort(), events: RecordedEvents(),
                                    originals: RemainingOriginals(url: directory.appendingPathComponent("remaining.json")),
                                    now: { [clock] in clock.now })
         var result: Result<Int32, AgentService.Denial>?
@@ -286,6 +306,32 @@ final class FakeAgentVault: AgentVault {
         isOpen = true
         return contents
     }
+
+    func saveAuthScheme(_ scheme: AuthScheme, itemID: UUID, reason: String) throws {
+        confirmReasons.append(reason)
+        if let confirmFailure { throw confirmFailure }
+        guard var item = contents.item(id: itemID) else { throw VaultContents.ValueRejection.unknownItem }
+        item.authScheme = scheme
+        try contents.save(item)
+    }
+}
+
+/// 마지막 수단 run 만 보는 테스트의 포트. 어댑터가 없어 connect 는 모두 거부한다.
+func runOnlyPort() -> CredentialDeliveryPort {
+    AdapterPort(adapters: [], verifier: FakeVerifier())
+}
+
+/// 실행 파일 확인의 가짜. 해시는 경로마다 정해 두고, Apple 서명은 appleSigned 에 든 경로만이다.
+final class FakeVerifier: ExecutableVerifying {
+    var digests: [String: String] = [:]
+    var appleSigned: Set<String> = [SSHAdapter.defaultExecutable, APIAdapter.defaultExecutable]
+
+    func sha256(ofFileAt path: String) throws -> String {
+        guard let digest = digests[path] else { throw CocoaError(.fileReadNoSuchFile) }
+        return digest
+    }
+
+    func isAppleSigned(_ path: String) -> Bool { appleSigned.contains(path) }
 }
 
 final class FakeRunner: CommandRunning {
@@ -318,4 +364,7 @@ final class RecordedEvents: AgentEvents {
     func denied(_ entry: UsageEntry) { denied.append(entry) }
     func listed(_ entry: UsageEntry) { listed.append(entry) }
     func fileKeysWorked(_ offers: [RemainingOriginals.Offer], command: String) { worked.append((offers, command)) }
+    /// 사전 조건 실패 알림: 실행 기록과 사유.
+    private(set) var preconditions: [(entry: UsageEntry, reason: String)] = []
+    func preconditionFailed(_ entry: UsageEntry, reason: String) { preconditions.append((entry, reason)) }
 }

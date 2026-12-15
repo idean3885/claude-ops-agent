@@ -19,6 +19,15 @@ final class FileKeyModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// 비밀 텍스트 키와 파일 키가 있는 항목.
+    private func serverItem() -> ItemDraft {
+        var draft = ItemDraft(item: VaultItem(environment: "prod", name: "server", destination: .none, fields: [],
+                                              inputOrder: [.field(name: "password")]))
+        draft.addText("password", fixtureValue(1))
+        draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        return draft
+    }
+
     // 상황: #1479 · #1472 이전 앱이 저장한 금고 본문(칸 종류 · 파일 이름 · 메모 키가 없다)을 새 앱이 연다.
     // 기대: 칸은 텍스트로, 메모는 없음으로 읽힌다. 읽지 못하면 이전 금고의 모든 항목을 잃는다.
     func test_종류가_없는_이전_칸은_텍스트로_읽고_메모가_없는_이전_항목은_메모_없음으로_읽는다() throws {
@@ -27,24 +36,27 @@ final class FileKeyModelTests: XCTestCase {
         "destination":{"none":{}},"fields":[{"name":"암호","value":"\(fixtureValue(1))","isSecret":true,"environmentName":"PASSWORD"}],\
         "inputOrder":[{"field":{"name":"암호"}}],"allowedCommands":[]}]}
         """
-        let item = try XCTUnwrap(try JSONDecoder().decode(VaultContents.self, from: Data(body.utf8)).items.first)
-        XCTAssertEqual(item.fields[0].kind, .text)
-        XCTAssertNil(item.fields[0].fileName)
-        XCTAssertEqual(item.fields[0].value, fixtureValue(1))
+        let contents = try JSONDecoder().decode(VaultContents.self, from: Data(body.utf8))
+        let item = try XCTUnwrap(contents.items.first)
+        let field = try XCTUnwrap(try contents.resolvedFields(of: item).first)
+        XCTAssertEqual(field.stored.kind, .text)
+        XCTAssertNil(field.fileName)
+        XCTAssertEqual(field.value, fixtureValue(1))
         XCTAssertNil(item.memo)
-        XCTAssertEqual(try item.typingSteps(), [.text(fixtureValue(1))])
+        XCTAssertEqual(try contents.typingSteps(for: item), [.text(fixtureValue(1))])
     }
 
     // 파일 키 · 메모는 금고 본문에 담겨 다시 열면 같은 바이트 · 같은 파일 이름이다. 경로는 담지 않는다.
     func test_파일_키는_내용_바이트와_원래_파일_이름으로_금고_본문에_남는다() throws {
-        let item = VaultItem(environment: "", name: "server", destination: .none,
-                             fields: [.file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")],
-                             inputOrder: [], memo: "host: 10.0.0.1")
-        let encoded = try JSONEncoder().encode(VaultContents(items: [item]))
+        var draft = ItemDraft(item: VaultItem(environment: "", name: "server", destination: .none, fields: [],
+                                              inputOrder: [], memo: "host: 10.0.0.1"))
+        draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        let encoded = try JSONEncoder().encode(try vaultContents(draft))
         let decoded = try JSONDecoder().decode(VaultContents.self, from: encoded)
-        XCTAssertEqual(decoded.items, [item])
-        XCTAssertEqual(decoded.items[0].fields[0].fileContents, dummyKeyFile())
-        XCTAssertEqual(decoded.items[0].fields[0].fileName, "server.pem")
+        XCTAssertEqual(decoded.items, [draft.item])
+        let field = try XCTUnwrap(try decoded.resolvedFields(of: decoded.items[0]).first)
+        XCTAssertEqual(field.fileContents, dummyKeyFile())
+        XCTAssertEqual(field.fileName, "server.pem")
         XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(directory.path))
     }
 
@@ -59,16 +71,19 @@ final class FileKeyModelTests: XCTestCase {
         form.addKey()
         form.renameField(at: 2, to: "otp")
         form.fields[2].value = fixtureValue(2)
-        let item = try form.build()
+        let draft = try form.build()
+        let item = draft.item
         XCTAssertEqual(item.fields.map(\.name), ["user", "키2", "otp"])
+        XCTAssertEqual(item.fields[1].purpose, .fileKey)
         XCTAssertEqual(item.inputOrder, [.field(name: "user"), .tab, .field(name: "otp")])
         XCTAssertEqual(PickerFlow.fieldActions(item), [.type(fieldName: "user"), .copy(fieldName: "user"),
                                                       .type(fieldName: "otp"), .copy(fieldName: "otp")])
 
+        let contents = try vaultContents(draft)
         var typed = item
         typed.inputOrder = [.field(name: "키2")]
         XCTAssertThrowsError(try typed.validate()) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }
-        XCTAssertThrowsError(try typed.typingSteps()) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }
+        XCTAssertThrowsError(try contents.typingSteps(for: typed)) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }
     }
 
     // 새 항목의 빈 첫 줄에 파일 키를 더하면 그 줄을 바꿔 끼워 빈 줄이 남지 않는다. 값이 있는 줄은 남긴다 (#1479).
@@ -101,17 +116,16 @@ final class FileKeyModelTests: XCTestCase {
     // 상황: 파일 키가 있는 항목을 수정으로 열어 다른 값만 고쳐 저장한다(원본 파일은 이미 지웠다).
     // 기대: 파일 키는 그대로 저장된다. 비밀 텍스트 키처럼 비우면 원본 없이 키를 잃는다.
     func test_수정으로_열어_다시_고르지_않으면_파일_키는_그대로_저장된다() throws {
-        let item = VaultItem(environment: "prod", name: "server", destination: .none,
-                             fields: [.init(name: "password", value: fixtureValue(1), isSecret: true),
-                                      .file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")],
-                             inputOrder: [.field(name: "password")])
-        var form = RegisterForm.replacing(item)
+        let original = serverItem()
+        let item = original.item
+        let contents = try vaultContents(original)
+        var form = RegisterForm.replacing(item, in: contents)
         XCTAssertEqual(form.fields[0].value, "")
         XCTAssertFalse(form.isNewlyPicked(at: 1))
         form.fields[0].value = fixtureValue(2)
         let saved = try form.build()
-        XCTAssertEqual(saved.fields[1], item.fields[1])
-        XCTAssertEqual(saved.fields[1].fileContents, dummyKeyFile())
+        XCTAssertEqual(saved.item.fields[1], item.fields[1])
+        XCTAssertEqual(saved.stored("KEY", in: contents)?.fileContents, dummyKeyFile())
     }
 
     // 상황: 파일 키 두 개를 골랐다가 하나는 줄을 지우고 저장한다.
@@ -128,34 +142,42 @@ final class FileKeyModelTests: XCTestCase {
         form.renameField(at: 1, to: "KEY")
         XCTAssertTrue(form.isNewlyPicked(at: 1))
         form.removeField(at: 2)
-        let stored = try form.build()
+        let draft = try form.build()
+        let stored = draft.item
+        let contents = try vaultContents(draft)
         let originals = RemainingOriginals(url: directory.appendingPathComponent("remaining.json"))
-        try originals.replace(itemID: stored.id, with: form.remainingOriginals(stored: stored))
+        try originals.replace(itemID: stored.id, with: form.remainingOriginals(stored: stored, in: contents))
 
         XCTAssertEqual(originals.all(), [RemainingOriginal(itemID: stored.id, fieldName: "KEY", fileName: "server.pem", path: source.path)])
-        XCTAssertEqual(form.remainingOriginals(stored: try webItem()), [])
-        XCTAssertTrue(RegisterForm.replacing(stored, originals: originals.all()).originalRemains(at: 1))
-        XCTAssertFalse(RegisterForm.replacing(stored).originalRemains(at: 1))
-        XCTAssertFalse(String(decoding: try JSONEncoder().encode(stored), as: UTF8.self).contains(source.path))
+        let other = try webItem()
+        XCTAssertEqual(form.remainingOriginals(stored: other.item, in: try vaultContents(other)), [])
+        XCTAssertTrue(RegisterForm.replacing(stored, in: contents, originals: originals.all()).originalRemains(at: 1))
+        XCTAssertFalse(RegisterForm.replacing(stored, in: contents).originalRemains(at: 1))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(contents), as: UTF8.self).contains(source.path))
     }
 
     // 상황: 「원본 남음」 파일 키가 있는 항목을 수정으로 열어 키 이름을 바꾸거나 다른 키만 고쳐 저장한다.
     // 기대: 기억이 바뀐 이름을 따라가 남는다. 줄을 지우면 기억도 빠진다. 이름 하나 바꿨다고 원본을 지울 기회가 사라지면 평문 키가 계속 남는다.
     func test_수정으로_이름을_바꿔도_원본_남음이_따라가고_줄을_지우면_빠진다() throws {
-        let item = VaultItem(environment: "prod", name: "server", destination: .none,
-                             fields: [.init(name: "password", value: fixtureValue(1), isSecret: true),
-                                      .file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")],
-                             inputOrder: [.field(name: "password")])
+        let original = serverItem()
+        let item = original.item
+        let contents = try vaultContents(original)
         let remembered = [RemainingOriginal(itemID: item.id, fieldName: "KEY", fileName: "server.pem",
                                             path: directory.appendingPathComponent("server.pem").path)]
-        var renamed = RegisterForm.replacing(item, originals: remembered)
+        var renamed = RegisterForm.replacing(item, in: contents, originals: remembered)
         renamed.renameField(at: 1, to: "SSH_KEY")
         XCTAssertTrue(renamed.originalRemains(at: 1))
-        XCTAssertEqual(renamed.remainingOriginals(stored: try renamed.build()).map(\.fieldName), ["SSH_KEY"])
+        var afterRename = contents
+        let renamedDraft = try renamed.build()
+        try afterRename.save(renamedDraft)
+        XCTAssertEqual(renamed.remainingOriginals(stored: renamedDraft.item, in: afterRename).map(\.fieldName), ["SSH_KEY"])
 
-        var dropped = RegisterForm.replacing(item, originals: remembered)
+        var dropped = RegisterForm.replacing(item, in: contents, originals: remembered)
         dropped.removeField(at: 1)
-        XCTAssertEqual(dropped.remainingOriginals(stored: try dropped.build()), [])
+        var afterDrop = contents
+        let droppedDraft = try dropped.build()
+        try afterDrop.save(droppedDraft)
+        XCTAssertEqual(dropped.remainingOriginals(stored: droppedDraft.item, in: afterDrop), [])
     }
 
     // 상황: 첫 실행이 성공해 원본을 지울지 묻는다.
@@ -166,12 +188,14 @@ final class FileKeyModelTests: XCTestCase {
         let neighbor = directory.appendingPathComponent("other.pem")
         try dummyKeyFile().write(to: source)
         try dummyKeyFile(3).write(to: neighbor)
-        let item = VaultItem(environment: "prod", name: "server", destination: .none,
-                             fields: [.file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")], inputOrder: [])
+        var draft = ItemDraft(item: VaultItem(environment: "prod", name: "server", destination: .none, fields: [], inputOrder: []))
+        draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        let item = draft.item
+        let contents = try vaultContents(draft)
         let originals = RemainingOriginals(url: directory.appendingPathComponent("remaining.json"))
         try originals.replace(itemID: item.id, with: [RemainingOriginal(itemID: item.id, fieldName: "KEY",
                                                                         fileName: "server.pem", path: source.path)])
-        let offer = try XCTUnwrap(originals.offers(afterRunOf: item).first)
+        let offer = try XCTUnwrap(originals.offers(afterRunOf: item, fields: try contents.resolvedFields(of: item)).first)
         var removedPaths: [URL] = []
         let remover: (URL) throws -> Void = { removedPaths.append($0); try FileManager.default.removeItem(at: $0) }
 
@@ -202,16 +226,18 @@ final class FileKeyModelTests: XCTestCase {
                               backup: VaultBackup { backupFolder })
         let newVault = try lock.prepareNewVault()
         try lock.create(vault, newVault)
-        let item = VaultItem(environment: "", name: "server", destination: .none,
-                             fields: [.file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")], inputOrder: [])
-        try vault.update { try $0.save(item) }
+        var draft = ItemDraft(item: VaultItem(environment: "", name: "server", destination: .none, fields: [], inputOrder: []))
+        draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        let item = draft.item
+        try vault.update { try $0.save(draft) }
         XCTAssertEqual(vault.lastBackup, .copied)
         let copy = backupFolder.appendingPathComponent(try XCTUnwrap(VaultBackup.fileName(for: try vault.read())))
 
         let newLock = VaultLock(store: FakeEnclave())
         let restored = VaultFile(url: directory.appendingPathComponent("new/vault.nook"), keySource: newLock)
         try newLock.restore(restored, backup: try Data(contentsOf: copy), code: newVault.recoveryCode)
-        let field = try XCTUnwrap(try restored.load().item(id: item.id)?.fields.first)
+        let loaded = try restored.load()
+        let field = try XCTUnwrap(try loaded.resolvedFields(of: try XCTUnwrap(loaded.item(id: item.id))).first)
         XCTAssertEqual(field.fileContents, dummyKeyFile())
         XCTAssertEqual(field.fileName, "server.pem")
     }
@@ -233,9 +259,11 @@ final class RunKeyFilesTests: XCTestCase {
         try XCTUnwrap(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
     }
 
-    private var fields: [VaultItem.Field] {
-        [.init(name: "token", value: fixtureValue(1), isSecret: true),
-         .file(name: "KEY", contents: dummyKeyFile(), fileName: "../server.pem")]
+    private var fields: [ResolvedField] {
+        let token = VaultValue.text(fixtureValue(1), isSecret: true)
+        let key = VaultValue.file(contents: dummyKeyFile(), fileName: "../server.pem")
+        return [ResolvedField(field: .init(name: "token", purpose: .password, valueID: token.id), stored: token),
+                ResolvedField(field: .init(name: "KEY", purpose: .fileKey, valueID: key.id), stored: key)]
     }
 
     // 상황: 같은 맥의 다른 사용자 · 프로세스가 임시 디렉토리를 훑는다.
@@ -260,7 +288,7 @@ final class RunKeyFilesTests: XCTestCase {
 
     // 파일 키가 없는 항목의 실행은 디스크에 아무것도 만들지 않는다.
     func test_파일_키가_없으면_디렉토리를_만들지_않는다() throws {
-        let staged = try RunKeyFiles(root: root).stage([.init(name: "token", value: fixtureValue(1), isSecret: true)])
+        let staged = try RunKeyFiles(root: root).stage(Array(fields.prefix(1)))
         XCTAssertNil(staged.directory)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
@@ -277,7 +305,7 @@ final class RunKeyFilesTests: XCTestCase {
     // 인자의 {{이름}} 은 파일 키 경로로 바뀐다(인자 안 일부여도). 모르는 이름 · 텍스트 칸 이름은 그대로다.
     func test_자리_표시는_파일_키_경로로_바꾸고_모르는_이름은_그대로_둔다() {
         let fields = self.fields
-        let paths = RunEnvironment.placeholderPaths(fields: fields, filePaths: ["KEY": "/tmp/x/0-server.pem"])
+        let paths = RunEnvironment.placeholderPaths(fields: fields.map(\.field), filePaths: ["KEY": "/tmp/x/0-server.pem"])
         XCTAssertEqual(paths, ["KEY": "/tmp/x/0-server.pem"])
         XCTAssertEqual(RunArguments.substitute(["-i", "{{KEY}}", "-oIdentityFile={{KEY}}", "{{TOKEN}}", "{{OTHER}}"], paths: paths),
                        ["-i", "/tmp/x/0-server.pem", "-oIdentityFile=/tmp/x/0-server.pem", "{{TOKEN}}", "{{OTHER}}"])
@@ -322,16 +350,17 @@ final class AgentFileKeyTests: XCTestCase {
         }
     }
 
-    private func item(_ executable: String, prefix: [String] = []) -> VaultItem {
-        VaultItem(environment: "prod", name: "server", destination: .none,
-                  fields: [.init(name: "token", value: fixtureValue(1), isSecret: true),
-                           .file(name: "KEY", contents: dummyKeyFile(), fileName: "server.pem")],
-                  inputOrder: [], allowedCommands: [AllowedCommand(executable: executable, argumentPrefix: prefix)])
+    private func item(_ executable: String, prefix: [String] = []) -> ItemDraft {
+        var draft = ItemDraft(item: VaultItem(environment: "prod", name: "server", destination: .none, fields: [], inputOrder: [],
+                                              allowedCommands: [AllowedCommand(executable: executable, argumentPrefix: prefix)]))
+        draft.addText("token", fixtureValue(1))
+        draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        return draft
     }
 
-    private func service(_ item: VaultItem, runner: CommandRunning, events: RecordedEvents = RecordedEvents()) -> AgentService {
-        AgentService(vault: FakeAgentVault(contents: VaultContents(items: [item]), isOpen: true),
-                     approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner, events: events,
+    private func service(_ item: ItemDraft, runner: CommandRunning, events: RecordedEvents = RecordedEvents()) -> AgentService {
+        AgentService(vault: FakeAgentVault(contents: try! vaultContents(item), isOpen: true),
+                     approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner, port: runOnlyPort(), events: events,
                      keyFiles: RunKeyFiles(root: root), originals: originals, now: { [clock] in clock.now })
     }
 
@@ -340,7 +369,8 @@ final class AgentFileKeyTests: XCTestCase {
     }
 
     /// item 의 파일 키 KEY 를 「원본 남음」으로 기억한다.
-    private func rememberOriginal(of item: VaultItem, fieldName: String = "KEY", fileName: String = "server.pem") throws {
+    private func rememberOriginal(of draft: ItemDraft, fieldName: String = "KEY", fileName: String = "server.pem") throws {
+        let item = draft.item
         let entry = RemainingOriginal(itemID: item.id, fieldName: fieldName, fileName: fileName,
                                       path: directory.appendingPathComponent(fileName).path)
         try originals.replace(itemID: item.id, with: originals.entries(itemID: item.id) + [entry])
@@ -375,7 +405,7 @@ final class AgentFileKeyTests: XCTestCase {
     func test_한_실행에_쓰인_원본_남음_파일_키는_한_번에_묻는다() throws {
         let tool = makeTool()
         var item = item(tool)
-        item.fields.append(.file(name: "CERT", contents: dummyKeyFile(5), fileName: "server.crt"))
+        item.addFile("CERT", contents: dummyKeyFile(5), fileName: "server.crt")
         try rememberOriginal(of: item)
         try rememberOriginal(of: item, fieldName: "CERT", fileName: "server.crt")
         let runner = ObservingRunner()
@@ -417,7 +447,7 @@ final class AgentFileKeyTests: XCTestCase {
         interrupted.finish?(0)
 
         XCTAssertTrue(events.worked.isEmpty)
-        XCTAssertEqual(originals.entries(itemID: item.id).map(\.fieldName), ["KEY"])
+        XCTAssertEqual(originals.entries(itemID: item.item.id).map(\.fieldName), ["KEY"])
     }
 
     // 상황: 첫 성공 뒤 사람이 「남기기」(또는 「지우기」)를 골라 기억을 지웠고, 같은 항목으로 다시 성공한다.

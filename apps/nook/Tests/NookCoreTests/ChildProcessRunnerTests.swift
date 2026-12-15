@@ -19,12 +19,13 @@ final class ChildProcessRunnerTests: XCTestCase {
     }
 
     private func run(_ executable: String, _ arguments: [String], environment: [String: String] = [:], secrets: [String],
-                     terminateAfter: TimeInterval? = nil) throws -> (Int32, Collected) {
+                     standardInput: Data? = nil, terminateAfter: TimeInterval? = nil) throws -> (Int32, Collected) {
         let collected = Collected()
         let done = expectation(description: "종료")
         var exitCode: Int32 = -1
         let launch = CommandLaunch(executable: executable, arguments: arguments, environment: environment,
-                                   workingDirectory: NSTemporaryDirectory(), secrets: secrets.map { Data($0.utf8) })
+                                   workingDirectory: NSTemporaryDirectory(), secrets: secrets.map { Data($0.utf8) },
+                                   standardInput: standardInput)
         let handle = try ChildProcessRunner(terminationGrace: 1).start(launch, output: collected.append) {
             exitCode = $0
             done.fulfill()
@@ -48,6 +49,16 @@ final class ChildProcessRunnerTests: XCTestCase {
         let (code, output) = try run("/usr/bin/printenv", ["TOKEN"], environment: ["TOKEN": fixtureValue(2)], secrets: [fixtureValue(2)])
         XCTAssertEqual(code, 0)
         XCTAssertEqual(output.text(.standardOutput), "***\n")
+    }
+
+    // 상황: 어댑터가 값을 표준 입력으로 넘기고(#1485), 자식이 그것을 그대로 찍는다. 자식이 다 읽기 전에 끝나기도 한다.
+    // 기대: 자식은 넘긴 바이트를 받고, 찍은 값은 가려지며, 읽지 않고 끝나도 앱이 SIGPIPE 로 끝나지 않는다.
+    func test_표준_입력으로_넘긴_값은_자식이_받고_찍어도_가린다() throws {
+        let (code, output) = try run("/bin/cat", [], secrets: [fixtureValue(3)], standardInput: Data("in \(fixtureValue(3)) out".utf8))
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(output.text(.standardOutput), "in *** out")
+        let large = Data(repeating: 0x41, count: 1 << 20)
+        XCTAssertEqual(try run("/usr/bin/true", [], secrets: [], standardInput: large).0, 0)
     }
 
     // 에이전트는 종료 코드로 성공 · 실패를 판단한다. 명령의 종료 코드를 그대로 돌려준다.

@@ -97,7 +97,7 @@ CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(f
 CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
 # private 이 아닌 함수의 시그니처가 허용 목록과 같아야 한다. 입구가 하나 더 생기면 여기서 걸린다.
 CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 's/^[[:space:]]+//; s/[[:space:]]*\{.*$//' | sort | tr '\n' '|')"
-EXPECTED_CLIP_ENTRIES='static func copyField(_ field: VaultItem.Field)|static func copyNewPassword(rule: PasswordRule) -> String|'
+EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|'
 if [ -z "$PASTEBOARD" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
   && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
@@ -247,6 +247,35 @@ if [ -f "$APP_UI/Design/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS
   ok "화면 코드는 토큰 이름만 쓰고 재질은 카드 부품 한 곳, 시스템 유리 효과 없음"
 else
   fail "화면 코드에 숫자 직접 사용 또는 카드 밖 유리 효과:"; echo "$RAW_NUMBERS$GLASS_OUTSIDE$GLASS_EFFECT"
+fi
+
+# 14. 자격 증명 전달은 포트 어댑터 패턴이다 (ADR-0053 「컴포넌트 다이어그램」, #1485).
+#     판정 · 조립(에이전트 요청 처리 · 단축키 입력 · XPC 수신)과 포트는 구체 어댑터 타입 · 키 입력기 · 프로세스 생성 · 실행기를 직접 쓰지 않는다.
+#     대상에 닿는 길은 포트로 부른 어댑터뿐이다. 예외: 마지막 수단 nook run 은 AgentService 가 실행기 프로토콜(CommandRunning)로 띄운다.
+#     구체 어댑터를 만들어 등록하는 자리는 앱 조립(AppDelegate.swift)뿐이다. 주석 줄은 보지 않는다.
+CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/Nook/PickerController.swift" "$SOURCES/Nook/AgentListener.swift")
+CONCRETE='\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter|ChildProcessRunner|Process|NSTask|KeyTyper[[:space:]]*\.[[:space:]]*type)\b'
+DIRECT="$(grep -nE "$CONCRETE" "${CORE_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+MISSING_CORE=""; for file in "${CORE_FILES[@]}"; do [ -f "$file" ] || MISSING_CORE="$MISSING_CORE $(basename "$file")"; done
+ASSEMBLY="$(grep -rlnE --include='*.swift' '\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter)[[:space:]]*\(' "$SOURCES/Nook" | grep -v '/Nook/AppDelegate.swift$' || true)"
+if [ -z "$DIRECT$MISSING_CORE$ASSEMBLY" ] && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookCore/AgentService.swift" \
+  && grep -q 'port: CredentialDeliveryPort' "$SOURCES/Nook/PickerController.swift"; then
+  ok "판정 · 조립은 자격 증명 전달 포트만 거치고 구체 어댑터 · 프로세스를 직접 쓰지 않음(마지막 수단 run 예외)"
+else
+  fail "판정 · 조립이 포트를 거치지 않는다:$MISSING_CORE"; echo "$DIRECT$ASSEMBLY"
+fi
+
+# 15. 화면 문구 금지 낱말 (#1485, 이슈 「용어」). 화면 코드(Sources/Nook)와 화면 문구를 만드는 NookCore 파일(ScreenState.swift)의
+#     문자열 리터럴에 「칸」 · 「역할」 · 「커넥터」 · 「사용법」 · 「지문」(사용자 확인 뜻)을 쓰지 않는다. 표준 말은 필드 · 용도 · 어댑터 · 인증 방식 · Touch ID 다.
+#     예외: 생체 정보 뜻의 「등록된 지문」 · 「지문을 등록」은 둔다(Nook 이 다루지 않는 macOS 의 지문 등록을 가리킨다).
+#     주석 줄은 보지 않는다. 한 줄의 리터럴만 보고, 여러 줄 리터럴은 쓰지 않는다.
+SCREEN_FILES=("$SOURCES"/Nook/*.swift "$SOURCES"/Nook/Design/*.swift "$SOURCES/NookCore/ScreenState.swift")
+FORBIDDEN_WORDS="$(grep -nE '"[^"]*"' "${SCREEN_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
+  | perl -ne 'my ($loc, $code) = /^([^:]+:[0-9]+):(.*)$/ or next; while ($code =~ /"((?:[^"\\]|\\.)*)"/g) { my $text = $1; $text =~ s/등록된 지문|지문을 등록//g; print "$loc: $1\n" if $text =~ /(칸|역할|커넥터|사용법|지문)/ }' || true)"
+if [ -f "$SOURCES/NookCore/ScreenState.swift" ] && [ -z "$FORBIDDEN_WORDS" ]; then
+  ok "화면 문구에 금지 낱말(칸 · 역할 · 커넥터 · 사용법 · 사용자 확인 뜻의 지문) 없음"
+else
+  fail "화면 문구에 금지 낱말:"; echo "$FORBIDDEN_WORDS"
 fi
 
 echo "---"

@@ -55,7 +55,7 @@ final class VaultBackupTests: XCTestCase {
                                    header: recoverySlotHeader())
         let item = try webItem()
         try vault.update { try $0.save(item) }
-        XCTAssertEqual(try vault.load().items, [item])
+        XCTAssertEqual(try vault.load().items, [item.item])
         XCTAssertEqual(vault.lastBackup, .failed(ENOENT))
         XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
     }
