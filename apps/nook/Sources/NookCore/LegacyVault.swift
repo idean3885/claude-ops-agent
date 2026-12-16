@@ -1,9 +1,12 @@
+import CryptoKit
 import Foundation
 
 /// 형식 1 금고 본문 (#1485 이전): 필드가 값을 직접 가졌다. 읽을 때 지금 형식(값 참조 · 값 이름)으로 옮긴다.
 ///
 /// 옮기는 규칙:
 /// - 필드 값마다 단독 값을 하나씩 만든다. 같은 내용의 값도 합치지 않는다. 합칠지는 사람이 참조 제안에서 Touch ID 로 정한다.
+/// - 값 id 는 항목 id 와 필드 이름으로 정한다(#1509). 파일은 처음 저장할 때까지 형식 1 로 남아 열 때마다 다시 옮긴다.
+///   무작위로 만들면 편집 화면을 연 때와 저장하는 때의 id 가 달라, 값을 그대로 둔 저장이 「값 없음」으로 거부된다.
 /// - 값 이름은 필드 이름이다(#1507). 한 항목의 필드 이름은 겹치지 않아 한 항목 안의 값 이름도 겹치지 않는다.
 /// - 용도는 종류 · 비밀 여부 · 이름에서 보수적으로 고른다(Purpose.inferred).
 /// - SSH 위임(sshDelegation)은 SSH 어댑터의 위임이 된다.
@@ -11,6 +14,13 @@ import Foundation
 /// - 환경 변수 이름 · 허용 명령은 마지막 수단 `nook run` 이 쓰므로 그대로 옮긴다.
 enum LegacyVault {
     static let formatVersion = 1
+
+    /// 같은 항목의 같은 필드면 늘 같은 id. 한 항목의 필드 이름은 겹치지 않는다.
+    static func valueID(item: UUID, field: String) -> UUID {
+        let digest = Array(SHA256.hash(data: Data("\(item.uuidString)/\(field)".utf8)))
+        return UUID(uuid: (digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+                           digest[8], digest[9], digest[10], digest[11], digest[12], digest[13], digest[14], digest[15]))
+    }
 
     struct Contents: Decodable {
         let items: [Item]
@@ -21,7 +31,7 @@ enum LegacyVault {
             var newPending: [PendingSecret] = []
             let migratedItems = items.map { legacy -> VaultItem in
                 let fields = legacy.fields.map { field -> VaultItem.Field in
-                    let value = VaultValue(name: field.name, kind: field.kind, value: field.value, isSecret: field.isSecret, fileName: field.fileName)
+                    let value = VaultValue(id: valueID(item: legacy.id, field: field.name), name: field.name, kind: field.kind, value: field.value, isSecret: field.isSecret, fileName: field.fileName)
                     values.append(value)
                     return VaultItem.Field(name: field.name,
                                            purpose: Purpose.inferred(kind: field.kind, isSecret: field.isSecret, name: field.name),

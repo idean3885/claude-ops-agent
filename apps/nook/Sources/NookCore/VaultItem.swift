@@ -25,13 +25,15 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var adapter: AdapterKind?
     /// 터널 너머 API (ADR-0053 「흐름」 에이전트 요청, #1485). API 자격 증명 항목이 터널을 여는 SSH 자격 증명 항목을 가리킨다. 이전 금고는 nil 이다.
     public var tunnel: Tunnel?
+    /// 시스템 암호 앱에도 넣어 두었다는 사람의 기록 (#1509). 앱이 확인한 것이 아니다. 계정 · 암호가 바뀌면 암호 앱도 고치라고 알린다.
+    public var inPasswordsApp: Bool
     /// 삭제 예정이 된 시각 (ADR-0053 「흐름」 삭제 · 복구, #1485). nil 이면 삭제 예정이 아니다.
     public internal(set) var deletedAt: Date?
 
     public init(id: UUID = UUID(), environment: String, name: String, destination: Destination,
                 fields: [Field], inputOrder: [InputStep], allowedCommands: [AllowedCommand] = [], memo: String? = nil,
                 delegations: [AdapterKind: Delegation] = [:], authScheme: AuthScheme? = nil,
-                adapter: AdapterKind? = nil, tunnel: Tunnel? = nil) {
+                adapter: AdapterKind? = nil, tunnel: Tunnel? = nil, inPasswordsApp: Bool = false) {
         self.id = id
         self.environment = environment
         self.name = name
@@ -44,11 +46,12 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         self.authScheme = authScheme
         self.adapter = adapter
         self.tunnel = tunnel
+        self.inPasswordsApp = inPasswordsApp
         deletedAt = nil
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, environment, name, destination, fields, inputOrder, allowedCommands, memo, delegations, authScheme, adapter, tunnel, deletedAt
+        case id, environment, name, destination, fields, inputOrder, allowedCommands, memo, delegations, authScheme, adapter, tunnel, inPasswordsApp, deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +68,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         authScheme = try container.decodeIfPresent(AuthScheme.self, forKey: .authScheme)
         adapter = try container.decodeIfPresent(AdapterKind.self, forKey: .adapter)
         tunnel = try container.decodeIfPresent(Tunnel.self, forKey: .tunnel)
+        inPasswordsApp = try container.decodeIfPresent(Bool.self, forKey: .inPasswordsApp) ?? false
         deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 

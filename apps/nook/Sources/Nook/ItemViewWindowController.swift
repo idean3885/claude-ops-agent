@@ -67,6 +67,9 @@ private struct ItemView: View {
                     SectionTitle(overview.title)
                     LabeledRow("종류") { Text(overview.kind).textStyle(.note) }
                     LabeledRow("어댑터") { Text(overview.adapter).textStyle(.note) }
+                    if let passwordsApp = overview.passwordsApp {
+                        LabeledRow("암호 앱") { Text(passwordsApp).textStyle(.note) }
+                    }
                     if let deletion = overview.deletion {
                         Text(deletion)
                             .textStyle(.warning)

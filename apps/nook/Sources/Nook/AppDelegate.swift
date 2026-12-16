@@ -559,9 +559,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                   confirmTouchID: { [vault, lock] reason in
                                                       try lock.confirm(try vault.readHeader(), reason: reason)
                                                   })
-            window.onSaved = { [weak self] id in
+            window.onSaved = { [weak self] id, notice in
                 self?.refreshModels()
                 self?.openItem(id)
+                // 저장 직후에는 이 앱이 앞이라 시스템 알림 배너가 뜨지 않는다. 다시 연 조회 화면에서 알린다 (#1509).
+                if let notice { self?.warnInSettings(notice.title, detail: notice.detail, on: self?.itemViewWindow?.window) }
             }
             window.onCancelled = { [weak self] id in self?.openItem(id) }
             registerWindow = window

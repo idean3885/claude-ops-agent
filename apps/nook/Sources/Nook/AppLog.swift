@@ -26,13 +26,15 @@ struct LogCode: ExpressibleByStringLiteral {
     init(status: OSStatus) { text = String(status) }
     init(_ outcome: KeyTyper.Outcome) { text = outcome.rawValue }
 
-    /// 오류 종류만 남긴다. 키체인 오류는 동작 이름(코드 안 리터럴)과 상태 번호, 정규화 거부는 사유 이름,
+    /// 오류 종류만 남긴다. 키체인 오류는 동작 이름(코드 안 리터럴)과 상태 번호, 정규화 · 항목 검사 거부는 사유 이름,
     /// 금고 · 감싼 키 자리 · 보안 칩 · 복구 코드 오류는 사유 이름(쓰기 실패는 errno)이다.
     init(error: Error) {
         if let keychainError = error as? KeychainCredentialStore.KeychainError {
             text = "\(keychainError.operation):\(keychainError.status)"
         } else if let rejection = error as? HostName.Rejection {
             text = "rejected:\(rejection)"
+        } else if let rejection = error as? VaultItem.Rejection {
+            text = "item:\(rejection)"
         } else if let failure = error as? VaultFile.Failure {
             text = "vault:\(failure)"
         } else if let failure = error as? EnclaveFailure {

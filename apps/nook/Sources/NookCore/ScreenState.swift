@@ -292,6 +292,8 @@ public struct ItemOverview: Equatable {
     public let delegations: [String]
     public let authScheme: String
     public let tunnel: String?
+    /// 「암호 앱에도 있음」을 켠 항목의 줄 (#1509).
+    public let passwordsApp: String?
     public let deletion: String?
 
     /// 값은 늘 가린다.
@@ -321,7 +323,7 @@ public struct ItemOverview: Equatable {
         }
         return ItemOverview(title: ItemLabel.text(item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
                             delegations: delegations, authScheme: item.authScheme == nil ? "인증 방식 없음" : "인증 방식 있음",
-                            tunnel: tunnel, deletion: deletion)
+                            tunnel: tunnel, passwordsApp: item.inPasswordsApp ? "있음 · 계정 · 암호를 바꾸면 알림" : nil, deletion: deletion)
     }
 }
 
@@ -523,6 +525,8 @@ public enum InputDecision: Equatable {
     case type
     case noTarget
     case frontAppChanged
+    /// Tab 뒤에도 커서가 같은 입력란에 있어 치다가 멈췄다 (#1509). decide 가 아니라 타이핑 결과에서 온다.
+    case focusStuck
 
     public static func decide(remembered: AppIdentity?, current: AppIdentity?, own: AppIdentity) -> InputDecision {
         guard let remembered else { return .noTarget }
@@ -538,6 +542,8 @@ public enum InputDecision: Equatable {
             return ("입력하지 않았습니다.", "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
         case .frontAppChanged:
             return ("입력하지 않았습니다.", "앞에 있는 앱이 단축키를 누를 때와 다릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+        case .focusStuck:
+            return ("입력을 멈췄습니다.", "Tab 을 눌러도 커서가 다음 입력란으로 가지 않습니다. 그 앱을 닫았다가 다시 열고 \(hotKey) 부터 다시 해 주세요. 그래도 같으면 나머지 필드는 조회 화면의 「복사」로 넣어 주세요.")
         }
     }
 }

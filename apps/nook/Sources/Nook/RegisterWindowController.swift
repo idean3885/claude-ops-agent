@@ -40,8 +40,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let originals: RemainingOriginals
     /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 참조로 바꾸기 · 인증 방식 저장에 쓴다.
     private let confirmTouchID: (String) throws -> Void
-    /// 저장한 뒤 부른다. 앱은 목록을 새로 읽고 조회 화면을 다시 연다.
-    var onSaved: ((UUID) -> Void)?
+    /// 저장한 뒤 부른다. 앱은 목록을 새로 읽고 조회 화면을 다시 열고, 암호 앱 안내가 있으면 보인다 (#1509).
+    var onSaved: ((UUID, PasswordsAppNotice?) -> Void)?
     /// 항목 편집을 저장하지 않고 닫으면 부른다(그 항목 id). 하위 진입은 연 자리(조회 화면)로 돌아간다 (#1507 유저 플로우 4).
     var onCancelled: ((UUID) -> Void)?
     /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
@@ -249,9 +249,11 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private func commit(_ draft: ItemDraft, references: [ReferenceCandidate]) -> Bool {
         let item = draft.item
         let host = item.destination.webHost
+        var notice: PasswordsAppNotice?
         do {
             // 줄을 지워 그 항목만 쓰던 값의 마지막 참조가 사라지면 그 「항목 › 필드」를 보이고 확인받는다. 거절이면 쓰지 않는다 (#1507).
             try vault.update { contents in
+                let before = contents
                 let applied = try contents.applyConfirmingRemoval({ next in
                     try next.save(draft)
                     for candidate in references {
@@ -259,6 +261,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
                     }
                 }, confirm: { names in ValueRemovalConfirm.ask(ValueRemovalNotice.lastReference(names)) })
                 guard applied else { throw NotConfirmed() }
+                notice = PasswordsAppNotice.make(before: before, after: contents)
             }
             AppLog.result("save", host: host, code: "ok")
         } catch is NotConfirmed {
@@ -269,7 +272,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             let code = LogCode(error: error)
             AppLog.result("save", host: host, code: code)
             bringToFront()
-            warn("저장하지 못했습니다.", detail: code.text)
+            warn("저장하지 못했습니다.", detail: Self.reason(error, unknown: code.text))
             return false
         }
         // 「원본 남음」은 금고에서 다시 읽은 항목에 같은 바이트가 있는 파일 키만 적는다. 금고에 없는 키의 원본을 지우자고 하면 키를 잃는다.
@@ -283,7 +286,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         model.form = .new
         returnItemID = nil
         window?.close()
-        onSaved?(item.id)
+        onSaved?(item.id, notice)
         return true
     }
 
@@ -321,7 +324,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    private static func reason(_ error: Error) -> String {
+    private static func reason(_ error: Error, unknown: String = "알 수 없는 오류") -> String {
         switch error {
         case let rejection as VaultItem.Rejection:
             switch rejection {
@@ -353,7 +356,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .invalidPrefix: return "헤더 접두는 헤더 자리에만, 줄바꿈 없이 넣습니다."
             }
         default:
-            return "알 수 없는 오류"
+            return unknown
         }
     }
 }
@@ -430,6 +433,10 @@ private struct RegisterView: View {
             }
             .labelsHidden()
             .help("에이전트 요청에 쓸 어댑터입니다. 등록한 프로그램은 설정 › 어댑터에서 더합니다")
+        }
+        if model.form.offersPasswordsApp {
+            Toggle("암호 앱에도 있음 (모바일용)", isOn: $model.form.inPasswordsApp)
+                .help("Nook 은 macOS 암호 앱을 읽거나 고치지 못합니다. 켜 두면 계정 · 암호를 바꿀 때 암호 앱도 고치라고 알립니다")
         }
     }
 

@@ -39,6 +39,8 @@ public struct RegisterForm: Equatable {
     public var adapter: AdapterKind?
     /// 터널 너머 API (#1485). nil 이면 터널이 없다.
     public var tunnel: TunnelDraft?
+    /// 「암호 앱에도 있음」 (#1509). 암호 필드가 없으면 저장할 때 끈다(offersPasswordsApp).
+    public var inPasswordsApp = false
     /// 수정으로 열 때 금고 값마다 그 값을 가리키는 「항목 › 필드」(이 항목 포함, #1507). 다른 곳도 가리키는 값을 바꾸면 함께 바뀌는 곳을 보인다.
     private var valueUsers: [UUID: [String]]
     /// 수정으로 열 때의 항목 경로(「환경/이름」). 줄이 가리키던 자기 자리 「항목 › 필드」를 함께 바뀌는 곳에서 뺄 때 쓴다.
@@ -199,6 +201,7 @@ public struct RegisterForm: Equatable {
         form.loadedAuthScheme = item.authScheme
         form.adapter = item.adapter
         form.tunnel = item.tunnel.map(TunnelDraft.init)
+        form.inPasswordsApp = item.inPasswordsApp
         form.loadedReference = item.reference
         for valueID in Set(item.fields.map(\.valueID)) {
             form.valueUsers[valueID] = ValuePath.all(ofValue: valueID, in: contents)
@@ -245,7 +248,8 @@ public struct RegisterForm: Equatable {
                              name: name.trimmingCharacters(in: .whitespaces), destination: destination,
                              fields: named, inputOrder: completedInputOrder(named), allowedCommands: commands,
                              memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
-                             adapter: adapter, tunnel: try resolvedTunnel())
+                             adapter: adapter, tunnel: try resolvedTunnel(),
+                             inPasswordsApp: inPasswordsApp && offersPasswordsApp)
         try item.validate()
         return ItemDraft(item: item, values: values)
     }
@@ -315,6 +319,11 @@ public struct RegisterForm: Equatable {
         let trimmed = row.name.trimmingCharacters(in: .whitespaces)
         return row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret,
                                                name: trimmed.isEmpty ? Self.placeholderName(at: index) : trimmed)
+    }
+
+    /// 「암호 앱에도 있음」을 보일 항목: 암호 필드가 있다. 시스템 암호 앱은 웹사이트 · 계정 · 암호를 담는다 (#1509).
+    public var offersPasswordsApp: Bool {
+        fields.indices.contains { purpose(at: $0) == .password }
     }
 
     /// 텍스트 줄이 고를 수 있는 용도. 파일 키는 파일을 고른 줄만이다.

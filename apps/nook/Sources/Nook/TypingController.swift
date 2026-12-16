@@ -94,8 +94,10 @@ final class TypingController {
         port.deliver(prepared.plan, context: DeliveryContext(fields: prepared.fields), tunnel: nil, output: { _, _ in }) { result in
             switch result {
             case .success(let outcome):
-                AppLog.result("type", host: host, code: LogCode(KeyTyper.Outcome(exitCode: outcome.exitCode)))
+                let typed = KeyTyper.Outcome(exitCode: outcome.exitCode)
+                AppLog.result("type", host: host, code: LogCode(typed))
                 if outcome.exitCode == 0 { self.onTyped?() }
+                if typed == .focusStuck { self.onRefused?(.focusStuck) }
             case .failure(let rejection):
                 AppLog.result("type", host: host, code: Self.logCode(rejection))
             }
