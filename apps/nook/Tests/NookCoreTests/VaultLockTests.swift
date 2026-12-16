@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// 금고 잠금 (ADR-0053 「흐름」 처음 설정 · 잠금 해제 · 지문 변경 · 새 기기 복원).
+/// 금고 잠금 (DESIGN.md 「흐름」 처음 설정 · 잠금 해제 · 지문 변경 · 새 기기 복원).
 final class VaultLockTests: XCTestCase {
     private var directory: URL!
     private var url: URL!

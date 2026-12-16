@@ -6,7 +6,7 @@ import SwiftUI
 /// 사람이 확인(값 삭제 확인 · Touch ID)을 거절했다. 금고 쓰기(VaultFile.update) 안에서 던져 아무것도 쓰지 않는다.
 struct NotConfirmed: Error {}
 
-/// 값이 함께 지워질 때의 확인 (ADR-0053 「흐름」 삭제 · 복구, #1507). 문구는 「항목 › 필드」만 담는다(ValueRemovalNotice).
+/// 값이 함께 지워질 때의 확인 (DESIGN.md 「흐름」 삭제 · 복구, #1507). 문구는 「항목 › 필드」만 담는다(ValueRemovalNotice).
 /// 금고 쓰기 안에서 묻고, 거절이면 부르는 쪽이 NotConfirmed 를 던진다.
 enum ValueRemovalConfirm {
     static func ask(_ detail: String) -> Bool {
@@ -33,14 +33,19 @@ final class ReferenceModel: ObservableObject {
     @Published var fields: [UUID: [ReferenceFieldChoice]] = [:]
     /// 필드가 생길 항목(이름이 겹칠 때 번호를 붙이려고 필드 이름을 본다).
     var target: VaultItem?
+
+    func label(of itemID: UUID?) -> String {
+        items.first { $0.id == itemID }?.label ?? ""
+    }
 }
 
-/// 참조 추가 윈도우 (ADR-0053 「흐름」 값 참조, #1507). 항목 목록 열 → 그 항목의 필드 열이 사람이 고를 때마다 오른쪽에 펼쳐진다
+/// 참조 추가 윈도우 (DESIGN.md 「흐름」 값 참조, #1507). 항목 목록 열 → 그 항목의 필드 열이 사람이 고를 때마다 오른쪽에 펼쳐진다
 /// (Miller columns). 화면을 넘기지 않고 옆으로 늘어나, 지나온 선택이 왼쪽에 그대로 보인다.
-/// 「저장」은 Touch ID 를 받은 뒤 필드 하나를 더한다. 윈도우를 닫으면 아무것도 저장하지 않는다.
+/// 필드를 체크할 때마다 붙는 곳 열에 줄이 쌓이고, 「저장」은 Touch ID 를 한 번 받은 뒤 쌓인 줄을 모두 더한다 (#1512). 윈도우를 닫으면 아무것도 저장하지 않는다.
 final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile
     private let model = ReferenceModel()
+    private let toast = ToastState()
     private let confirmTouchID: (String) throws -> Void
     private var columnWatch: AnyCancellable?
     /// 저장한 뒤 부른다(그 항목 id). 앱은 목록을 새로 읽고 조회 화면을 연다.
@@ -57,9 +62,10 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let view = ReferenceView(model: model,
+                                 toggle: { [weak self] in self?.toggle($0) },
                                  cancel: { [weak self] in self?.window?.close() },
                                  save: { [weak self] in self?.save() })
-        window.contentView = NSHostingView(rootView: view)
+        window.contentView = NSHostingView(rootView: view.toast(toast))
         window.delegate = self
         // 열이 펼쳐질 때마다 윈도우 폭을 맞춘다. 왼쪽 위 모서리는 그대로 둬 지나온 열이 움직이지 않는다.
         columnWatch = model.$board.map(\.columns).removeDuplicates().sink { [weak self] _ in
@@ -78,6 +84,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         model.items = sources.map { ReferenceModel.ItemChoice(id: $0.id, label: ItemLabel.text($0)) }
         model.fields = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, contents.referenceFields(of: $0.id, for: itemID)) })
         model.board = ReferenceBoard(itemID: itemID)
+        toast.show(nil)
         window?.title = "참조 추가: \(target.map(ItemLabel.text) ?? "")"
         fitToColumns()
         if window?.isVisible != true { window?.center() }
@@ -114,22 +121,32 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// 「저장」: Touch ID → 이 항목에 같은 값을 가리키는 필드를 더한다. 필드를 더할 뿐이라 지워지는 값은 없다.
+    /// 필드 열의 체크를 바꾼다. 이 항목에 이미 있는 값이면 막지 않고 토스트로 알린다(줄은 늘지 않는다).
+    private func toggle(_ field: ReferenceFieldChoice) {
+        guard let duplicate = model.board.toggleField(field, in: model.target), let target = model.target else { return }
+        toast.show(ExistingValueNotice.duplicate(ValuePath.of(target, field: duplicate)))
+    }
+
+    /// 「저장」: Touch ID 한 번 → 이 항목에 쌓인 줄마다 같은 값을 가리키는 필드를 더한다. 하나라도 저장할 수 없으면 모두 저장하지 않는다.
+    /// 필드를 더할 뿐이라 지워지는 값은 없다.
     private func save() {
-        guard let addition = model.board.addition() else { return }
-        let source = model.items.first { $0.id == addition.sourceItemID }?.label ?? ""
+        let additions = model.board.additions()
+        guard !additions.isEmpty else { return }
+        let sources = additions.map { addition in
+            "\(model.label(of: addition.sourceItemID)) › \(addition.sourceFieldName)"
+        }
         let target = model.target.map(ItemLabel.text) ?? ""
         do {
-            try confirmTouchID("참조 추가: \(source) › \(addition.sourceFieldName) → \(target)")
+            try confirmTouchID("참조 추가: \(ValuePath.summary(sources)) → \(target)")
         } catch {
-            // Touch ID 를 취소하면 저장하지 않고 닫는다. 닫히면 연 조회 화면으로 돌아간다 (ADR-0053 유저 플로우 3).
+            // Touch ID 를 취소하면 저장하지 않고 닫는다. 닫히면 연 조회 화면으로 돌아간다 (DESIGN.md 유저 플로우 3).
             AppLog.result("reference-add", host: nil, code: "not-confirmed")
             window?.close()
             return
         }
         bringToFront()
         do {
-            try vault.update { try $0.addReference(addition) }
+            try vault.update { try $0.addReferences(additions) }
             AppLog.result("reference-add", host: nil, code: "ok")
         } catch {
             AppLog.result("reference-add", host: nil, code: LogCode(error: error))
@@ -138,7 +155,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         }
         returnItemID = nil
         window?.close()
-        onSaved?(addition.itemID)
+        onSaved?(model.board.itemID)
     }
 
     private func warn(_ message: String, detail: String) {
@@ -166,6 +183,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
 
 private struct ReferenceView: View {
     @ObservedObject var model: ReferenceModel
+    let toggle: (ReferenceFieldChoice) -> Void
     let cancel: () -> Void
     let save: () -> Void
 
@@ -175,7 +193,7 @@ private struct ReferenceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.section) {
             // 무엇을 하는 화면인지: 가져오는 쪽 → 붙는 쪽 (#1507). 붙는 곳이 제목에만 있으면 결과를 예상할 수 없었다.
-            Text("「\(targetLabel)」에 다른 항목의 필드를 가져옵니다. 가져올 항목 → 필드를 선택하면 오른쪽 붙는 곳에 미리 보입니다")
+            Text("「\(targetLabel)」에 다른 항목의 필드를 가져옵니다. 가져올 항목 → 필드를 체크하면 오른쪽 붙는 곳에 쌓입니다")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: Space.section) {
@@ -213,12 +231,14 @@ private struct ReferenceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.tight) {
                 ForEach(model.items) { item in
-                    selectableRow(selected: model.board.sourceItemID == item.id, enabled: true, help: item.label,
+                    selectableRow(selected: model.board.sourceItemID == item.id, help: item.label,
                                   action: { model.board.selectItem(item.id) }) {
                         Text(item.label)
                             .textStyle(.emphasis)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        Spacer()
+                        if model.board.sourceItemID == item.id { Image(systemName: "chevron.right") }
                     }
                 }
             }
@@ -239,7 +259,7 @@ private struct ReferenceView: View {
     @ViewBuilder
     private var fieldsColumn: some View {
         let sourceID = model.board.sourceItemID
-        SectionTitle("가져올 필드 · " + (model.items.first { $0.id == sourceID }?.label ?? ""))
+        SectionTitle("가져올 필드 · " + model.label(of: sourceID))
         ScrollView {
             VStack(alignment: .leading, spacing: Space.tight) {
                 ForEach(sourceID.flatMap { model.fields[$0] } ?? []) { field in
@@ -247,7 +267,7 @@ private struct ReferenceView: View {
                 }
             }
         }
-        Text("필드를 선택하면 붙는 곳에 새 줄로 미리 보입니다")
+        Text("여러 개를 체크할 수 있고, 다른 항목으로 옮겨도 담은 줄은 남습니다")
             .textStyle(.fine)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -271,31 +291,13 @@ private struct ReferenceView: View {
                     }
                     .padding(Space.tight)
                 }
-                if let source = model.board.sourceField {
-                    // 새로 붙을 줄. 저장하기 전에 결과를 보인다.
-                    HStack(spacing: Space.row) {
-                        Image(systemName: "plus")
-                        Text(model.board.fieldName.isEmpty ? source.name : model.board.fieldName)
-                            .textStyle(.emphasis)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("← " + (model.items.first { $0.id == model.board.sourceItemID }?.label ?? ""))
-                            .textStyle(.note)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                    }
-                    .padding(Space.tight)
-                    .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous)
-                        .fill(Palette.selectedFill))
+                // 새로 붙을 줄. 저장하기 전에 결과를 보이고 그 자리에서 고친다.
+                ForEach(model.board.rows) { row in
+                    addedRow(row)
                 }
             }
         }
-        if model.board.sourceField != nil {
-            LabeledField("필드 이름") {
-                TextField(model.board.sourceField?.name ?? "", text: $model.board.fieldName)
-            }
-            purposeRow
+        if !model.board.rows.isEmpty {
             Text("같은 값을 가리키는 필드가 생깁니다. 어느 항목에서 값을 바꿔도 가리키는 모든 필드에 반영됩니다")
                 .textStyle(.fine)
                 .fixedSize(horizontal: false, vertical: true)
@@ -304,64 +306,82 @@ private struct ReferenceView: View {
             Spacer()
             Button("저장", action: save)
                 .buttonKind(.primary)
-                .disabled(model.board.addition() == nil)
-                .help("Touch ID 를 받은 뒤 이 항목에 필드를 더합니다")
+                .disabled(model.board.additions().isEmpty)
+                .help("Touch ID 를 한 번 받은 뒤 쌓인 줄을 모두 이 항목에 더합니다")
         }
     }
 
-    /// 필드 한 줄: 이름 · 용도. 이 항목이 이미 가리키는 값의 필드는 고를 수 없다.
+    /// 필드 한 줄: 체크 · 이름 · 용도. 이 항목이 이미 가리키는 값도 누를 수 있고, 누르면 토스트로 알린다.
     private func fieldRow(_ field: ReferenceFieldChoice) -> some View {
-        selectableRow(selected: model.board.sourceField?.name == field.name, enabled: !field.alreadyReferenced,
-                      help: field.alreadyReferenced ? "이 항목에 이 값을 가리키는 필드가 이미 있습니다" : field.name,
-                      action: { model.board.selectField(field, in: model.target) }) {
+        let checked = model.board.isChecked(field)
+        return selectableRow(selected: checked, help: field.name, action: { toggle(field) }) {
+            Image(systemName: checked ? "checkmark.square.fill" : "square")
             Text(field.name)
                 .textStyle(.emphasis)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Text(field.purpose.label)
                 .textStyle(.note)
-            if field.alreadyReferenced {
+            Spacer()
+            if field.existingFieldName != nil {
                 Text("이미 참조함")
                     .textStyle(.fine)
             }
         }
+        .accessibilityAddTraits(checked ? .isSelected : [])
+    }
+
+    /// 쌓인 한 줄: 필드 이름 · 빼기, 아래에 가져온 곳 · 용도.
+    private func addedRow(_ row: ReferenceRow) -> some View {
+        VStack(alignment: .leading, spacing: Space.tight) {
+            HStack(spacing: Space.row) {
+                Image(systemName: "plus")
+                TextField(row.source.name, text: Binding(get: { row.fieldName }, set: { model.board.setFieldName($0, of: row.id) }))
+                IconButton("xmark", help: "이 줄을 뺍니다") { model.board.removeRow(row.id) }
+            }
+            HStack(spacing: Space.row) {
+                Text("← \(model.label(of: row.sourceItemID)) › \(row.source.name)")
+                    .textStyle(.note)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                purposePicker(row)
+            }
+        }
+        .padding(Space.tight)
+        .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous)
+            .fill(Palette.selectedFill))
     }
 
     /// 새 필드의 용도. 파일 키는 파일 키로만 가리킨다.
     @ViewBuilder
-    private var purposeRow: some View {
-        LabeledField("용도") {
-            if model.board.purpose == .fileKey {
-                Text(Purpose.fileKey.label)
-                    .textStyle(.note)
-            } else {
-                Picker("", selection: Binding(get: { model.board.purpose }, set: { model.board.setPurpose($0) })) {
-                    ForEach(RegisterForm.textPurposes, id: \.self) { purpose in
-                        Text(purpose.label).tag(purpose)
-                    }
+    private func purposePicker(_ row: ReferenceRow) -> some View {
+        if row.source.isFile {
+            Text(Purpose.fileKey.label)
+                .textStyle(.note)
+        } else {
+            Picker("", selection: Binding(get: { row.purpose }, set: { model.board.setPurpose($0, of: row.id) })) {
+                ForEach(RegisterForm.textPurposes, id: \.self) { purpose in
+                    Text(purpose.label).tag(purpose)
                 }
-                .labelsHidden()
-                .help("용도: 인증 방식과 어댑터가 이 값을 대상의 어디에 넣을지 정합니다")
             }
+            .labelsHidden()
+            .frame(width: Column.purpose)
+            .help("용도: 인증 방식과 어댑터가 이 값을 대상의 어디에 넣을지 정합니다")
         }
     }
 
-    /// 열 안의 고를 수 있는 한 줄.
-    private func selectableRow<Label: View>(selected: Bool, enabled: Bool, help: String, action: @escaping () -> Void,
+    /// 열 안의 누를 수 있는 한 줄.
+    private func selectableRow<Label: View>(selected: Bool, help: String, action: @escaping () -> Void,
                                             @ViewBuilder label: () -> Label) -> some View {
         Button(action: action) {
-            HStack(spacing: Space.row) {
-                label()
-                Spacer()
-                if selected { Image(systemName: "chevron.right") }
-            }
-            .padding(Space.tight)
-            .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous)
-                .fill(selected ? Palette.selectedFill : Color.clear))
+            HStack(spacing: Space.row) { label() }
+                .padding(Space.tight)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous)
+                    .fill(selected ? Palette.selectedFill : Color.clear))
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
         .help(help)
     }
 }

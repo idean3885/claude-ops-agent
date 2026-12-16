@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-/// 어댑터 등록표의 한 줄 (ADR-0053 「도메인」 어댑터 등록표, 「흐름」 어댑터 등록, #1485).
+/// 어댑터 등록표의 한 줄 (ADR-0053 「도메인」 어댑터 등록표, DESIGN.md 「흐름」 어댑터 등록, #1485).
 /// 어댑터마다 식별자 · 표시 이름 · 실행 파일 고정값을 둔다. 앱에 든 어댑터와 사람이 등록한 프로그램의 차이는 고정 수단 하나뿐이다.
 public struct AdapterRegistration: Codable, Equatable {
     public let kind: AdapterKind
@@ -120,7 +120,7 @@ extension VaultContents {
         case unknownProgram
     }
 
-    /// 사람이 고른 실행 파일을 등록한다 (ADR-0053 「흐름」 어댑터 등록). approve 는 Touch ID 확인이고, 거절이면 등록하지 않는다.
+    /// 사람이 고른 실행 파일을 등록한다 (DESIGN.md 「흐름」 어댑터 등록). approve 는 Touch ID 확인이고, 거절이면 등록하지 않는다.
     @discardableResult
     public mutating func registerProgram(kind: AdapterKind, displayName: String, path: String, actions: [RegisteredAction],
                                          verifier: ExecutableVerifying, approve: (String) -> Bool) throws -> AdapterRegistration {

@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// 키체인 이관 (ADR-0053 「흐름」 이관, #1469). 키체인 대신 메모리 안 원천으로 묶기 · 건너뛰기 · 개수 대조를 본다.
+/// 키체인 이관 (DESIGN.md 「흐름」 이관, #1469). 키체인 대신 메모리 안 원천으로 묶기 · 건너뛰기 · 개수 대조를 본다.
 final class KeychainImportTests: XCTestCase {
     private var directory: URL!
     private var url: URL!

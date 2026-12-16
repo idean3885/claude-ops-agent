@@ -29,7 +29,7 @@ final class RegisterModel: ObservableObject {
 
 /// 등록 · 편집 윈도우. 팝오버와 같은 카드 구성으로 그린다 (#1426, #1466, #1485).
 /// 회전도 여기서 한다: 필드마다 「생성」으로 새 값을 넣고 저장이 확정이다 (#1472).
-/// 저장할 때 같은 값이 금고에 있으면 「참조로 바꿀까요」를 묻고 Touch ID 를 받아 참조로 바꾼다. 인증 방식을 새로 넣거나 바꿨으면
+/// 저장할 때 같은 값을 다른 항목이 쓰고 있으면 묻지 않고 그 값을 가리키고, 조회 화면의 토스트로 알린다 (#1512). 인증 방식을 새로 넣거나 바꿨으면
 /// 「이 인증 방식을 저장할까요」로 Touch ID 를 받는다. AI 위임의 쓰기는 켜는 순간 Touch ID 를 받는다.
 final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile
@@ -38,10 +38,10 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let rules: RuleSelection
     /// 저장할 때 고른 파일 키의 원본 경로를 「원본 남음」으로 적는다. 원본을 지울지는 nook run 이 처음 성공한 뒤 묻는다 (#1479).
     private let originals: RemainingOriginals
-    /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 참조로 바꾸기 · 인증 방식 저장에 쓴다.
+    /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 인증 방식 저장에 쓴다.
     private let confirmTouchID: (String) throws -> Void
-    /// 저장한 뒤 부른다. 앱은 목록을 새로 읽고 조회 화면을 다시 열고, 암호 앱 안내가 있으면 보인다 (#1509).
-    var onSaved: ((UUID, PasswordsAppNotice?) -> Void)?
+    /// 저장한 뒤 부른다(그 항목 id, 암호 앱 안내, 이미 있는 값의 토스트 문구). 앱은 목록을 새로 읽고 조회 화면을 다시 열어 알린다 (#1509, #1512).
+    var onSaved: ((UUID, PasswordsAppNotice?, String?) -> Void)?
     /// 항목 편집을 저장하지 않고 닫으면 부른다(그 항목 id). 하위 진입은 연 자리(조회 화면)로 돌아간다 (#1507 유저 플로우 4).
     var onCancelled: ((UUID) -> Void)?
     /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
@@ -184,7 +184,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// 저장: 항목 검사 → (인증 방식을 새로 넣거나 바꿨으면) Touch ID → (같은 값이 이미 있으면) 「참조로 바꿀까요」 → 금고에 쓴다.
+    /// 저장: 항목 검사 → (인증 방식을 새로 넣거나 바꿨으면) Touch ID → 금고에 쓴다.
     /// 저장 직후에는 원본을 지울지 묻지 않는다. 고른 파일의 원본 경로를 「원본 남음」으로 적고, 그 키로 nook run 이 처음 성공하면 묻는다 (#1479).
     private func save() {
         let draft: ItemDraft
@@ -204,76 +204,35 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             }
             bringToFront()
         }
-        let prompt: ReferencePrompt?
-        do {
-            prompt = ReferencePrompt.make(draft, in: try vault.load())
-        } catch {
-            let host = draft.item.destination.webHost
-            AppLog.result("save", host: host, code: LogCode(error: error))
-            warn("저장하지 못했습니다.", detail: LogCode(error: error).text)
-            return
-        }
-        guard let prompt else {
-            commit(draft, references: [])
-            return
-        }
-        askReference(prompt, itemName: draft.item.reference) { [weak self] candidates in
-            self?.commit(draft, references: candidates)
-        }
+        commit(draft)
     }
 
-    /// 「같은 값이 이미 있습니다. 참조로 바꿀까요」. 문구에는 필드 이름과 쓰는 곳만 있다. 바꾸려면 Touch ID 를 받는다.
-    private func askReference(_ prompt: ReferencePrompt, itemName: String, completion: @escaping ([ReferenceCandidate]) -> Void) {
-        guard let window else { return completion([]) }
-        let alert = NSAlert()
-        alert.messageText = ReferencePrompt.message
-        alert.informativeText = prompt.lines.joined(separator: "\n")
-            + "\n\n바꾸면 값을 복사하지 않고 그 값을 가리킵니다. 그 값을 바꾸면 쓰는 곳 모두에 반영됩니다. Touch ID 를 받습니다."
-        alert.addButton(withTitle: "참조로 바꾸기")
-        alert.addButton(withTitle: "그대로 저장")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            guard response == .alertFirstButtonReturn else { return completion([]) }
-            do {
-                try self.confirmTouchID("참조로 바꾸기: \(itemName)")
-                self.bringToFront()
-                completion(prompt.candidates)
-            } catch {
-                self.bringToFront()
-                completion([])
-            }
-        }
-    }
-
-    @discardableResult
-    private func commit(_ draft: ItemDraft, references: [ReferenceCandidate]) -> Bool {
+    private func commit(_ draft: ItemDraft) {
         let item = draft.item
         let host = item.destination.webHost
-        var notice: PasswordsAppNotice?
+        var passwordsApp: PasswordsAppNotice?
+        let referenced: [String]
         do {
             // 줄을 지워 그 항목만 쓰던 값의 마지막 참조가 사라지면 그 「항목 › 필드」를 보이고 확인받는다. 거절이면 쓰지 않는다 (#1507).
-            try vault.update { contents in
+            referenced = try vault.update { contents in
                 let before = contents
-                let applied = try contents.applyConfirmingRemoval({ next in
-                    try next.save(draft)
-                    for candidate in references {
-                        try next.useReference(itemID: item.id, fieldName: candidate.fieldName, valueID: candidate.valueID)
-                    }
-                }, confirm: { names in ValueRemovalConfirm.ask(ValueRemovalNotice.lastReference(names)) })
-                guard applied else { throw NotConfirmed() }
-                notice = PasswordsAppNotice.make(before: before, after: contents)
+                guard let paths = try contents.saveReferencingExisting(draft, confirm: { names in
+                    ValueRemovalConfirm.ask(ValueRemovalNotice.lastReference(names))
+                }) else { throw NotConfirmed() }
+                passwordsApp = PasswordsAppNotice.make(before: before, after: contents)
+                return paths
             }
             AppLog.result("save", host: host, code: "ok")
         } catch is NotConfirmed {
             AppLog.result("save", host: host, code: "not-confirmed")
             bringToFront()
-            return false
+            return
         } catch {
             let code = LogCode(error: error)
             AppLog.result("save", host: host, code: code)
             bringToFront()
             warn("저장하지 못했습니다.", detail: Self.reason(error, unknown: code.text))
-            return false
+            return
         }
         // 「원본 남음」은 금고에서 다시 읽은 항목에 같은 바이트가 있는 파일 키만 적는다. 금고에 없는 키의 원본을 지우자고 하면 키를 잃는다.
         if let contents = try? vault.load(), let stored = contents.item(id: item.id) {
@@ -286,8 +245,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         model.form = .new
         returnItemID = nil
         window?.close()
-        onSaved?(item.id, notice)
-        return true
+        onSaved?(item.id, passwordsApp, ExistingValueNotice.referenced(referenced))
     }
 
     /// 저장 없이 닫혔으면(취소 · 버리기 · 닫기 버튼) 연 조회 화면으로 돌아간다.

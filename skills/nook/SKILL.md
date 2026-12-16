@@ -22,7 +22,7 @@ requires:
 
 # 상단 바 암호 앱
 
-금고 파일에 둔 항목(웹 로그인 · 데스크톱 도구 자격 · 토큰 · PEM 같은 파일 키)을 단축키로 앞 앱에 타이핑하거나 에이전트 명령에 넣어 실행하는 macOS 앱이다. 항목은 환경 · 이름 · 목적지 · 키 · 입력 순서 · 메모를 가진다. 설계는 [ADR-0053](../../docs/adr/0053-vault-file-unlocked-by-fingerprint-only.md), 절차 원문은 [앱 README](../../apps/nook/README.md) 다.
+금고 파일에 둔 항목(웹 로그인 · 데스크톱 도구 자격 · 토큰 · PEM 같은 파일 키)을 단축키로 앞 앱에 타이핑하거나 에이전트 명령에 넣어 실행하는 macOS 앱이다. 항목은 환경 · 이름 · 목적지 · 키 · 입력 순서 · 메모를 가진다. 흐름은 [설계 문서](../../apps/nook/DESIGN.md), 결정과 근거는 [ADR-0053](../../docs/adr/0053-vault-file-unlocked-by-fingerprint-only.md), 절차 원문은 [앱 README](../../apps/nook/README.md) 다.
 
 진입하기 전에 `requires:` 를 확인한다. 미충족이면 [`bootstrap`](../bootstrap/SKILL.md) 의 미충족 보고를 내고 멈춘다.
 
@@ -53,7 +53,7 @@ requires:
 
 ## 에이전트가 자격 증명을 쓰는 법
 
-값을 읽는 길은 없다. 에이전트는 항목 · 동작만 요청하고, 앱이 항목의 어댑터로 대상에 자격 증명을 건넨다 (ADR-0053 「흐름」 에이전트 요청).
+값을 읽는 길은 없다. 에이전트는 항목 · 동작만 요청하고, 앱이 항목의 어댑터로 대상에 자격 증명을 건넨다 (DESIGN.md 「흐름」 에이전트 요청).
 
 ```bash
 nook list                                         # 항목마다 이름 · 메모 · 위임(값 없음)

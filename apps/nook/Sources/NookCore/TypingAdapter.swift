@@ -5,7 +5,7 @@ public protocol KeyTyping: AnyObject {
     func type(_ steps: [TypingStep]) -> Int32
 }
 
-/// 타이핑 어댑터 (ADR-0053 「도메인」 어댑터, 「흐름」 단축키 입력, #1485). NookCore 에는 입력 순서 → 타이핑 단계의 모양만 두고,
+/// 타이핑 어댑터 (ADR-0053 「도메인」 어댑터, DESIGN.md 「흐름」 단축키 입력, #1485). NookCore 에는 입력 순서 → 타이핑 단계의 모양만 두고,
 /// 실제 키 입력은 앱이 주입한다. 앞 앱 대조는 단축키 입력(앱)이 이 어댑터를 부르기 전에 한다.
 ///   type               입력 순서대로 필드 · Tab · Enter
 ///   type-field <이름>  필드 하나

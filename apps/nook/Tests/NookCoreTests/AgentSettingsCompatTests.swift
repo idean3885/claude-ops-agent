@@ -89,10 +89,6 @@ final class AgentSettingsCompatTests: XCTestCase {
         XCTAssertEqual(server.delegation(for: .ssh), Delegation(read: false))
         XCTAssertEqual(web.delegation(for: .ssh), .default)
         XCTAssertEqual(Rotation.pending(contents, itemID: web.id), PendingSecret(valueID: web.fields[1].valueID, value: fixtureValue(3)))
-
-        // 같은 내용은 참조 후보로만 알린다. 합칠지는 사람이 정한다.
-        let candidates = contents.referenceCandidates(for: ItemDraft(item: web))
-        XCTAssertEqual(Set(candidates.map(\.fieldName)), ["아이디", "암호"])
     }
 
     // 이전 앱이 봉인한 금고 파일도 그대로 열린다.

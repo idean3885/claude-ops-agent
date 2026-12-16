@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 단축키 입력 · 조회 화면 복사 (ADR-0053 「흐름」 단축키 입력, #1507).
+/// 단축키 입력 · 조회 화면 복사 (DESIGN.md 「흐름」 단축키 입력, #1507).
 /// 단축키는 관리 윈도우를 열고 앞 앱을 기억한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
 /// 실패 메시지에 값을 싣지 않는다: 값은 비교 대상에 넣지 않는다.
 final class ItemInputTests: XCTestCase {

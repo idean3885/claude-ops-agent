@@ -14,6 +14,7 @@ final class ItemViewModel: ObservableObject {
 /// 텍스트 필드 줄의 「복사」는 항목 id 와 필드 이름만 넘긴다. 값은 AppDelegate 가 금고에서 읽어 클립보드 입구로 넘긴다 (#1507).
 final class ItemViewWindowController: NSWindowController {
     private let model = ItemViewModel()
+    private let toast = ToastState()
 
     init(edit: @escaping (UUID) -> Void, addReference: @escaping (UUID) -> Void, copy: @escaping (UUID, String) -> Void) {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -29,12 +30,13 @@ final class ItemViewWindowController: NSWindowController {
             guard let id = self?.model.itemID else { return }
             copy(id, fieldName)
         })
-        window.contentView = NSHostingView(rootView: view)
+        window.contentView = NSHostingView(rootView: view.toast(toast))
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func present(_ item: VaultItem, in contents: VaultContents) {
+    /// notice 는 편집 저장이 이미 있는 값을 가리켰을 때의 토스트 문구다 (#1512).
+    func present(_ item: VaultItem, in contents: VaultContents, notice: String? = nil) {
         model.itemID = item.id
         model.overview = ItemOverview.make(item, in: contents, at: Date())
         window?.title = model.overview?.title ?? "항목"
@@ -46,7 +48,11 @@ final class ItemViewWindowController: NSWindowController {
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        toast.show(notice)
     }
+
+    /// 열린 조회 화면에 토스트를 띄운다.
+    func notify(_ notice: String?) { toast.show(notice) }
 
     /// 편집 화면을 열면 조회 화면은 닫는다. 저장 뒤에는 다시 연다.
     func dismiss() {

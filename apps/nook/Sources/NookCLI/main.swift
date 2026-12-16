@@ -1,7 +1,7 @@
 import Foundation
 import NookCore
 
-// 에이전트용 명령줄 도구 nook (ADR-0053 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485).
+// 에이전트용 명령줄 도구 nook (DESIGN.md 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485).
 // 값을 받지 않는다. 앱에 XPC 로 항목 · 동작만 요청하고, 앱이 어댑터로 대상에 건네 가린 출력만 흘려보낸다.
 //   nook show <항목>
 //   nook connect [--auth-scheme <json>] [--body] <항목> <동작> [인자...]

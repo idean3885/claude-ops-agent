@@ -117,7 +117,7 @@ public protocol CredentialAdapter: AnyObject {
                  completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle
 }
 
-/// 터널을 여는 어댑터 (ADR-0053 「흐름」 에이전트 요청: 터널 너머 API). 연 동안 127.0.0.1 의 로컬 포트가 원격 대상으로 이어진다.
+/// 터널을 여는 어댑터 (DESIGN.md 「흐름」 에이전트 요청: 터널 너머 API). 연 동안 127.0.0.1 의 로컬 포트가 원격 대상으로 이어진다.
 public protocol TunnelProviding: AnyObject {
     func openTunnel(fields: [ResolvedField], remoteHost: String, remotePort: Int, workingDirectory: String) throws -> OpenTunnel
 }

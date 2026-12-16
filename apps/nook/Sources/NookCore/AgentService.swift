@@ -60,7 +60,7 @@ public protocol AgentEvents: AnyObject {
     func preconditionFailed(_ entry: UsageEntry, reason: String)
 }
 
-/// 에이전트 요청 처리 (ADR-0053 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485). 판정 · 조립 자리다.
+/// 에이전트 요청 처리 (DESIGN.md 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485). 판정 · 조립 자리다.
 ///
 /// show · connect (#1485): 자격 증명 전달 포트에만 의존하고 개별 어댑터를 알지 않는다.
 /// connect 순서: 항목을 찾는다(삭제 예정은 없는 항목) → 항목이 정한 어댑터로 포트에 계획을 받는다(등록표 · 실행 파일 고정 확인 ·
@@ -498,7 +498,7 @@ public final class AgentService {
     }
 
     /// 항목 찾기: 「환경/이름」이 맞는 항목, 없으면 이름이 같은 항목이 하나뿐일 때 그 항목.
-    /// 삭제 예정 항목은 없는 항목이다(ADR-0053 「흐름」 에이전트 요청, #1485).
+    /// 삭제 예정 항목은 없는 항목이다(DESIGN.md 「흐름」 에이전트 요청, #1485).
     static func find(_ reference: String, in contents: VaultContents) throws -> VaultItem {
         let visible = contents.visibleItems
         let byReference = visible.filter { $0.reference == reference }

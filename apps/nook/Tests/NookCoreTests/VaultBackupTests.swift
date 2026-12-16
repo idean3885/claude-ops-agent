@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 백업 (ADR-0053 「흐름」 백업, #1473): 금고 파일이 바뀔 때마다 백업 폴더에 같은 암호문 사본을 둔다.
+/// 백업 (DESIGN.md 「흐름」 백업, #1473): 금고 파일이 바뀔 때마다 백업 폴더에 같은 암호문 사본을 둔다.
 /// 백업은 기본 폴더로 켜지고 사본 이름은 앱이 정한다.
 final class VaultBackupTests: XCTestCase {
     private var directory: URL!

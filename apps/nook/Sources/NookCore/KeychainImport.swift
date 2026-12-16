@@ -1,6 +1,6 @@
 import Foundation
 
-/// 키체인에서 값을 읽는 자리 (ADR-0053 「흐름」 이관, #1469). 앱이 직접 읽고 에이전트를 거치지 않는다.
+/// 키체인에서 값을 읽는 자리 (DESIGN.md 「흐름」 이관, #1469). 앱이 직접 읽고 에이전트를 거치지 않는다.
 /// 키 이름(계정 속성) 목록은 값을 복호화하지 않아 대화상자가 뜨지 않는다. 값은 사람이 「옮기기」를 누른 뒤에만 읽는다.
 public protocol KeychainItemSource {
     /// 서비스의 키 이름 목록. 값은 읽지 않는다.
@@ -126,7 +126,7 @@ public struct ImportResult: Equatable {
     }
 }
 
-/// 이관 (ADR-0053 「흐름」 이관, #1469). 계획은 키 이름만으로 세우고, 실행은 값을 읽어 금고에 한 번 저장한다.
+/// 이관 (DESIGN.md 「흐름」 이관, #1469). 계획은 키 이름만으로 세우고, 실행은 값을 읽어 금고에 한 번 저장한다.
 public enum KeychainImport {
     /// ADR-0051 앱이 항목을 둔 서비스. 회전 보류는 뒤에 `.pending` 을 붙인 서비스다.
     public static let previousAppService = "ops-agent.menubar-passwords"

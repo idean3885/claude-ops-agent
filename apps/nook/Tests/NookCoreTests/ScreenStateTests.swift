@@ -6,7 +6,7 @@ import XCTest
 final class ScreenStateTests: XCTestCase {
     private let clock = TestClock()
 
-    // MARK: 삭제 · 복구 (ADR-0053 「흐름」 삭제 · 복구)
+    // MARK: 삭제 · 복구 (DESIGN.md 「흐름」 삭제 · 복구)
 
     // 상황: 사람이 목록 줄의 「삭제」를 누르고, 습관대로 같은 자리를 한 번 더 누른다.
     // 기대: 첫 클릭 뒤 그 자리는 「복구」가 되고, 두 번째 클릭은 복구라 다시 「삭제」로 돌아온다.
@@ -161,36 +161,19 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertEqual(try form.build().item.delegation(for: .api), Delegation(read: false, writeUntil: nil))
     }
 
-    // MARK: 값 참조 (ADR-0053 「흐름」 값 참조)
-
-    // 상황: 금고에 같은 암호를 쓰는 항목이 있고, 사람이 새 항목에 같은 값을 넣어 저장하려 한다.
-    // 기대: 「참조로 바꿀까요」 후보가 나오고, 문구에는 필드 이름과 같은 값을 가리키는 「항목 › 필드」만 있고 값은 없다.
-    // 문구에 값이 있으면 화면에 비밀이 나온다.
-    func test_참조_후보_문구에는_항목_필드_경로만_있고_값이_없다() throws {
-        let existing = try webItem(name: "기존", password: fixtureValue(5))
-        let contents = try vaultContents(existing)
-        var form = RegisterForm.new
-        form.name = "새 항목"
-        form.fields[0].name = "암호"
-        form.fields[0].value = fixtureValue(5)
-        let prompt = try XCTUnwrap(ReferencePrompt.make(try form.build(), in: contents))
-
-        XCTAssertEqual(prompt.candidates.count, 1)
-        XCTAssertEqual(prompt.candidates[0].usedBy, [existing.item.id])
-        let shown = ([ReferencePrompt.message] + prompt.lines).joined(separator: "\n")
-        XCTAssertFalse(shown.contains(fixtureValue(5)), "참조 후보 문구에 값이 있다")
-        XCTAssertTrue(prompt.lines == ["필드 「암호」: 같은 값이 이미 있습니다: dev/기존 › 암호"], "같은 값 안내가 「항목 › 필드」가 아니다")
-    }
+    // MARK: 값 참조 (DESIGN.md 「흐름」 값 참조)
 
     // 상황: 수정 화면을 열어 값을 건드리지 않고 메모만 고쳐 저장한다(금고에 같은 내용 값이 따로 있다).
-    // 기대: 묻지 않는다. 이번에 넣지 않은 값까지 물으면 저장할 때마다 같은 질문이 뜬다.
-    func test_그대로_둔_값은_참조로_바꿀지_묻지_않는다() throws {
+    // 기대: 참조가 바뀌지 않고 알릴 것도 없다. 넣지 않은 값까지 옮기면 메모를 고쳤는데 다른 항목과 함께 회전되는 값이 된다.
+    func test_그대로_둔_값은_참조로_바꾸지_않는다() throws {
         let first = try webItem(name: "A", password: fixtureValue(5))
         let second = try webItem(name: "B", password: fixtureValue(5))
-        let contents = try vaultContents(first, second)
+        var contents = try vaultContents(first, second)
         var form = RegisterForm.replacing(second.item, in: contents)
         form.memo = "메모"
-        XCTAssertNil(ReferencePrompt.make(try form.build(), in: contents))
+        let paths = try XCTUnwrap(try contents.saveReferencingExisting(try form.build(), confirm: { _ in false }))
+        XCTAssertNil(ExistingValueNotice.referenced(paths))
+        XCTAssertEqual(contents.item(id: second.item.id)?.fields.map(\.valueID), second.item.fields.map(\.valueID))
     }
 
     // 상황: 사람이 「도구」 항목에서 「참조 추가…」로 「원래 › 암호」를 골라 저장한 뒤, 원래 항목의 편집 화면에서 그 값을 바꾼다.
@@ -202,9 +185,9 @@ final class ScreenStateTests: XCTestCase {
         let tool = try XCTUnwrap(contents.visibleItems.first { $0.name == "도구" })
         var board = ReferenceBoard(itemID: tool.id)
         board.selectItem(source.item.id)
-        board.selectField(try XCTUnwrap(contents.referenceFields(of: source.item.id, for: tool.id).first { $0.name == "암호" }),
-                          in: tool)
-        try contents.addReference(try XCTUnwrap(board.addition()))
+        let choice = try XCTUnwrap(contents.referenceFields(of: source.item.id, for: tool.id).first { $0.name == "암호" })
+        XCTAssertNil(board.toggleField(choice, in: tool))
+        try contents.addReferences(board.additions())
         let shared = source.item.fields[1].valueID
         XCTAssertEqual(contents.usages(ofValue: shared).count, 2)
 

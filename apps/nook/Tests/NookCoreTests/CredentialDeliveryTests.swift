@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 자격 증명 전달 포트 · 어댑터 (ADR-0053 「도메인」 · 「컴포넌트 다이어그램」 · 「흐름」 에이전트 요청 · 어댑터 등록, #1485).
+/// 자격 증명 전달 포트 · 어댑터 (ADR-0053 「도메인」 · 「컴포넌트 다이어그램」 · DESIGN.md 「흐름」 에이전트 요청 · 어댑터 등록, #1485).
 /// 실제 진입점(AgentService.connect → AdapterPort → 어댑터)을 가짜 실행기로 돌린다. 네트워크 · ssh 접속은 하지 않는다.
 final class CredentialDeliveryTests: XCTestCase {
     private let clock = TestClock()

@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 삭제 예정 · 복구 (ADR-0053 「도메인」 삭제 예정, 「흐름」 삭제 · 복구, 「결정과 근거」 10분 삭제 예정, #1485).
+/// 삭제 예정 · 복구 (ADR-0053 「도메인」 삭제 예정, DESIGN.md 「흐름」 삭제 · 복구, ADR-0053 「결정과 근거」 10분 삭제 예정, #1485).
 final class ItemDeletionTests: XCTestCase {
     private let clock = TestClock()
     private var directory: URL!

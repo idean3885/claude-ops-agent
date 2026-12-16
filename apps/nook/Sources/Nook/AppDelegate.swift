@@ -395,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// 단축키(전역 단축키는 이것 하나): 앞 앱을 기억하고 관리 윈도우(설정의 금고 섹션 · 항목 목록)를 띄운다 (ADR-0053 「흐름」 단축키 입력, #1507).
+    /// 단축키(전역 단축키는 이것 하나): 앞 앱을 기억하고 관리 윈도우(설정의 금고 섹션 · 항목 목록)를 띄운다 (DESIGN.md 「흐름」 단축키 입력, #1507).
     private func openFromHotKey() {
         typing.rememberFrontApp()
         showSettings(focus: .vault)
@@ -489,7 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         programSheet = nil
     }
 
-    /// 「프로그램 등록…」 2단계: Touch ID 를 받아 등록표에 해시와 함께 넣는다 (ADR-0053 「흐름」 어댑터 등록).
+    /// 「프로그램 등록…」 2단계: Touch ID 를 받아 등록표에 해시와 함께 넣는다 (DESIGN.md 「흐름」 어댑터 등록).
     private func registerProgram(_ model: ProgramRegistrationModel) {
         do {
             let header = try vault.readHeader()
@@ -537,11 +537,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func warnInSettings(_ message: String, detail: String, on sheet: NSWindow?) {
+    private func warnInSettings(_ message: String, detail: String, on sheet: NSWindow?, then: (() -> Void)? = nil) {
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = detail
-        if let target = sheet ?? settingsWindow?.window { alert.beginSheetModal(for: target) } else { alert.runModal() }
+        if let target = sheet ?? settingsWindow?.window {
+            alert.beginSheetModal(for: target) { _ in then?() }
+        } else {
+            alert.runModal()
+            then?()
+        }
     }
 
     // MARK: 항목
@@ -559,11 +564,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                   confirmTouchID: { [vault, lock] reason in
                                                       try lock.confirm(try vault.readHeader(), reason: reason)
                                                   })
-            window.onSaved = { [weak self] id, notice in
+            window.onSaved = { [weak self] id, passwordsApp, notice in
                 self?.refreshModels()
+                guard let passwordsApp else {
+                    self?.openItem(id, notice: notice)
+                    return
+                }
                 self?.openItem(id)
                 // 저장 직후에는 이 앱이 앞이라 시스템 알림 배너가 뜨지 않는다. 다시 연 조회 화면에서 알린다 (#1509).
-                if let notice { self?.warnInSettings(notice.title, detail: notice.detail, on: self?.itemViewWindow?.window) }
+                // 토스트는 이 안내를 닫은 뒤 띄운다. 함께 띄우면 안내를 읽는 사이 사라진다 (#1512).
+                self?.warnInSettings(passwordsApp.title, detail: passwordsApp.detail, on: self?.itemViewWindow?.window,
+                                     then: { self?.itemViewWindow?.notify(notice) })
             }
             window.onCancelled = { [weak self] id in self?.openItem(id) }
             registerWindow = window
@@ -574,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 항목을 열면 조회 화면이 먼저 뜬다 (#1485). 값은 보이지 않는다.
-    private func openItem(_ id: UUID) {
+    private func openItem(_ id: UUID, notice: String? = nil) {
         closePanel()
         do {
             let contents = try vault.load()
@@ -587,7 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                           addReference: { [weak self] id in self?.openReference(id) },
                                                           copy: { [weak self] id, fieldName in self?.copyField(id, fieldName: fieldName) })
             }
-            itemViewWindow?.present(item, in: contents)
+            itemViewWindow?.present(item, in: contents, notice: notice)
         } catch {
             AppLog.result("item-open", host: nil, code: LogCode(error: error))
         }
@@ -663,7 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 조회 화면의 「참조 추가…」 (#1507). 진입은 항상 항목이다. 항목 목록 열 → 필드 열을 펼쳐 같은 값을 가리키는 필드를 더한다.
+    /// 조회 화면의 「참조 추가…」 (#1507). 진입은 항상 항목이다. 항목 목록 열 → 필드 열에서 체크한 값을 가리키는 필드들을 더한다.
     /// 금고 목록이 필요해 잠긴 뒤라면 Touch ID 를 받는다. 저장은 열 보기가 다시 Touch ID 를 받는다.
     private func openReference(_ itemID: UUID) {
         closePanel()

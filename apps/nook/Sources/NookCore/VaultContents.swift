@@ -146,7 +146,7 @@ public struct VaultContents: Equatable, Codable {
         case emptyName
     }
 
-    /// 값을 지운다. 쓰는 곳이 하나라도 남아 있으면 지우지 않는다(ADR-0053 「흐름」 값 참조).
+    /// 값을 지운다. 쓰는 곳이 하나라도 남아 있으면 지우지 않는다(DESIGN.md 「흐름」 값 참조).
     public mutating func deleteValue(id valueID: UUID) throws {
         guard values.contains(where: { $0.id == valueID }) else { throw ValueRejection.unknownValue }
         let users = usages(ofValue: valueID)
@@ -155,26 +155,59 @@ public struct VaultContents: Equatable, Codable {
         pending.removeAll { $0.valueID == valueID }
     }
 
-    /// 저장할 필드의 값이 금고의 다른 값과 같으면 「참조로 바꿀 후보」다. 금고를 바꾸지 않는다.
-    /// 같은 내용 값을 저절로 합치지 않는다. 합칠지는 사람이 Touch ID 로 정한다(useReference).
-    public func referenceCandidates(for draft: ItemDraft) -> [ReferenceCandidate] {
-        draft.item.fields.flatMap { field -> [ReferenceCandidate] in
-            guard let saving = draft.values.last(where: { $0.id == field.valueID }) ?? value(id: field.valueID) else { return [] }
-            return valuesWithSameContent(as: saving).map { existing in
-                ReferenceCandidate(fieldName: field.name, valueID: existing.id, usedBy: usages(ofValue: existing.id).map(\.id))
-            }
+    /// 편집 저장 (DESIGN.md 「흐름」 값 참조, #1512). 이번에 넣은 값과 내용이 같은 값을 다른 항목이 쓰고 있으면 새 값을 두지 않고 그 값을
+    /// 가리킨다. 넣은 값을 여러 항목이 함께 쓰고 있었으면 가리키던 필드를 모두 옮긴다. 그 항목만 옮기면 같은 내용의 값이 둘로 남아 회전이 어긋난다.
+    /// 가리키게 된 기존 값의 「항목 › 필드」(값마다 하나)를 돌려준다. 화면은 이것을 토스트로 알린다.
+    /// 그 밖에 마지막 참조가 사라지는 값이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
+    /// 거절이면 이 본문을 바꾸지 않고 nil 이다. 확인 없이 값을 지우면 다른 항목에서 다시 쓸 값을 모르는 사이 잃는다.
+    @discardableResult
+    public mutating func saveReferencingExisting(_ draft: ItemDraft, confirm: ([String]) -> Bool) throws -> [String]? {
+        var next = self
+        try next.save(draft)
+        var replaced: Set<UUID> = []
+        var paths: [String] = []
+        for field in draft.item.fields {
+            guard !replaced.contains(field.valueID), let written = draft.values.last(where: { $0.id == field.valueID }),
+                  let existing = next.existingValue(for: written) else { continue }
+            paths.append(existing.path)
+            next.redirect(from: written.id, to: existing.valueID)
+            replaced.insert(written.id)
         }
+        // 기존 값으로 옮긴 값은 내용이 그대로 남아 있어 묻지 않는다.
+        let removed = values.filter { next.value(id: $0.id) == nil && !replaced.contains($0.id) }
+        let removedPaths = removed.compactMap { ValuePath.all(ofValue: $0.id, in: self).first }
+        guard removed.isEmpty || confirm(removedPaths) else { return nil }
+        self = next
+        return paths
     }
 
-    /// 「참조로 바꾸기」: 그 항목의 칸이 금고의 기존 값을 가리키게 한다. 화면이 Touch ID 를 받은 뒤에만 부른다.
-    /// 그 칸이 가리키던 값을 더 쓰는 곳이 없으면 지운다.
-    public mutating func useReference(itemID: UUID, fieldName: String, valueID: UUID) throws {
-        guard let index = items.firstIndex(where: { $0.id == itemID }) else { throw ValueRejection.unknownItem }
-        guard values.contains(where: { $0.id == valueID }) else { throw ValueRejection.unknownValue }
-        var item = items[index]
-        guard let fieldIndex = item.fields.firstIndex(where: { $0.name == fieldName }) else { throw ValueRejection.unknownField }
-        item.fields[fieldIndex].valueID = valueID
-        try save(item)
+    /// 저장한 값 대신 가리킬 기존 값과 그 「항목 › 필드」. 아래는 가리키지 않고 따로 둔다.
+    /// - 빈 값: 아직 채우지 않은 필드끼리 묶인다.
+    /// - 옮길 항목 가운데 하나라도 이미 가리키는 값: 한 항목의 두 필드(계정 · 암호 등)가 묶여 한쪽을 바꾸면 둘 다 바뀐다.
+    /// - 비밀 값에 대한 비밀이 아닌 값: 비밀이 화면에 보이는 값이 된다.
+    /// - 삭제 예정 항목만 쓰는 값: 보이지 않는 항목을 가리키는 안내가 된다.
+    /// - 회전 보류가 남은 값: 옮기면 보류도 지워져 대상에서 이미 바꾼 새 값을 잃는다.
+    private func existingValue(for written: VaultValue) -> (valueID: UUID, path: String)? {
+        guard !written.value.isEmpty, !pending.contains(where: { $0.valueID == written.id }) else { return nil }
+        let moving = usages(ofValue: written.id)
+        for candidate in values where candidate.id != written.id && candidate.hasSameValue(as: written) {
+            guard candidate.isSecret || !written.isSecret,
+                  !moving.contains(where: { $0.fields.contains { $0.valueID == candidate.id } }),
+                  let user = visibleItems.first(where: { $0.fields.contains { $0.valueID == candidate.id } }),
+                  let field = user.fields.first(where: { $0.valueID == candidate.id }) else { continue }
+            return (candidate.id, ValuePath.of(user, field: field.name))
+        }
+        return nil
+    }
+
+    /// 한 값을 가리키던 모든 필드가 다른 값을 가리키게 하고, 참조가 없어진 값을 지운다.
+    private mutating func redirect(from oldID: UUID, to newID: UUID) {
+        for itemIndex in items.indices {
+            for fieldIndex in items[itemIndex].fields.indices where items[itemIndex].fields[fieldIndex].valueID == oldID {
+                items[itemIndex].fields[fieldIndex].valueID = newID
+            }
+        }
+        removeUnreferencedValues()
     }
 
     // MARK: 저장
@@ -272,7 +305,7 @@ public struct VaultContents: Equatable, Codable {
     }
 
     /// 삭제 예정 10분이 지난 항목을 금고에서 지우고, 지운 항목의 id 를 돌려준다. 참조가 없어진 값도 함께 지운다.
-    /// 앱이 꺼져 있다가 켜지면 금고가 잠겨 있으므로 첫 잠금 해제 때 이 함수로 지난 것을 바로 지운다(ADR-0053 「흐름」 삭제 · 복구).
+    /// 앱이 꺼져 있다가 켜지면 금고가 잠겨 있으므로 첫 잠금 해제 때 이 함수로 지난 것을 바로 지운다(DESIGN.md 「흐름」 삭제 · 복구).
     @discardableResult
     public mutating func purge(at now: Date) -> [UUID] {
         let expired = items.filter { item in
