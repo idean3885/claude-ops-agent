@@ -362,6 +362,52 @@ else
   fail "하위 진입의 같은 항목 판정 또는 조회 화면 복귀 배선이 없다"
 fi
 
+# 21. 설계 시나리오마다 확인하는 것이 있다 (DESIGN.md 「시나리오 확인」, #1514). 설계에 동작을 더하고 테스트를 빠뜨려도 다른 신호가 없다.
+#     그림의 종료 · 계속 지점에 번호가 있고, 번호마다 표에 줄이 있고, 표가 가리키는 테스트 · 자체 점검이 실제로 있는지 본다.
+#     테스트가 통과하는지는 1번이 본다.
+if SCENARIO_GAPS="$(python3 -I - "$PKG" "$0" <<'PY'
+import re, sys
+pkg, selftest = sys.argv[1:]
+design = open(f"{pkg}/DESIGN.md", encoding="utf-8").read()
+tests = open(f"{pkg}/Tests/NookCoreTests/ScenarioTests.swift", encoding="utf-8").read()
+checks = set(re.findall(r"^# (\d+)\. ", open(selftest, encoding="utf-8").read(), re.M))
+gaps, drawn = [], set()
+for title, body in re.findall(r"```mermaid\n---\ntitle: (\d+)\..*?\n---\n(.*?)```", design, re.S):
+    for node in re.findall(r"\(\[(.*?)\]\)", body):
+        node = node.strip('"')
+        if node.startswith("시작"):
+            continue
+        number = re.match(r"(\d+)-\d+ ", node)
+        if not number or number[1] != title:
+            gaps.append(f"그림 {title}: 번호가 없거나 다르다: {node}")
+        else:
+            drawn.add(number[0].strip())
+rows = dict(re.findall(r"^\| (\d+-\d+) \|.*\| ([^|]+) \|$", design, re.M))
+written = {f"{a}-{b}" for a, b in re.findall(r"func test_시나리오_(\d+)_(\d+)_", tests)}
+if not drawn or not rows or not written:
+    gaps.append(f"읽지 못했다: 그림 {len(drawn)} · 표 {len(rows)} · 테스트 {len(written)}")
+gaps += [f"표에 없는 그림 번호: {n}" for n in sorted(drawn - set(rows))]
+promised = set()
+for number, means in rows.items():
+    for mean in means.strip().split(" · "):
+        if mean == "테스트":
+            promised.add(number)
+        elif mean.startswith("자체 점검 "):
+            if mean[6:] not in checks:
+                gaps.append(f"{number}: 없는 자체 점검: {mean}")
+        elif mean != "사람":
+            gaps.append(f"{number}: 모르는 확인: {mean}")
+gaps += [f"테스트가 없다: {n}" for n in sorted(promised - written)]
+gaps += [f"표가 가리키지 않는 테스트: {n}" for n in sorted(written - promised)]
+print("\n".join(gaps))
+sys.exit(1 if gaps else 0)
+PY
+)"; then
+  ok "설계 시나리오의 번호마다 테스트 · 자체 점검 · 사람 확인 중 하나가 있다"
+else
+  fail "설계 시나리오와 확인이 어긋난다:"; echo "$SCENARIO_GAPS"
+fi
+
 echo "---"
 echo "PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]

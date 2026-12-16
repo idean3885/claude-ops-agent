@@ -133,6 +133,12 @@ public struct VaultContents: Equatable, Codable {
         sortedItems.filter { item in item.fields.contains { $0.valueID == valueID } }
     }
 
+    /// 그 값을 앞으로도 쓸 곳: 삭제 예정이 아닌 항목만이다. 값이 사라지기 전에 확인받을지는 이것으로 정한다.
+    /// 삭제 예정 항목을 쓰는 곳으로 치면, 같은 값을 쓰는 항목을 차례로 지울 때 확인 없이 값을 잃는다 (#1514).
+    public func lastingUsages(ofValue valueID: UUID) -> [VaultItem] {
+        usages(ofValue: valueID).filter { $0.deletedAt == nil }
+    }
+
     public enum ValueRejection: Error, Equatable {
         /// 쓰는 곳이 남아 있어 지우지 않는다. 그 항목들의 id 다.
         case inUse([UUID])
@@ -158,7 +164,7 @@ public struct VaultContents: Equatable, Codable {
     /// 편집 저장 (DESIGN.md 「흐름」 값 참조, #1512). 이번에 넣은 값과 내용이 같은 값을 다른 항목이 쓰고 있으면 새 값을 두지 않고 그 값을
     /// 가리킨다. 넣은 값을 여러 항목이 함께 쓰고 있었으면 가리키던 필드를 모두 옮긴다. 그 항목만 옮기면 같은 내용의 값이 둘로 남아 회전이 어긋난다.
     /// 가리키게 된 기존 값의 「항목 › 필드」(값마다 하나)를 돌려준다. 화면은 이것을 토스트로 알린다.
-    /// 그 밖에 마지막 참조가 사라지는 값이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
+    /// 그 밖에 마지막 참조가 사라지는 값(삭제 예정 항목만 남는 값 포함)이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
     /// 거절이면 이 본문을 바꾸지 않고 nil 이다. 확인 없이 값을 지우면 다른 항목에서 다시 쓸 값을 모르는 사이 잃는다.
     @discardableResult
     public mutating func saveReferencingExisting(_ draft: ItemDraft, confirm: ([String]) -> Bool) throws -> [String]? {
@@ -174,9 +180,9 @@ public struct VaultContents: Equatable, Codable {
             replaced.insert(written.id)
         }
         // 기존 값으로 옮긴 값은 내용이 그대로 남아 있어 묻지 않는다.
-        let removed = values.filter { next.value(id: $0.id) == nil && !replaced.contains($0.id) }
-        let removedPaths = removed.compactMap { ValuePath.all(ofValue: $0.id, in: self).first }
-        guard removed.isEmpty || confirm(removedPaths) else { return nil }
+        let removedPaths = values.filter { !replaced.contains($0.id) && next.lastingUsages(ofValue: $0.id).isEmpty }
+            .compactMap { value in lastingUsages(ofValue: value.id).first.flatMap { ValuePath.first(ofValue: value.id, in: $0) } }
+        guard removedPaths.isEmpty || confirm(removedPaths) else { return nil }
         self = next
         return paths
     }

@@ -158,6 +158,11 @@ public enum ValuePath {
         "\(reference) › \(field)"
     }
 
+    /// 그 항목에서 그 값을 가리키는 첫 필드의 경로.
+    static func first(ofValue valueID: UUID, in item: VaultItem) -> String? {
+        item.fields.first { $0.valueID == valueID }.map { of(item, field: $0.name) }
+    }
+
     /// 그 값을 가리키는 모든 필드의 경로(항목 목록 순서 → 필드 순서). 삭제 예정 항목도 쓰는 곳이다.
     public static func all(ofValue valueID: UUID, in contents: VaultContents) -> [String] {
         contents.usages(ofValue: valueID).flatMap { item in

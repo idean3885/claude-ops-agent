@@ -86,12 +86,13 @@ extension VaultContents {
         self = try additions.reduce(self) { try $0.addingReference($1) }
     }
 
-    /// 그 항목만 쓰는 값. 항목이 삭제 확정되면 함께 지워진다(purge). 다른 항목(삭제 예정 포함)도 쓰는 값은 남는다.
+    /// 그 항목만 쓰는 값. 항목이 삭제 확정되면 함께 지워진다(purge). 다른 항목도 쓰는 값은 남는다.
+    /// 삭제 예정 항목과만 함께 쓰는 값도 그 항목만 쓰는 값이다. 그 항목이 곧 사라져 값도 사라진다 (#1514).
     public func valuesOnlyUsed(byItem itemID: UUID) -> [VaultValue] {
         guard let item = item(id: itemID) else { return [] }
         var seen: Set<UUID> = []
         return item.fields.map(\.valueID).filter { seen.insert($0).inserted }.compactMap { valueID in
-            usages(ofValue: valueID).map(\.id) == [itemID] ? value(id: valueID) : nil
+            lastingUsages(ofValue: valueID).allSatisfy { $0.id == itemID } ? value(id: valueID) : nil
         }
     }
 
@@ -99,7 +100,9 @@ extension VaultContents {
     /// 거절이면 지우지 않고 false 다. 값은 삭제 예정 동안 남아 복구하면 그대로 쓰이고, 10분 뒤 삭제 확정(purge) 때 함께 지워진다.
     @discardableResult
     public mutating func delete(id: UUID, at now: Date, confirmValueRemoval: ([String]) -> Bool) -> Bool {
-        let paths = valuesOnlyUsed(byItem: id).compactMap { ValuePath.all(ofValue: $0.id, in: self).first }
+        let paths = item(id: id).map { item in
+            valuesOnlyUsed(byItem: id).compactMap { ValuePath.first(ofValue: $0.id, in: item) }
+        } ?? []
         guard paths.isEmpty || confirmValueRemoval(paths) else { return false }
         delete(id: id, at: now)
         return true
