@@ -4,7 +4,7 @@ import Foundation
 // ⌘Z 대상 · 편집 화면을 열 때 Touch ID 가 필요한지 같은 판정을 여기 순수 타입으로 두고 결정적 테스트로 고정한다.
 // 여기 문구는 화면에 그대로 나온다. 값(필드 값)은 어떤 문구에도 넣지 않는다.
 
-// MARK: 삭제 예정 · 복구 (ADR-0053 「흐름」 삭제 · 복구)
+// MARK: 삭제 예정 · 복구 (DESIGN.md 「흐름」 삭제 · 복구)
 
 /// 남은 시간 문구. 분 단위로 올림한다(9분 1초 남으면 10분).
 public enum RemainingTime {
@@ -145,7 +145,7 @@ public enum EditorOpening: Equatable {
     }
 }
 
-// MARK: 값 참조 (ADR-0053 「흐름」 값 참조)
+// MARK: 값 참조 (DESIGN.md 「흐름」 값 참조)
 
 /// 값을 가리키는 경로 (#1507). 값은 「항목 › 필드」로만 가리킨다. 값 이름은 같은 항목 · 같은 용도에서 겹쳐 구분되지 않는다.
 public enum ValuePath {
@@ -178,31 +178,20 @@ public enum ValuePath {
     }
 }
 
-/// 저장할 때 「같은 값이 이미 있습니다. 참조로 바꿀까요」. 이번에 넣는 값만 본다(그대로 둔 값은 다시 묻지 않는다).
-/// 문구에는 필드 이름과 같은 값을 가리키는 「항목 › 필드」만 있고 값 내용은 없다 (#1507).
-public struct ReferencePrompt: Equatable {
-    public static let message = "같은 값이 이미 있습니다. 참조로 바꿀까요"
+/// 이미 있는 값을 알리는 토스트 문구 (#1512). 흐름을 막지 않고 알리기만 한다. 「항목 › 필드」만 있고 값 내용은 없다.
+public enum ExistingValueNotice {
+    /// 참조 추가에서 이 항목이 이미 가리키거나 이미 담은 값을 체크했다.
+    public static func duplicate(_ path: String) -> String {
+        "이미 있는 값입니다: \(path)"
+    }
 
-    /// 필드마다 하나. 같은 내용 값이 여럿이면 처음 것이다.
-    public let candidates: [ReferenceCandidate]
-    public let lines: [String]
-
-    public static func make(_ draft: ItemDraft, in contents: VaultContents) -> ReferencePrompt? {
-        let written = Set(draft.values.map(\.id))
-        let writtenFields = Set(draft.item.fields.filter { written.contains($0.valueID) }.map(\.name))
-        var seen: Set<String> = []
-        let candidates = contents.referenceCandidates(for: draft).filter {
-            writtenFields.contains($0.fieldName) && seen.insert($0.fieldName).inserted
-        }
-        guard !candidates.isEmpty else { return nil }
-        let lines = candidates.map { candidate in
-            "필드 「\(candidate.fieldName)」: 같은 값이 이미 있습니다: \(ValuePath.summary(ValuePath.all(ofValue: candidate.valueID, in: contents)))"
-        }
-        return ReferencePrompt(candidates: candidates, lines: lines)
+    /// 편집 저장이 새 값을 두지 않고 기존 값을 가리켰다(값마다 경로 하나). 그런 값이 없으면 알리지 않는다.
+    public static func referenced(_ paths: [String]) -> String? {
+        paths.isEmpty ? nil : "이미 있는 값을 참조합니다: \(ValuePath.summary(paths))"
     }
 }
 
-/// 값이 함께 지워질 때의 확인 문구 (ADR-0053 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
+/// 값이 함께 지워질 때의 확인 문구 (DESIGN.md 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
 public enum ValueRemovalNotice {
     /// 항목을 지울 때: 그 항목만 쓰던 값(값마다 경로 하나). 값은 삭제 예정 10분이 지나 삭제가 확정될 때 함께 지워진다.
     public static func itemDeletion(_ paths: [String]) -> String {
@@ -292,6 +281,8 @@ public struct ItemOverview: Equatable {
     public let delegations: [String]
     public let authScheme: String
     public let tunnel: String?
+    /// 「암호 앱에도 있음」을 켠 항목의 줄 (#1509).
+    public let passwordsApp: String?
     public let deletion: String?
 
     /// 값은 늘 가린다.
@@ -321,7 +312,7 @@ public struct ItemOverview: Equatable {
         }
         return ItemOverview(title: ItemLabel.text(item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
                             delegations: delegations, authScheme: item.authScheme == nil ? "인증 방식 없음" : "인증 방식 있음",
-                            tunnel: tunnel, deletion: deletion)
+                            tunnel: tunnel, passwordsApp: item.inPasswordsApp ? "있음 · 계정 · 암호를 바꾸면 알림" : nil, deletion: deletion)
     }
 }
 
@@ -416,7 +407,7 @@ public enum AgentNotice {
     }
 }
 
-/// 인증 방식 저장 확인 문구 (ADR-0053 「흐름」 에이전트 요청). 기본 주소와 자리(용도 → 위치 · 이름)만 보이고 값은 없다.
+/// 인증 방식 저장 확인 문구 (DESIGN.md 「흐름」 에이전트 요청). 기본 주소와 자리(용도 → 위치 · 이름)만 보이고 값은 없다.
 /// Touch ID 확인 대화상자의 이유 문구로 쓴다. 에이전트가 제안한 것과 편집 화면에서 고친 것이 같은 문구다.
 public enum AuthSchemePrompt {
     public static func reason(item: String, scheme: AuthScheme) -> String {
@@ -476,7 +467,7 @@ public enum ItemLabel {
     }
 }
 
-// MARK: 입력 · 복사 (ADR-0053 「흐름」 단축키 입력, #1507)
+// MARK: 입력 · 복사 (DESIGN.md 「흐름」 단축키 입력, #1507)
 
 /// 관리 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
 public enum InputButton: Equatable {
@@ -523,6 +514,8 @@ public enum InputDecision: Equatable {
     case type
     case noTarget
     case frontAppChanged
+    /// Tab 뒤에도 커서가 같은 입력란에 있어 치다가 멈췄다 (#1509). decide 가 아니라 타이핑 결과에서 온다.
+    case focusStuck
 
     public static func decide(remembered: AppIdentity?, current: AppIdentity?, own: AppIdentity) -> InputDecision {
         guard let remembered else { return .noTarget }
@@ -538,6 +531,8 @@ public enum InputDecision: Equatable {
             return ("입력하지 않았습니다.", "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
         case .frontAppChanged:
             return ("입력하지 않았습니다.", "앞에 있는 앱이 단축키를 누를 때와 다릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+        case .focusStuck:
+            return ("입력을 멈췄습니다.", "Tab 을 눌러도 커서가 다음 입력란으로 가지 않습니다. 그 앱을 닫았다가 다시 열고 \(hotKey) 부터 다시 해 주세요. 그래도 같으면 나머지 필드는 조회 화면의 「복사」로 넣어 주세요.")
         }
     }
 }

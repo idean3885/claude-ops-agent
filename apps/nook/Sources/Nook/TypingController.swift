@@ -1,7 +1,7 @@
 import AppKit
 import NookCore
 
-/// 단축키 입력 (ADR-0053 「흐름」 단축키 입력, #1507). 단축키를 누를 때 앞 앱을 기억하고, 관리 윈도우 항목 줄의 「입력」을 누르면
+/// 단축키 입력 (DESIGN.md 「흐름」 단축키 입력, #1507). 단축키를 누를 때 앞 앱을 기억하고, 관리 윈도우 항목 줄의 「입력」을 누르면
 /// Nook 윈도우를 내린 뒤 기억한 앱이 그대로 앞일 때만 입력 순서대로 타이핑한다. 키보드로 고르는 입력 전용 목록은 없다.
 /// 타이핑은 자격 증명 전달 포트로 타이핑 어댑터에 요청한다(ADR-0053 「컴포넌트 다이어그램」 단축키 입력 → 판정 · 조립 → 포트, #1485).
 final class TypingController {
@@ -94,8 +94,10 @@ final class TypingController {
         port.deliver(prepared.plan, context: DeliveryContext(fields: prepared.fields), tunnel: nil, output: { _, _ in }) { result in
             switch result {
             case .success(let outcome):
-                AppLog.result("type", host: host, code: LogCode(KeyTyper.Outcome(exitCode: outcome.exitCode)))
+                let typed = KeyTyper.Outcome(exitCode: outcome.exitCode)
+                AppLog.result("type", host: host, code: LogCode(typed))
                 if outcome.exitCode == 0 { self.onTyped?() }
+                if typed == .focusStuck { self.onRefused?(.focusStuck) }
             case .failure(let rejection):
                 AppLog.result("type", host: host, code: Self.logCode(rejection))
             }

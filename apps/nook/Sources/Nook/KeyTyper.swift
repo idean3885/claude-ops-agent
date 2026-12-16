@@ -9,25 +9,48 @@ enum KeyTyper {
         case typed
         case noAccessibility = "no-accessibility"
         case eventFailed = "event-failed"
+        case focusStuck = "focus-stuck"
     }
 
     static func type(_ steps: [TypingStep]) -> Outcome {
         guard Accessibility.isTrusted(prompt: true) else { return .noAccessibility }
         guard let source = CGEventSource(stateID: .hidSystemState) else { return .eventFailed }
-        for step in steps {
-            switch step {
-            case .text(let text):
-                for character in text {
-                    guard post(character: character, source: source) else { return .eventFailed }
-                }
-            case .tab:
-                guard post(virtualKey: CGKeyCode(kVK_Tab), source: source) else { return .eventFailed }
-            case .enter:
-                guard post(virtualKey: CGKeyCode(kVK_Return), source: source) else { return .eventFailed }
-            }
+        let app = NSWorkspace.shared.frontmostApplication.map { AXUIElementCreateApplication($0.processIdentifier) }
+        if let app { AXUIElementSetMessagingTimeout(app, focusReadTimeoutSeconds) }
+        let outcome = TypingSequence.run(steps, send: { post($0, source: source) }, focus: { focus(in: app) },
+                                         wait: { usleep(useconds_t($0 * 1_000_000)) })
+        switch outcome {
+        case .typed: return .typed
+        case .eventFailed: return .eventFailed
+        case .focusStuck: return .focusStuck
         }
-        return .typed
     }
+
+    private static func post(_ step: TypingStep, source: CGEventSource) -> Bool {
+        switch step {
+        case .text(let text): return text.allSatisfy { post(character: $0, source: source) }
+        case .tab: return post(virtualKey: CGKeyCode(kVK_Tab), source: source)
+        case .enter: return post(virtualKey: CGKeyCode(kVK_Return), source: source)
+        }
+    }
+
+    /// 앞 앱에서 커서가 있는 자리 (#1509). 역할이 텍스트 입력란일 때만 칸으로 본다. 칸의 값은 읽지 않는다.
+    private static func focus(in app: AXUIElement?) -> TypingSequence.Focus<AXUIElement> {
+        guard let app, let focused = attribute(kAXFocusedUIElementAttribute, of: app),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .unknown }
+        let element = focused as! AXUIElement
+        guard let role = attribute(kAXRoleAttribute, of: element) as? String, fieldRoles.contains(role) else { return .unknown }
+        return .field(element)
+    }
+
+    private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    private static let fieldRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+    /// 응답이 없는 앱에서 커서 자리를 읽다 오래 기다리지 않게 두는 상한.
+    private static let focusReadTimeoutSeconds: Float = 0.2
 
     private static func post(character: Character, source: CGEventSource) -> Bool {
         let units = Array(String(character).utf16)
@@ -68,6 +91,7 @@ extension KeyTyper.Outcome {
         case .typed: return 0
         case .noAccessibility: return 1
         case .eventFailed: return 2
+        case .focusStuck: return 3
         }
     }
 
@@ -75,6 +99,7 @@ extension KeyTyper.Outcome {
         switch exitCode {
         case 0: self = .typed
         case 1: self = .noAccessibility
+        case 3: self = .focusStuck
         default: self = .eventFailed
         }
     }

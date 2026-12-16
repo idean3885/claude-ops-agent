@@ -1,19 +1,25 @@
 import XCTest
 @testable import NookCore
 
-/// 항목에서 값 추가 · 참조 (ADR-0053 「도메인」 값 · 「흐름」 값 참조 · 삭제 · 복구, 「결정과 근거」 값은 항목 안에서만 생긴다, #1507).
+/// 항목에서 값 추가 · 참조 (ADR-0053 「도메인」 값 · DESIGN.md 「흐름」 값 참조 · 삭제 · 복구, ADR-0053 「결정과 근거」 값은 항목 안에서만 생긴다, #1507).
 /// 진입은 항상 항목이다. 값은 「필드 추가」로만 생기고, 다른 항목의 값은 「참조 추가」(항목 목록 열 → 필드 열)로 가리킨다.
 /// 값은 「항목 › 필드」로만 가리킨다. 실패 메시지에 값을 싣지 않는다: 문구는 같은지 · 포함하는지만 보고 출력하지 않는다.
 final class ReferenceAdditionTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// 이 항목에서 연 참조 추가 열 보기에서 그 항목 · 필드를 고른 상태.
+    /// 이 항목에서 연 참조 추가 열 보기에서 그 항목 · 필드를 체크한 상태.
     private func board(_ contents: VaultContents, on itemID: UUID, source: UUID, field: String) throws -> ReferenceBoard {
         var board = ReferenceBoard(itemID: itemID)
         board.selectItem(source)
-        let choice = try XCTUnwrap(contents.referenceFields(of: source, for: itemID).first { $0.name == field })
-        board.selectField(choice, in: contents.item(id: itemID))
+        XCTAssertNil(try check(&board, contents, field))
         return board
+    }
+
+    /// 지금 고른 항목의 필드 열에서 체크를 누른다. 이미 있는 값이면 그 필드 이름을 돌려준다.
+    private func check(_ board: inout ReferenceBoard, _ contents: VaultContents, _ field: String) throws -> String? {
+        let source = try XCTUnwrap(board.sourceItemID)
+        let choice = try XCTUnwrap(contents.referenceFields(of: source, for: board.itemID).first { $0.name == field })
+        return board.toggleField(choice, in: contents.item(id: board.itemID))
     }
 
     private func emptyItem(_ name: String) -> VaultItem {
@@ -38,11 +44,11 @@ final class ReferenceAdditionTests: XCTestCase {
         let fields = contents.referenceFields(of: source.item.id, for: tool.item.id)
         XCTAssertEqual(fields.map(\.name), ["아이디", "암호"])
         XCTAssertEqual(fields.map(\.purpose), [.account, .password])
-        board.selectField(fields[1], in: contents.item(id: tool.item.id))
-        XCTAssertEqual(board.fieldName, "암호", "필드 이름 기본값은 원 필드 이름이다")
-        XCTAssertEqual(board.purpose, .password, "용도 기본값은 원 필드 용도다")
+        XCTAssertNil(try check(&board, contents, "암호"))
+        XCTAssertEqual(board.rows.map(\.fieldName), ["암호"], "필드 이름 기본값은 원 필드 이름이다")
+        XCTAssertEqual(board.rows.map(\.purpose), [.password], "용도 기본값은 원 필드 용도다")
 
-        try contents.addReference(try XCTUnwrap(board.addition()))
+        try contents.addReferences(board.additions())
 
         let saved = try XCTUnwrap(contents.item(id: tool.item.id))
         XCTAssertEqual(saved.field(named: "암호")?.valueID, source.item.fields[1].valueID)
@@ -72,39 +78,98 @@ final class ReferenceAdditionTests: XCTestCase {
         var board = ReferenceBoard(itemID: first.item.id)
         board.selectItem(first.item.id)
         XCTAssertEqual(board.columns, [.items], "이 항목 자신을 골랐는데 필드 열이 펼쳐졌다")
-        XCTAssertNil(board.addition())
+        XCTAssertEqual(board.additions(), [])
 
         let before = contents
         for (source, field) in [(first.item.id, "암호"), (gone.item.id, "토큰")] {
             let addition = ReferenceAddition(itemID: first.item.id, sourceItemID: source, sourceFieldName: field,
                                              fieldName: "새 필드", purpose: .general)
-            XCTAssertThrowsError(try contents.addReference(addition)) {
+            XCTAssertThrowsError(try contents.addReferences([addition])) {
                 XCTAssertEqual($0 as? VaultContents.ReferenceRejection, .unknownSource)
             }
         }
         XCTAssertEqual(contents, before)
     }
 
-    // 상황: 도구가 이미 A 의 암호 값을 「pw」 필드로 가리킨다. 도구에서 다시 「참조 추가…」로 A 를 고른다.
-    // 기대: 필드 열의 A 「암호」 줄은 「이미 참조함」이고 고를 수 없으며, 저장 요청도 거부되어 금고는 그대로다.
-    // 같은 값을 두 필드가 가리키면 한쪽을 고쳐도 둘 다 바뀌어 사람이 헷갈린다.
-    func test_이미_참조한_값은_다시_추가하지_않는다() throws {
+    // 상황: 도구에서 A 의 「아이디」 · 「암호」를 체크하고, 항목을 B 로 옮겨 「암호」를 또 체크한다. 줄 이름을 하나 고치고 하나를 지운 뒤 저장한다.
+    // 기대: 항목을 옮겨도 쌓인 줄이 남고, 저장 한 번에 남은 줄이 모두 필드가 된다. 옮길 때 줄이 사라지면 필드마다 윈도우를 다시 열고
+    // Touch ID 를 받아야 한다. 담은 줄끼리 이름이 겹치면 저장이 거부되므로 기본 이름은 서로 다르다.
+    func test_여러_항목의_필드를_담아_한_번에_저장한다() throws {
+        let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
+        let second = try webItem("b.example.com", name: "B", password: fixtureValue(2))
+        let tool = toolItem(bundleID: "com.example.tool", name: "도구")
+        var contents = try vaultContents(first, second, tool)
+        let valueCount = contents.values.count
+
+        var board = ReferenceBoard(itemID: tool.item.id)
+        board.selectItem(first.item.id)
+        XCTAssertNil(try check(&board, contents, "아이디"))
+        XCTAssertNil(try check(&board, contents, "암호"))
+        board.selectItem(second.item.id)
+        XCTAssertNil(try check(&board, contents, "암호"))
+        XCTAssertEqual(board.rows.map(\.fieldName), ["아이디", "암호", "암호 2"])
+
+        board.setFieldName("B 암호", of: board.rows[2].id)
+        board.removeRow(board.rows[0].id)
+        try contents.addReferences(board.additions())
+
+        let saved = try XCTUnwrap(contents.item(id: tool.item.id))
+        XCTAssertEqual(saved.field(named: "암호")?.valueID, first.item.fields[1].valueID)
+        XCTAssertEqual(saved.field(named: "B 암호")?.valueID, second.item.fields[1].valueID)
+        XCTAssertNil(saved.field(named: "아이디"), "지운 줄이 저장됐다")
+        XCTAssertEqual(contents.values.count, valueCount, "참조 추가가 값을 만들었다")
+    }
+
+    // 상황: 두 줄을 담고 한 줄의 이름을 이미 있는 「토큰」으로 고쳐 저장한다. 또는 한 줄의 이름을 비운다.
+    // 기대: 겹치면 거부되고 금고는 그대로다. 일부만 저장되면 사람이 무엇이 들어갔는지 다시 확인해야 한다. 이름이 비면 저장할 것이 없다.
+    func test_담은_줄_하나라도_저장할_수_없으면_모두_저장하지_않는다() throws {
         let source = try webItem("a.example.com", name: "A", password: fixtureValue(1))
-        var tool = toolItem(bundleID: "com.example.tool", name: "도구")
-        tool.addReference("pw", purpose: .password, valueID: source.item.fields[1].valueID)
+        let tool = toolItem(bundleID: "com.example.tool", name: "도구")
         var contents = try vaultContents(source, tool)
         let before = contents
+        var board = try board(contents, on: tool.item.id, source: source.item.id, field: "아이디")
+        XCTAssertNil(try check(&board, contents, "암호"))
 
-        let fields = contents.referenceFields(of: source.item.id, for: tool.item.id)
-        XCTAssertEqual(fields.map(\.alreadyReferenced), [false, true])
+        board.setFieldName("토큰", of: board.rows[1].id)
+        XCTAssertThrowsError(try contents.addReferences(board.additions())) {
+            XCTAssertEqual($0 as? VaultItem.Rejection, .duplicateFieldName)
+        }
+        XCTAssertEqual(contents, before, "일부 줄만 저장됐다")
+
+        board.setFieldName(" ", of: board.rows[1].id)
+        XCTAssertEqual(board.additions(), [])
+    }
+
+    // 상황: 도구가 이미 A 의 암호 값을 「pw」로 가리킨다. 도구에서 A 의 「암호」를 체크한다. 이어 A 의 「아이디」를 담은 뒤,
+    // 같은 값을 가리키는 B 의 「계정」을 체크하고, 마지막으로 A 의 「아이디」를 다시 누른다.
+    // 기대: 이미 있는 값은 줄을 더하지 않고 도구의 어느 필드인지 알려 준다. 담은 필드를 다시 누르면 줄이 사라진다.
+    // 한 항목의 두 필드가 같은 값을 가리키면 한쪽을 고쳐도 둘 다 바뀌어 사람이 헷갈린다. 저장 요청으로 들어와도 거부된다.
+    func test_이미_있는_값을_체크하면_담지_않고_어느_필드인지_알린다() throws {
+        let source = try webItem("a.example.com", name: "A", password: fixtureValue(1))
+        var other = ItemDraft(item: emptyItem("B"))
+        other.addReference("계정", purpose: .account, valueID: source.item.fields[0].valueID)
+        var tool = toolItem(bundleID: "com.example.tool", name: "도구")
+        tool.addReference("pw", purpose: .password, valueID: source.item.fields[1].valueID)
+        var contents = try vaultContents(source, other, tool)
+        let before = contents
+
         var board = ReferenceBoard(itemID: tool.item.id)
         board.selectItem(source.item.id)
-        board.selectField(fields[1], in: contents.item(id: tool.item.id))
-        XCTAssertNil(board.addition(), "이미 참조한 필드를 골랐다")
+        XCTAssertEqual(try check(&board, contents, "암호"), "pw")
+        XCTAssertEqual(board.rows, [])
+
+        XCTAssertNil(try check(&board, contents, "아이디"))
+        board.selectItem(other.item.id)
+        XCTAssertEqual(try check(&board, contents, "계정"), "아이디", "이미 담은 값을 또 담았다")
+        XCTAssertEqual(board.rows.count, 1)
+
+        board.selectItem(source.item.id)
+        XCTAssertNil(try check(&board, contents, "아이디"))
+        XCTAssertEqual(board.rows, [], "다시 누른 줄이 남았다")
 
         let addition = ReferenceAddition(itemID: tool.item.id, sourceItemID: source.item.id, sourceFieldName: "암호",
                                          fieldName: "암호", purpose: .password)
-        XCTAssertThrowsError(try contents.addReference(addition)) {
+        XCTAssertThrowsError(try contents.addReferences([addition])) {
             XCTAssertEqual($0 as? VaultContents.ReferenceRejection, .alreadyReferenced)
         }
         XCTAssertEqual(contents, before)
@@ -117,10 +182,10 @@ final class ReferenceAdditionTests: XCTestCase {
         let second = try webItem("b.example.com", name: "B", password: fixtureValue(2))
         var contents = try vaultContents(first, second)
         var board = try board(contents, on: first.item.id, source: second.item.id, field: "암호")
-        XCTAssertEqual(board.fieldName, "암호 2")
-        board.setPurpose(.secret)
+        XCTAssertEqual(board.rows.map(\.fieldName), ["암호 2"])
+        board.setPurpose(.secret, of: try XCTUnwrap(board.rows.first).id)
 
-        try contents.addReference(try XCTUnwrap(board.addition()))
+        try contents.addReferences(board.additions())
         let field = try XCTUnwrap(contents.item(id: first.item.id)?.field(named: "암호 2"))
         XCTAssertEqual(field.purpose, .secret)
         XCTAssertEqual(field.valueID, second.item.fields[1].valueID)
@@ -137,18 +202,18 @@ final class ReferenceAdditionTests: XCTestCase {
         let before = contents
 
         var board = try board(contents, on: tool.item.id, source: server.item.id, field: "KEY")
-        XCTAssertEqual(board.purpose, .fileKey)
-        board.setPurpose(.password)
-        XCTAssertEqual(board.purpose, .fileKey, "파일 키의 용도를 텍스트 용도로 바꿨다")
+        XCTAssertEqual(board.rows.map(\.purpose), [.fileKey])
+        board.setPurpose(.password, of: try XCTUnwrap(board.rows.first).id)
+        XCTAssertEqual(board.rows.map(\.purpose), [.fileKey], "파일 키의 용도를 텍스트 용도로 바꿨다")
 
-        var text = try XCTUnwrap(board.addition())
+        var text = try XCTUnwrap(board.additions().first)
         text.purpose = .password
-        XCTAssertThrowsError(try contents.addReference(text)) {
+        XCTAssertThrowsError(try contents.addReferences([text])) {
             XCTAssertEqual($0 as? VaultItem.Rejection, .purposeKindMismatch)
         }
         XCTAssertEqual(contents, before)
 
-        try contents.addReference(try XCTUnwrap(board.addition()))
+        try contents.addReferences(board.additions())
         let saved = try XCTUnwrap(contents.item(id: tool.item.id))
         XCTAssertEqual(saved.field(named: "KEY")?.purpose, .fileKey)
         XCTAssertEqual(saved.inputOrder, tool.item.inputOrder, "파일 키가 입력 순서에 들어갔다")
@@ -183,11 +248,11 @@ final class ReferenceAdditionTests: XCTestCase {
         let edited = try form.build()
 
         var asked: [String] = []
-        XCTAssertFalse(try contents.applyConfirmingRemoval({ try $0.save(edited) }, confirm: { asked = $0; return false }))
+        XCTAssertNil(try contents.saveReferencingExisting(edited, confirm: { asked = $0; return false }))
         XCTAssertEqual(asked, ["dev/콘솔 › 암호"])
         XCTAssertEqual(contents, before, "취소했는데 금고가 바뀌었다")
 
-        XCTAssertTrue(try contents.applyConfirmingRemoval({ try $0.save(edited) }, confirm: { _ in true }))
+        XCTAssertEqual(try contents.saveReferencingExisting(edited, confirm: { _ in true }), [])
         XCTAssertNil(contents.value(id: draft.item.fields[1].valueID))
     }
 
@@ -224,7 +289,7 @@ final class ReferenceAdditionTests: XCTestCase {
 
     // MARK: 값은 「항목 › 필드」로만 가리킨다
 
-    // 상황: 한 값을 A 「암호」 · B 「pw」 · C 「암호」가 함께 가리킨다. 같은 값 안내 · 조회 화면 · 편집 화면 · 마지막 참조 · 항목 삭제 문구와
+    // 상황: 한 값을 A 「암호」 · B 「pw」 · C 「암호」가 함께 가리킨다. 이미 있는 값 토스트 · 조회 화면 · 편집 화면 · 마지막 참조 · 항목 삭제 문구와
     // 참조 추가 열의 줄을 그린다.
     // 기대: 값은 「항목 › 필드」로 가리키고 여러 곳이면 「첫 경로 외 N」이다. 값 내용은 어디에도 없다.
     // 값 이름(이전 단계)으로 가리키면 「암호」가 여러 줄로 겹쳐 구분되지 않고, 내용이 있으면 화면에 비밀이 나온다.
@@ -238,13 +303,15 @@ final class ReferenceAdditionTests: XCTestCase {
 
         var draft = ItemDraft(item: emptyItem("새 항목"))
         draft.addText("암호", fixtureValue(1))
-        let prompt = try XCTUnwrap(ReferencePrompt.make(draft, in: contents))
+        var saving = contents
+        let referenced = try XCTUnwrap(try saving.saveReferencingExisting(draft, confirm: { _ in false }))
         let overview = ItemOverview.make(first.item, in: contents, at: now)
         var editing = RegisterForm.replacing(first.item, in: contents)
         editing.fields[1].value = fixtureValue(3)
 
         let expected: [(String?, String)] = [
-            (prompt.lines.first, "필드 「암호」: 같은 값이 이미 있습니다: dev/A › 암호 외 2"),
+            (ExistingValueNotice.referenced(referenced), "이미 있는 값을 참조합니다: dev/A › 암호"),
+            (ExistingValueNotice.duplicate(ValuePath.of(second.item, field: "pw")), "이미 있는 값입니다: dev/B › pw"),
             (overview.fields[1].reference, "함께 바뀌는 곳: dev/B › pw 외 1"),
             (editing.sharedChangeNotice(at: 1), "저장하면 함께 바뀝니다: dev/B › pw 외 1"),
             (ValueRemovalNotice.lastReference(["dev/A › 암호", "dev/B › 아이디"]), "더 쓰는 곳이 없는 값 2개가 함께 지워집니다: dev/A › 암호 외 1"),
@@ -254,7 +321,7 @@ final class ReferenceAdditionTests: XCTestCase {
         }
         let columnLines = contents.referenceSources(for: third.item.id).map(ItemLabel.text)
             + contents.referenceFields(of: first.item.id, for: third.item.id).map { "\($0.name) \($0.purpose.label)" }
-        let shown = (expected.map(\.1) + prompt.lines + columnLines + [String(describing: draft)]).joined(separator: "\n")
+        let shown = (expected.map(\.1) + referenced + columnLines + [String(describing: draft)]).joined(separator: "\n")
         XCTAssertFalse(shown.contains(fixtureValue(1)) || shown.contains(fixtureValue(3)) || shown.contains("dummy-user"),
                        "값 내용이 문구에 있다")
     }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// 공용 부품 (#1474). 화면은 여기 부품과 Tokens.swift 의 이름으로 짠다.
@@ -109,5 +110,46 @@ private struct HoverHighlight: ViewModifier {
             .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous)
                 .fill(hovering ? Palette.hoverFill : Color.clear))
             .onHover { hovering = $0 }
+    }
+}
+
+/// 토스트 상태 (#1512). 흐름을 막지 않는 알림 한 줄이고 몇 초 뒤 스스로 사라진다. 새 토스트는 이전 것을 바꾼다.
+final class ToastState: ObservableObject {
+    @Published private(set) var text: String?
+    private var dismissal: DispatchWorkItem?
+
+    /// nil 이면 떠 있던 토스트를 지운다.
+    func show(_ text: String?) {
+        dismissal?.cancel()
+        self.text = text
+        guard text != nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.text = nil }
+        dismissal = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Duration.toast, execute: work)
+    }
+}
+
+extension View {
+    /// 화면 위쪽에 토스트를 겹쳐 띄운다. 화면 크기를 바꾸지 않고, 아래 버튼과 클릭을 가리지 않는다.
+    func toast(_ state: ToastState) -> some View {
+        overlay(alignment: .top) { ToastView(state: state) }
+    }
+}
+
+private struct ToastView: View {
+    @ObservedObject var state: ToastState
+
+    var body: some View {
+        if let text = state.text {
+            Text(text)
+                .textStyle(.emphasis)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Space.card)
+                .background(Palette.toastFill, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                    .strokeBorder(Palette.cardBorder, lineWidth: Palette.cardBorderWidth))
+                .padding(Space.screen)
+                .allowsHitTesting(false)
+        }
     }
 }

@@ -67,7 +67,7 @@ public struct VaultValue: Equatable, Codable, Identifiable {
         isFile ? Data(base64Encoded: value) : nil
     }
 
-    /// 같은 값인가. 종류와 내용만 본다. 참조로 바꿀 후보를 찾는 데 쓴다.
+    /// 같은 값인가. 종류와 내용만 본다. 저장할 때 가리킬 기존 값을 찾는 데 쓴다.
     func hasSameValue(as other: VaultValue) -> Bool {
         kind == other.kind && value == other.value
     }
@@ -112,16 +112,6 @@ public struct ItemDraft: Equatable {
     public mutating func addReference(_ name: String, purpose: Purpose, valueID: UUID, environmentName: String? = nil) {
         item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: valueID, environmentName: environmentName))
     }
-}
-
-/// 「참조로 바꿀까요」 후보 (ADR-0053 「흐름」 값 참조). 저장할 필드의 값이 금고의 다른 값과 같다.
-/// 화면이 묻고 Touch ID 를 받은 뒤에만 VaultContents.useReference 로 바꾼다. 값은 담지 않는다.
-public struct ReferenceCandidate: Equatable {
-    public let fieldName: String
-    /// 참조로 바꿀 금고의 기존 값.
-    public let valueID: UUID
-    /// 그 값을 쓰는 항목.
-    public let usedBy: [UUID]
 }
 
 private let masked = "<masked>"

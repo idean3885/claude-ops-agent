@@ -46,6 +46,12 @@ enum Column {
     static let referenceHeight: CGFloat = 440
 }
 
+/// 화면에 머무는 시간(초).
+enum Duration {
+    /// 토스트 (#1512). 「항목 › 필드」 한 줄을 읽을 만큼이다.
+    static let toast: TimeInterval = 4
+}
+
 /// 흐리게 보이는 정도.
 enum Emphasis {
     /// 삭제 예정 항목 줄 (#1485).
@@ -66,6 +72,8 @@ enum Palette {
     static let hoverFill = Color.primary.opacity(0.1)
     /// 열 보기에서 고른 줄 · 놓을 필드의 배경 (#1507). 어느 항목 · 필드에 값을 놓는지 보이게 한다.
     static let selectedFill = Color.accentColor.opacity(0.18)
+    /// 토스트의 배경 (#1512). 내용 위에 겹쳐 뜨므로 뒤 글자가 비치지 않게 불투명하다.
+    static let toastFill = Color(nsColor: .windowBackgroundColor)
 }
 
 /// 글꼴과 글자 색을 묶은 글자 모양. `.textStyle(.note)` 로 쓴다.

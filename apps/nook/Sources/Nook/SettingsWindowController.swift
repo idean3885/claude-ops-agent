@@ -195,7 +195,7 @@ struct PurposeReviewView: View {
 
 // MARK: 백업 섹션
 
-/// 백업 섹션: 지금 폴더 경로와 「폴더 변경…」 · 「폴더 열기」. 백업은 끌 수 없다(ADR-0053 「흐름」 백업).
+/// 백업 섹션: 지금 폴더 경로와 「폴더 변경…」 · 「폴더 열기」. 백업은 끌 수 없다(DESIGN.md 「흐름」 백업).
 struct BackupSectionState: Equatable {
     var folder: String?
     /// 마지막 금고 쓰기의 백업 복사가 실패했다. 저장은 됐다.

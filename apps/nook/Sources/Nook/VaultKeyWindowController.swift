@@ -22,7 +22,7 @@ final class VaultKeyModel: ObservableObject {
     @Published var message: String?
 }
 
-/// 처음 설정 · 지문 변경 복구 · 백업 복원 창 (ADR-0053 「흐름」).
+/// 처음 설정 · 지문 변경 복구 · 백업 복원 창 (DESIGN.md 「흐름」).
 /// 복구 코드는 화면에만 보이고 클립보드로 넘기지 않는다. 사람이 종이에 적는다.
 final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile

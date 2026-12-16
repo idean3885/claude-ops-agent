@@ -23,7 +23,7 @@ final class ImportModel: ObservableObject {
     @Published var message: String?
 }
 
-/// 키체인에서 가져오기 창 (ADR-0053 「흐름」 이관, #1469). 앱이 키체인을 직접 읽고 에이전트를 거치지 않는다.
+/// 키체인에서 가져오기 창 (DESIGN.md 「흐름」 이관, #1469). 앱이 키체인을 직접 읽고 에이전트를 거치지 않는다.
 /// 목록 읽기는 키 이름만 읽고, 값은 「옮기기」를 누른 뒤에만 읽는다. 앱은 원래 키체인 항목을 지우지 않는다.
 final class ImportWindowController: NSWindowController {
     private let vault: VaultFile
