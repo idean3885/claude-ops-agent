@@ -1825,6 +1825,7 @@ function runBodyLintGuard(command) {
 // 직접 push 가 통과했다. 둘 다 category 는 `repo` 라 category 단위로는 나뉘지 않는다.
 // 그래서 갈래 키를 category 보다 좁게 둔다 (scope).
 function runActionGate(command, sessionId, hookCwd) {
+  const NOT_IN_ALL_SCOPES = new Set(['issue-create']);
   const allowed = allowedScopes(sessionId);
   // `all` 이 열려 있어도 탐지는 한다. 동거 검사(#386)는 게이트가 열린 동안에만 발동하기 때문이다.
   let ops = detectGatedActions(command, hookCwd);
@@ -1837,7 +1838,9 @@ function runActionGate(command, sessionId, hookCwd) {
   // cluster-exec 는 cluster-write 에서 나뉘어 나온 갈래다. 기존에 cluster-write 로 열던 개방이 exec 를
   // 계속 통과하도록 cluster-write 가 열려 있으면 함께 통과시킨다 (#445).
   const isOpen = scope => allowed.has(scope) || (scope === 'cluster-exec' && allowed.has('cluster-write'));
-  const outside = allowed.has('all') ? [] : ops.filter(o => !isOpen(o.scope || 'unscoped'));
+  // issue-create 는 all 로 열리지 않는다. 머지 · 강제 푸시를 위해 연 all 이 이슈 생성까지 통과시키면 생성 승인이 다시 문장으로 돌아간다 (#1510)
+  const coveredByAll = scope => allowed.has('all') && !NOT_IN_ALL_SCOPES.has(scope);
+  const outside = ops.filter(o => !coveredByAll(o.scope || 'unscoped') && !isOpen(o.scope || 'unscoped'));
   return { blocked: outside.length > 0, ops: outside, detected: ops, allowed: [...allowed] };
 }
 
@@ -2094,6 +2097,9 @@ function detectRepoActions(command) {
       ops.push({ category: 'repo', scope: 'repo-release', tool: 'gh release', verb: m[1] });
     } else if ((m = seg.match(/^(?:\S*\/)?gh\s+repo\s+(delete|archive)\b/))) {
       ops.push({ category: 'repo', scope: 'repo-delete', tool: 'gh repo', verb: m[1] });
+    } else if ((m = seg.match(/^(?:(?:ba)?sh\s+)?(?:\S*\/)?(gh-issue\.sh\s+create|issue-create\.sh)\b/))) {
+      // 이슈 생성은 트래커에서 지우는 일이 사람 몫이라 복구 비용이 크다. 문장 승인으로 열지 않고 사람이 연 갈래로만 통과시킨다 (#1510)
+      ops.push({ category: 'repo', scope: 'issue-create', tool: m[1].split(/\s+/)[0], verb: 'create' });
     } else if (/^(?:\S*\/)?git\s+push\b/.test(seg)) {
       // `+<refspec>` 도 강제 push 다. 옵션이 아닌 낱말이 `+` 로 시작하는지 본다 (#1133).
       const plusRefspec = seg.split(/\s+/).slice(2).some(t => /^["']?\+[^\s"']/.test(t));
