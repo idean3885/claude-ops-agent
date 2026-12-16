@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 상단 바 암호 앱 설치의 유일한 진입점. 멱등이라 업데이트도 이 명령 하나다.
-#   서명 신원 확인(없으면 만든다) → 빌드 · 서명 → ~/Applications 교체 → LaunchAgent 로 실행(로그인 때 자동 실행 · 에이전트 XPC 서비스)
+#   서명 신원 확인(없으면 만든다) → 빌드 · 서명 → /Applications 교체 → LaunchAgent 로 실행(로그인 때 자동 실행 · 에이전트 XPC 서비스)
 #   → 명령줄 도구 nook 링크 → 업데이트 작업 등록(launchd, #1470) → 손쉬운 사용 권한 확인
 # 사람 몫:
 #   - 최초 설치: 인증서 신뢰 대화상자의 맥 로그인 암호 1회, 손쉬운 사용 토글 1회.
@@ -18,8 +18,12 @@ SIGN_ID="${NOOK_SIGN_ID:-$DEFAULT_SIGN_ID}"
 # make-cert.sh 가 지금 방식(서명 키 접근 목록에 codesign 없음)으로 키를 만들 때 남기는 표식.
 SIGNING_KEY_MARKER="$HOME/Library/Application Support/Nook/signing-key-acl-v2"
 DIST="${NOOK_DIST:-$HOME/Library/Caches/Nook/dist}"
-TARGET_DIR="$HOME/Applications"
+# Finder 「응용 프로그램」 · Spotlight · Launchpad 에 보이는 자리. 상단 바 아이콘이 가려지면 사람이 여기서 앱을 다시 열어 설정에 닿는다 (#1507).
+# admin 그룹이 쓸 수 있어 관리자 계정이면 sudo 가 필요 없다.
+TARGET_DIR="/Applications"
 TARGET="$TARGET_DIR/Nook.app"
+# #1507 이전 설치 자리. 홈 폴더 아래라 Finder 목록 · Spotlight 색인에 나오지 않을 수 있었다. 설치 뒤 지운다.
+LEGACY_TARGET_DIR="$HOME/Applications"
 ACCESSIBILITY_PANE="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 # 앱을 띄우는 LaunchAgent. 에이전트 XPC 서비스(MachServices)는 launchd 가 앱을 띄웠을 때만 등록된다 (#1468).
 AGENT_LABEL="io.github.idean3885.nook"
@@ -58,9 +62,9 @@ if pgrep -xq "$OLD_NAME"; then
   sleep 2
   pkill -x "$OLD_NAME" || true
 fi
-if [ -d "$TARGET_DIR/$OLD_NAME.app" ]; then
-  rm -rf "$TARGET_DIR/$OLD_NAME.app"
-  echo "install.sh: 이전 이름의 앱을 지웠다: $TARGET_DIR/$OLD_NAME.app. 손쉬운 사용 목록에 남은 $OLD_NAME 항목은 「-」로 지운다."
+if [ -d "$LEGACY_TARGET_DIR/$OLD_NAME.app" ]; then
+  rm -rf "$LEGACY_TARGET_DIR/$OLD_NAME.app"
+  echo "install.sh: 이전 이름의 앱을 지웠다: $LEGACY_TARGET_DIR/$OLD_NAME.app. 손쉬운 사용 목록에 남은 $OLD_NAME 항목은 「-」로 지운다."
 fi
 rm -rf "$HOME/Library/Caches/$OLD_NAME"
 
@@ -104,11 +108,15 @@ if pgrep -xq Nook; then
     wait_until_stopped 5 || { echo "install.sh: Nook 가 종료되지 않는다." >&2; exit 1; }
   fi
 fi
-mkdir -p "$TARGET_DIR"
+[ -w "$TARGET_DIR" ] || { echo "install.sh: $TARGET_DIR 에 쓸 수 없다. 관리자(admin) 계정에서 실행한다." >&2; exit 1; }
 rm -rf "$TARGET"
 ditto "$DIST/Nook.app" "$TARGET"
 codesign --verify --strict "$TARGET"
 echo "install.sh: 설치했다: $TARGET"
+if [ -d "$LEGACY_TARGET_DIR/Nook.app" ]; then
+  rm -rf "$LEGACY_TARGET_DIR/Nook.app"
+  echo "install.sh: 이전 설치 자리의 앱을 지웠다: $LEGACY_TARGET_DIR/Nook.app. 손쉬운 사용 목록에 그 경로의 Nook 이 남아 있으면 「-」로 지운다."
+fi
 
 # 4. 실행. LaunchAgent(RunAtLoad · MachServices)로 등록해 띄운다. 로그인할 때도 이 등록으로 뜨고,
 #    nook 요청이 오면 앱이 꺼져 있어도 launchd 가 띄운다. 앱은 시작할 때 손쉬운 사용 권한이 없으면 요청해 목록에 자신을 올린다.

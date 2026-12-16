@@ -2,8 +2,10 @@ import Foundation
 
 /// 금고 파일의 본문 (ADR-0053 「도메인」 금고 파일). 항목 · 값 · 회전 보류를 함께 담아 한 번에 암호화한다.
 /// 형식 2(#1485)부터 필드는 값을 담지 않고 values 의 값을 id 로 참조한다. 형식 1(필드가 값을 직접 가진 본문)은 읽을 때 옮긴다(LegacyVault).
+/// 형식 3(#1507)부터 값은 이름을 가진다. 형식 2 는 읽을 때 값 이름을 필드 이름으로 채운다(fillMissingValueNames).
 public struct VaultContents: Equatable, Codable {
-    public static let currentFormatVersion = 2
+    public static let currentFormatVersion = 3
+    static let unnamedValuesFormatVersion = 2
 
     public var formatVersion: Int
     public private(set) var items: [VaultItem]
@@ -36,21 +38,45 @@ public struct VaultContents: Equatable, Codable {
         case formatVersion, items, values, pending, registeredPrograms
     }
 
-    /// 형식 1 은 새 형식으로 옮겨 읽고, 모르는 형식은 읽지 않는다.
+    /// 형식 1 · 2 는 새 형식으로 옮겨 읽고, 모르는 형식은 읽지 않는다.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decode(Int.self, forKey: .formatVersion)
         switch version {
         case LegacyVault.formatVersion:
             self = try LegacyVault.Contents(from: decoder).migrated()
-        case Self.currentFormatVersion:
-            formatVersion = version
+        case Self.unnamedValuesFormatVersion, Self.currentFormatVersion:
+            formatVersion = Self.currentFormatVersion
             items = try container.decode([VaultItem].self, forKey: .items)
             values = try container.decode([VaultValue].self, forKey: .values)
             pending = try container.decode([PendingSecret].self, forKey: .pending)
             registeredPrograms = try container.decodeIfPresent([AdapterRegistration].self, forKey: .registeredPrograms) ?? []
+            fillMissingValueNames()
         default:
             throw VaultFile.Failure.unsupportedVersion
+        }
+    }
+
+    /// 이름이 없는 값(형식 2 까지)에 이름을 채운다: 그 값을 처음 참조하는 필드의 이름이다(항목 저장 순서 → 필드 순서).
+    /// 같은 항목이 쓰는 값끼리 이름이 겹치면 뒤에 채우는 값에 「 2」 · 「 3」을 붙여 가른다. 같은 항목의 두 값이 같은 이름이면
+    /// 이름으로 두 값을 가를 수 없다. 서로 다른 항목에서만 쓰는 값은 이름이 같아도 둔다. 화면은 값 이름이 아니라 「항목 › 필드」로 값을 가리킨다.
+    private mutating func fillMissingValueNames() {
+        var named: Set<UUID> = Set(values.filter(\.hasName).map(\.id))
+        for item in items {
+            for field in item.fields {
+                guard let index = values.firstIndex(where: { $0.id == field.valueID }), !named.contains(field.valueID) else { continue }
+                let neighbours = Set(items.filter { $0.fields.contains { $0.valueID == field.valueID } }
+                    .flatMap { $0.fields.map(\.valueID) })
+                let taken = Set(values.filter { neighbours.contains($0.id) && named.contains($0.id) }.map(\.name))
+                var candidate = field.name
+                var suffix = 2
+                while taken.contains(candidate) {
+                    candidate = "\(field.name) \(suffix)"
+                    suffix += 1
+                }
+                values[index].name = candidate
+                named.insert(field.valueID)
+            }
         }
     }
 
@@ -116,6 +142,8 @@ public struct VaultContents: Equatable, Codable {
         case unknownItem
         /// 항목에 그 이름의 칸이 없다.
         case unknownField
+        /// 값 이름이 비었다 (#1507). 새 값의 이름은 그 값을 만든 필드의 이름이라 비지 않는다.
+        case emptyName
     }
 
     /// 값을 지운다. 쓰는 곳이 하나라도 남아 있으면 지우지 않는다(ADR-0053 「흐름」 값 참조).
@@ -132,12 +160,9 @@ public struct VaultContents: Equatable, Codable {
     public func referenceCandidates(for draft: ItemDraft) -> [ReferenceCandidate] {
         draft.item.fields.flatMap { field -> [ReferenceCandidate] in
             guard let saving = draft.values.last(where: { $0.id == field.valueID }) ?? value(id: field.valueID) else { return [] }
-            return values
-                .filter { $0.id != saving.id && $0.hasSameValue(as: saving) }
-                .map { existing in
-                    ReferenceCandidate(fieldName: field.name, valueID: existing.id,
-                                       usedBy: usages(ofValue: existing.id).map(\.id))
-                }
+            return valuesWithSameContent(as: saving).map { existing in
+                ReferenceCandidate(fieldName: field.name, valueID: existing.id, usedBy: usages(ofValue: existing.id).map(\.id))
+            }
         }
     }
 
@@ -161,6 +186,7 @@ public struct VaultContents: Equatable, Codable {
     /// 보류를 넣지 않고 다른 칸만 고쳐 저장해도 보류는 남는다. 목적지에서 이미 바꾼 새 값일 수 있어 지우면 잃는다 (#1472).
     public mutating func save(_ item: VaultItem, values changed: [VaultValue] = []) throws {
         try item.validate()
+        guard changed.allSatisfy(\.hasName) else { throw ValueRejection.emptyName }
         var next = self
         for value in changed {
             if let index = next.values.firstIndex(where: { $0.id == value.id }) {

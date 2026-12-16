@@ -103,7 +103,7 @@ struct StatusPopoverView: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, Space.hairline)
-        .help("Enter: 입력 순서대로 입력 · Tab: 필드 하나만 입력하거나 복사 · Esc: 닫기")
+        .help(UsageGuide.help(hotKey: hotKey))
     }
 
     @ViewBuilder
@@ -151,7 +151,7 @@ struct StatusPopoverView: View {
                     VStack(alignment: .leading, spacing: Space.tight) {
                         ForEach(rows) { row in
                             ItemListLine(row: row, isRotationPending: model.pending.contains(row.id), open: actions.openItem,
-                                         delete: actions.delete, restore: actions.restore)
+                                         type: nil, delete: actions.delete, restore: actions.restore)
                         }
                     }
                 }
@@ -232,10 +232,12 @@ struct StatusPopoverView: View {
 
 /// 항목 목록 한 줄 (팝오버 · 설정의 금고 섹션이 같이 쓴다, #1485). 이름을 누르면 조회 화면이 열린다.
 /// 삭제 버튼 자리는 하나이고, 지우면 같은 자리 · 같은 폭의 「복구」가 된다. 삭제 예정 줄은 흐리게 남은 시간을 보인다.
+/// 「입력」은 관리 윈도우(설정의 금고 섹션)에만 있다. 팝오버는 type 을 넘기지 않는다 (#1507).
 struct ItemListLine: View {
     let row: ItemListRow
     let isRotationPending: Bool
     let open: (UUID) -> Void
+    let type: ((UUID) -> Void)?
     let delete: (UUID) -> Void
     let restore: (UUID) -> Void
 
@@ -263,7 +265,18 @@ struct ItemListLine: View {
                     .fixedSize()
             }
             Spacer()
+            inputButton
             slotButton
+        }
+    }
+
+    @ViewBuilder
+    private var inputButton: some View {
+        if let type, row.input != .hidden {
+            Button("입력") { type(row.id) }
+                .buttonKind(.secondary)
+                .disabled(row.input != .enabled)
+                .help(row.input.help(hotKey: GlobalHotKey.label))
         }
     }
 

@@ -38,11 +38,13 @@ public enum DeleteSlot: Equatable {
     }
 }
 
-/// 항목 목록(팝오버 · 설정) 한 줄. 값은 없고 이름 · 삭제 자리만 있다. 삭제 예정 줄은 흐리게 남은 시간을 보인다.
+/// 항목 목록(팝오버 · 설정) 한 줄. 값은 없고 이름 · 입력 버튼 자리 · 삭제 자리만 있다. 삭제 예정 줄은 흐리게 남은 시간을 보인다.
 public struct ItemListRow: Identifiable, Equatable {
     public let id: UUID
     public let label: String
     public let slot: DeleteSlot
+    /// 관리 윈도우(설정의 금고 섹션)에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
+    public let input: InputButton
 
     public var isPendingDeletion: Bool { slot != .delete }
 
@@ -57,8 +59,12 @@ public struct ItemListRow: Identifiable, Equatable {
     }
 
     /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
-    public static func rows(_ items: [VaultItem], at now: Date) -> [ItemListRow] {
-        items.map { ItemListRow(id: $0.id, label: PickerFlow.label($0), slot: DeleteSlot.of($0, at: now)) }
+    /// inputTarget 은 관리 윈도우만 넘긴다: 단축키 때 기억한 앱이 있는지. nil 이면 입력 버튼을 두지 않는 목록(팝오버)이다.
+    public static func rows(_ items: [VaultItem], at now: Date, inputTarget: Bool? = nil) -> [ItemListRow] {
+        items.map { item in
+            ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
+                        input: inputTarget.map { InputButton.of(item, hasTarget: $0) } ?? .hidden)
+        }
     }
 }
 
@@ -141,8 +147,39 @@ public enum EditorOpening: Equatable {
 
 // MARK: 값 참조 (ADR-0053 「흐름」 값 참조)
 
+/// 값을 가리키는 경로 (#1507). 값은 「항목 › 필드」로만 가리킨다. 값 이름은 같은 항목 · 같은 용도에서 겹쳐 구분되지 않는다.
+public enum ValuePath {
+    /// 「dev/A › 암호」.
+    public static func of(_ item: VaultItem, field: String) -> String {
+        text(reference: item.reference, field: field)
+    }
+
+    static func text(reference: String, field: String) -> String {
+        "\(reference) › \(field)"
+    }
+
+    /// 그 값을 가리키는 모든 필드의 경로(항목 목록 순서 → 필드 순서). 삭제 예정 항목도 쓰는 곳이다.
+    public static func all(ofValue valueID: UUID, in contents: VaultContents) -> [String] {
+        contents.usages(ofValue: valueID).flatMap { item in
+            item.fields.filter { $0.valueID == valueID }.map { of(item, field: $0.name) }
+        }
+    }
+
+    /// 그 필드 말고 같은 값을 가리키는 곳. 그 값을 바꾸면 함께 바뀌는 곳이다.
+    public static func others(ofValue valueID: UUID, in contents: VaultContents, excluding itemID: UUID, field: String) -> [String] {
+        let own = contents.item(id: itemID).map { of($0, field: field) }
+        return all(ofValue: valueID, in: contents).filter { $0 != own }
+    }
+
+    /// 여러 곳이면 「첫 경로 외 N」.
+    public static func summary(_ paths: [String]) -> String {
+        guard let first = paths.first else { return "" }
+        return paths.count > 1 ? "\(first) 외 \(paths.count - 1)" : first
+    }
+}
+
 /// 저장할 때 「같은 값이 이미 있습니다. 참조로 바꿀까요」. 이번에 넣는 값만 본다(그대로 둔 값은 다시 묻지 않는다).
-/// 문구에는 필드 이름과 쓰는 곳 항목 이름만 있고 값은 없다.
+/// 문구에는 필드 이름과 같은 값을 가리키는 「항목 › 필드」만 있고 값 내용은 없다 (#1507).
 public struct ReferencePrompt: Equatable {
     public static let message = "같은 값이 이미 있습니다. 참조로 바꿀까요"
 
@@ -159,35 +196,32 @@ public struct ReferencePrompt: Equatable {
         }
         guard !candidates.isEmpty else { return nil }
         let lines = candidates.map { candidate in
-            "필드 「\(candidate.fieldName)」 · 쓰는 곳: \(Self.names(candidate.usedBy, in: contents))"
+            "필드 「\(candidate.fieldName)」: 같은 값이 이미 있습니다: \(ValuePath.summary(ValuePath.all(ofValue: candidate.valueID, in: contents)))"
         }
         return ReferencePrompt(candidates: candidates, lines: lines)
     }
+}
 
-    static func names(_ ids: [UUID], in contents: VaultContents) -> String {
-        ids.compactMap { contents.item(id: $0)?.reference }.joined(separator: ", ")
+/// 값이 함께 지워질 때의 확인 문구 (ADR-0053 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
+public enum ValueRemovalNotice {
+    /// 항목을 지울 때: 그 항목만 쓰던 값(값마다 경로 하나). 값은 삭제 예정 10분이 지나 삭제가 확정될 때 함께 지워진다.
+    public static func itemDeletion(_ paths: [String]) -> String {
+        "이 항목만 쓰는 값 \(paths.count)개도 함께 지워집니다: \(ValuePath.summary(paths))"
+    }
+
+    /// 저장으로 필드가 다른 값을 가리키거나 없어져 마지막 참조가 사라지는 값(값마다 경로 하나).
+    public static func lastReference(_ paths: [String]) -> String {
+        "더 쓰는 곳이 없는 값 \(paths.count)개가 함께 지워집니다: \(ValuePath.summary(paths))"
     }
 }
 
-/// 편집 화면의 「기존 값 참조」 선택지. 값 내용은 보이지 않고 그 값을 쓰는 곳 항목 이름으로 고른다.
-public struct ValueChoice: Identifiable, Equatable {
-    public let id: UUID
-    public let label: String
-    public let isFile: Bool
-    public let isSecret: Bool
-    /// 파일 키의 원래 파일 이름(표시용). 텍스트는 nil 이다.
-    public let fileName: String?
+// MARK: 용도 다시 맞추기 (#1507)
 
-    /// 금고의 값 중 그 종류(텍스트 · 파일)인 것. 쓰는 곳이 없는 값은 남지 않으므로 늘 쓰는 곳이 있다.
-    public static func choices(in contents: VaultContents, file: Bool) -> [ValueChoice] {
-        contents.values.filter { $0.isFile == file }.compactMap { value in
-            let users = contents.usages(ofValue: value.id)
-            guard !users.isEmpty else { return nil }
-            let purposes = Set(users.flatMap { $0.fields.filter { $0.valueID == value.id }.map(\.purpose.label) })
-            let label = "쓰는 곳: \(users.map(\.reference).joined(separator: ", ")) (\(purposes.sorted().joined(separator: " · ")))"
-            return ValueChoice(id: value.id, label: label, isFile: value.isFile, isSecret: value.isSecret, fileName: value.fileName)
-        }
-        .sorted { $0.label < $1.label }
+extension PurposeChange {
+    /// 후보 한 줄: 「항목 · 필드 「이름」: 암호 → 앱키」. 값은 없다.
+    public func line(in contents: VaultContents) -> String {
+        let item = contents.item(id: itemID).map(ItemLabel.text) ?? ""
+        return "\(item) · 필드 「\(fieldName)」: \(current.label) → \(suggested.label)"
     }
 }
 
@@ -245,8 +279,10 @@ public struct ItemOverview: Equatable {
     public struct FieldLine: Equatable {
         public let name: String
         public let purpose: String
-        /// 둘 이상이 쓰는 값이면 「참조: 쓰는 곳 N」.
+        /// 다른 필드도 가리키는 값이면 「함께 바뀌는 곳: 항목 › 필드 외 N」 (#1507).
         public let reference: String?
+        /// 줄에 「복사」를 둔다: 텍스트 필드이고 항목이 삭제 예정이 아니다. 파일 키는 복사하지 않는다 (#1479, #1507).
+        public let canCopy: Bool
     }
 
     public let title: String
@@ -264,8 +300,10 @@ public struct ItemOverview: Equatable {
     public static func make(_ item: VaultItem, in contents: VaultContents, at now: Date) -> ItemOverview {
         let registry = contents.adapterRegistry
         let fields = item.fields.map { field -> FieldLine in
-            let users = contents.usages(ofValue: field.valueID).count
-            return FieldLine(name: field.name, purpose: field.purpose.label, reference: users > 1 ? "참조: 쓰는 곳 \(users)" : nil)
+            let others = ValuePath.others(ofValue: field.valueID, in: contents, excluding: item.id, field: field.name)
+            return FieldLine(name: field.name, purpose: field.purpose.label,
+                             reference: others.isEmpty ? nil : "함께 바뀌는 곳: \(ValuePath.summary(others))",
+                             canCopy: FieldCopy.allows(field, of: item))
         }
         let adapter = item.deliveryAdapter.map { AdapterName.of($0, registry: registry) } ?? "없음 (단축키 입력만)"
         let delegations = item.delegationTargets.map {
@@ -281,7 +319,7 @@ public struct ItemOverview: Equatable {
         } else {
             deletion = nil
         }
-        return ItemOverview(title: PickerFlow.label(item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
+        return ItemOverview(title: ItemLabel.text(item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
                             delegations: delegations, authScheme: item.authScheme == nil ? "인증 방식 없음" : "인증 방식 있음",
                             tunnel: tunnel, deletion: deletion)
     }
@@ -292,7 +330,12 @@ public struct ItemOverview: Equatable {
 /// 팝오버의 사용 안내 한 줄. 단축키는 앱이 실제로 등록한 값을 넣는다.
 public enum UsageGuide {
     public static func text(hotKey: String) -> String {
-        "로그인 입력란에 커서 → \(hotKey) → 항목 선택 → Enter"
+        "입력란에 커서 → \(hotKey) → 항목 줄 「입력」"
+    }
+
+    /// 사용 안내 줄에 마우스를 올리면 보이는 설명.
+    public static func help(hotKey: String) -> String {
+        "\(hotKey) 는 Nook 관리 윈도우를 엽니다. 항목 줄의 「입력」이 단축키를 누를 때 앞에 있던 앱의 입력란에 입력합니다"
     }
 }
 
@@ -422,4 +465,98 @@ public struct AdapterRow: Identifiable, Equatable {
         case nil: return "표시 없음 · 쓰기로 봄"
         }
     }
+}
+
+// MARK: 목록 이름
+
+/// 목록 · 조회 화면의 항목 이름. 북마크처럼 환경 · 이름만 보인다. 목적지는 덧붙이지 않는다 (#1472).
+public enum ItemLabel {
+    public static func text(_ item: VaultItem) -> String {
+        item.environment.isEmpty ? item.name : "\(item.environment) · \(item.name)"
+    }
+}
+
+// MARK: 입력 · 복사 (ADR-0053 「흐름」 단축키 입력, #1507)
+
+/// 관리 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
+public enum InputButton: Equatable {
+    /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 타이핑할 텍스트 필드가 없다(파일 키만 있는 항목 등).
+    case hidden
+    /// 버튼은 보이되 누를 수 없다: 단축키로 연 윈도우가 아니라 입력할 앱을 모른다(아이콘 · Finder 로 연 경우).
+    case disabled
+    case enabled
+
+    public static func of(_ item: VaultItem, hasTarget: Bool) -> InputButton {
+        guard item.deletedAt == nil, typesAnyField(item) else { return .hidden }
+        return hasTarget ? .enabled : .disabled
+    }
+
+    /// 입력 순서가 가리키는 텍스트 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
+    /// 파일 키는 입력 순서에 들 수 없지만(VaultItem.validate) 여기서도 세지 않는다.
+    private static func typesAnyField(_ item: VaultItem) -> Bool {
+        item.inputOrder.contains { step in
+            guard case .field(let name) = step, let field = item.field(named: name) else { return false }
+            return !field.isFile
+        }
+    }
+
+    public func help(hotKey: String) -> String {
+        switch self {
+        case .enabled: return "Nook 윈도우를 내리고, 단축키를 누를 때 앞에 있던 앱의 입력란에 입력 순서대로 입력합니다"
+        case .disabled: return "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 로 이 윈도우를 열면 누를 수 있습니다"
+        case .hidden: return ""
+        }
+    }
+}
+
+/// 단축키를 누를 때 앞 앱을 입력할 앱으로 기억할지. 이 앱 자신이 앞이면(이미 앞에 있는 관리 윈도우에서 다시 누름)
+/// 기억을 바꾸지 않는다. 앞 앱을 알 수 없어도 바꾸지 않는다.
+public enum InputTarget {
+    public static func remembers(front: AppIdentity?, own: AppIdentity) -> Bool {
+        guard let front else { return false }
+        return !FrontAppGuard.isOwn(front, own: own)
+    }
+}
+
+/// 「입력」을 누른 뒤 Nook 윈도우를 내리고 나서의 판정. 기억한 앱이 그대로 앞일 때만 타이핑한다(FrontAppGuard).
+public enum InputDecision: Equatable {
+    case type
+    case noTarget
+    case frontAppChanged
+
+    public static func decide(remembered: AppIdentity?, current: AppIdentity?, own: AppIdentity) -> InputDecision {
+        guard let remembered else { return .noTarget }
+        return FrontAppGuard.allowsTyping(remembered: remembered, current: current, own: own) ? .type : .frontAppChanged
+    }
+
+    /// 입력하지 않았을 때 알리는 문구(제목 · 설명). 타이핑하면 알리지 않는다.
+    public func notice(hotKey: String) -> (title: String, detail: String)? {
+        switch self {
+        case .type:
+            return nil
+        case .noTarget:
+            return ("입력하지 않았습니다.", "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+        case .frontAppChanged:
+            return ("입력하지 않았습니다.", "앞에 있는 앱이 단축키를 누를 때와 다릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+        }
+    }
+}
+
+/// 조회 화면의 「복사」 대상. 텍스트 필드만, 삭제 예정이 아닌 항목만이다. 값은 SecretClipboard.copyField 로만 나간다.
+public enum FieldCopy {
+    public static func allows(_ field: VaultItem.Field, of item: VaultItem) -> Bool {
+        item.deletedAt == nil && !field.isFile
+    }
+}
+
+
+/// 같은 항목의 편집 화면과 참조 추가 윈도우를 함께 열지 않는다 (#1507). 편집 저장은 항목 전체를 덮어써서,
+/// 열어 둔 편집 화면이 그사이 참조 추가로 더한 필드를 조용히 지운다. 열린 쪽이 같은 항목이면 새로 열지 않는다.
+public enum SameItemWindows {
+    public static func conflicts(open: UUID?, requested: UUID) -> Bool {
+        open == requested
+    }
+
+    public static let message = "이 항목을 고치는 다른 윈도우가 열려 있습니다"
+    public static let detail = "열려 있는 윈도우에서 먼저 저장하거나 닫은 뒤 다시 여세요. 둘을 함께 저장하면 먼저 저장한 내용이 지워집니다."
 }

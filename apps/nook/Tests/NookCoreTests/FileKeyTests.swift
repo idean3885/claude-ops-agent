@@ -60,9 +60,9 @@ final class FileKeyModelTests: XCTestCase {
         XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(directory.path))
     }
 
-    // 상황: 텍스트 키와 파일 키가 함께 있는 항목을 단축키로 입력하거나 칸 하나를 고른다.
-    // 기대: 파일 키는 입력 순서 · 칸 목록에 없다. 파일 내용을 앞 앱에 치거나 복사하면 키가 화면 · 기록에 남는다.
-    func test_파일_키는_입력_순서와_칸_목록에서_빠진다() throws {
+    // 상황: 텍스트 키와 파일 키가 함께 있는 항목을 「입력」으로 입력하거나 조회 화면에서 필드 하나를 복사한다.
+    // 기대: 파일 키는 입력 순서 · 복사 대상에 없다. 파일 내용을 앞 앱에 치거나 복사하면 키가 화면 · 기록에 남는다.
+    func test_파일_키는_입력_순서와_복사_대상에서_빠진다() throws {
         var form = RegisterForm.new
         form.name = "server"
         form.renameField(at: 0, to: "user")
@@ -76,10 +76,9 @@ final class FileKeyModelTests: XCTestCase {
         XCTAssertEqual(item.fields.map(\.name), ["user", "키2", "otp"])
         XCTAssertEqual(item.fields[1].purpose, .fileKey)
         XCTAssertEqual(item.inputOrder, [.field(name: "user"), .tab, .field(name: "otp")])
-        XCTAssertEqual(PickerFlow.fieldActions(item), [.type(fieldName: "user"), .copy(fieldName: "user"),
-                                                      .type(fieldName: "otp"), .copy(fieldName: "otp")])
 
         let contents = try vaultContents(draft)
+        XCTAssertEqual(ItemOverview.make(item, in: contents, at: Date()).fields.map(\.canCopy), [true, false, true])
         var typed = item
         typed.inputOrder = [.field(name: "키2")]
         XCTAssertThrowsError(try typed.validate()) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }

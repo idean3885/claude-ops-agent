@@ -1,9 +1,10 @@
 import Foundation
 
-/// 형식 1 금고 본문 (#1485 이전): 필드가 값을 직접 가졌다. 읽을 때 형식 2(값 참조)로 옮긴다.
+/// 형식 1 금고 본문 (#1485 이전): 필드가 값을 직접 가졌다. 읽을 때 지금 형식(값 참조 · 값 이름)으로 옮긴다.
 ///
 /// 옮기는 규칙:
 /// - 필드 값마다 단독 값을 하나씩 만든다. 같은 내용의 값도 합치지 않는다. 합칠지는 사람이 참조 제안에서 Touch ID 로 정한다.
+/// - 값 이름은 필드 이름이다(#1507). 한 항목의 필드 이름은 겹치지 않아 한 항목 안의 값 이름도 겹치지 않는다.
 /// - 용도는 종류 · 비밀 여부 · 이름에서 보수적으로 고른다(Purpose.inferred).
 /// - SSH 위임(sshDelegation)은 SSH 어댑터의 위임이 된다.
 /// - 회전 보류(항목 · 칸 이름)는 그 칸이 가리키게 된 값의 보류가 된다. 칸이 없으면 버린다(형식 1 저장도 그때 지웠다).
@@ -20,7 +21,7 @@ enum LegacyVault {
             var newPending: [PendingSecret] = []
             let migratedItems = items.map { legacy -> VaultItem in
                 let fields = legacy.fields.map { field -> VaultItem.Field in
-                    let value = VaultValue(kind: field.kind, value: field.value, isSecret: field.isSecret, fileName: field.fileName)
+                    let value = VaultValue(name: field.name, kind: field.kind, value: field.value, isSecret: field.isSecret, fileName: field.fileName)
                     values.append(value)
                     return VaultItem.Field(name: field.name,
                                            purpose: Purpose.inferred(kind: field.kind, isSecret: field.isSecret, name: field.name),

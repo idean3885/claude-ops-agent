@@ -1,10 +1,12 @@
 import Foundation
 
 /// 등록 · 편집 화면의 입력 값 (#1426, #1466, #1472, #1479, #1485). 값은 화면 입력으로만 받는다.
-/// 편집 화면은 이름 · 필드 줄 N개(텍스트 · 파일 키, 필드마다 용도 · 기존 값 참조 · 순서) · 메모 · 어댑터 · 인증 방식 · 터널 ·
-/// 어댑터별 AI 위임 · 직접 지정(허용 명령 · 환경 변수 이름)을 받는다 (#1485).
+/// 편집 화면은 이름 · 필드 줄 N개(텍스트 · 파일 키, 필드마다 용도 · 순서) · 메모 · 어댑터 · 인증 방식 · 터널 ·
+/// 어댑터별 AI 위임 · 직접 지정(허용 명령 · 환경 변수 이름)을 받는다 (#1485). 다른 항목의 값을 가리키는 필드는 조회 화면의
+/// 「참조 추가…」가 더한다(ReferenceBoard, #1507).
 /// 환경 · 목적지 · 입력 순서는 화면에서 정하지 않고, 수정이면 저장돼 있던 것을 그대로 저장한다.
-/// 줄은 금고의 값을 참조한다(#1485). 수정으로 연 줄의 값을 바꾸면 그 값을 바꾸는 것이라 같은 값을 참조하는 모든 항목에 반영되고,
+/// 줄은 금고의 값을 참조한다(#1485). 줄에 새로 넣은 값의 이름은 필드 이름이고, 수정으로 연 줄은 값 이름을 그대로 둔다(#1507).
+/// 수정으로 연 줄의 값을 바꾸면 그 값을 바꾸는 것이라 같은 값을 참조하는 모든 항목에 반영되고,
 /// 바꾸지 않은 줄은 값을 다시 쓰지 않고 참조만 남긴다. 화면이 열린 사이 다른 항목에서 바꾼 값을 옛 값으로 덮지 않는다.
 /// 수정으로 열 때 비밀 텍스트 키의 값은 화면에 채우지 않는다(지금 비밀 값이 화면에 나오지 않게).
 /// 비워 둔 채 저장하면 저장돼 있던 값을 그대로 둔다. 회전이 키마다 수정 화면에서 이뤄져, 키 A 만 바꿔 저장할 때
@@ -37,8 +39,10 @@ public struct RegisterForm: Equatable {
     public var adapter: AdapterKind?
     /// 터널 너머 API (#1485). nil 이면 터널이 없다.
     public var tunnel: TunnelDraft?
-    /// 수정으로 열 때 금고 값마다 그 값을 쓰는 항목 이름. 둘 이상이 쓰는 값을 바꾸면 쓰는 곳을 보인다.
+    /// 수정으로 열 때 금고 값마다 그 값을 가리키는 「항목 › 필드」(이 항목 포함, #1507). 다른 곳도 가리키는 값을 바꾸면 함께 바뀌는 곳을 보인다.
     private var valueUsers: [UUID: [String]]
+    /// 수정으로 열 때의 항목 경로(「환경/이름」). 줄이 가리키던 자기 자리 「항목 › 필드」를 함께 바뀌는 곳에서 뺄 때 쓴다.
+    private var loadedReference: String
     /// 금고에 남아 있는 이 항목의 회전 보류 (#1472). 수정 화면이 그 칸 옆에 「넣기」로 보인다.
     public private(set) var pending: PendingSlot?
     /// 「생성」으로 만든 값. 이 값이 칸에 남아 있으면 저장하지 않고 닫기 전에 묻는다.
@@ -62,11 +66,10 @@ public struct RegisterForm: Equatable {
         public var environmentName: String?
         /// 용도. nil 이면 저장할 때 종류 · 비밀 여부 · 이름으로 정한다(Purpose.inferred).
         public var purpose: Purpose?
-        /// 수정으로 연 줄이 참조하던 값 · 「기존 값 참조」로 고른 값. 새 줄은 nil 이다.
+        /// 수정으로 연 줄이 참조하던 값. 새 줄은 nil 이다.
         public fileprivate(set) var valueID: UUID?
-        /// 「기존 값 참조」로 금고의 다른 값을 가리키는 줄. 값 내용은 화면에 없고 referenceLabel(쓰는 곳)만 보인다.
-        public fileprivate(set) var isReference: Bool
-        public fileprivate(set) var referenceLabel: String?
+        /// 수정으로 열 때의 필드 이름. 이름을 고쳐도 그대로다. 새 줄은 nil 이다.
+        fileprivate var loadedName: String?
 
         public init(name: String, value: String, isSecret: Bool, environmentName: String? = nil) {
             self.name = name
@@ -77,8 +80,7 @@ public struct RegisterForm: Equatable {
             self.environmentName = environmentName
             purpose = nil
             valueID = nil
-            isReference = false
-            referenceLabel = nil
+            loadedName = nil
         }
 
         /// 파일 키 줄. 값은 내용 바이트의 base64 이고 늘 비밀이다.
@@ -99,8 +101,7 @@ public struct RegisterForm: Equatable {
             environmentName = field.environmentName
             purpose = field.purpose
             valueID = stored.id
-            isReference = false
-            referenceLabel = nil
+            loadedName = field.name
         }
 
         public var isFile: Bool { kind == .file }
@@ -162,7 +163,7 @@ public struct RegisterForm: Equatable {
         RegisterForm(title: "항목 등록", editingID: nil, environment: "", name: "", destination: .none,
                      fields: [Self.newTextKey], inputOrder: [], unorderedFieldNames: [], memo: "",
                      allowedCommands: [], delegations: [:], authSchemeDraft: nil, loadedAuthScheme: nil, adapter: nil, tunnel: nil,
-                     valueUsers: [:], pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
+                     valueUsers: [:], loadedReference: "", pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
     }
 
     /// 새 텍스트 키는 비밀이다. 보이는 칸으로 받을 값(아이디 등)도 가려져 있을 뿐 저장 · 입력은 같다.
@@ -198,8 +199,9 @@ public struct RegisterForm: Equatable {
         form.loadedAuthScheme = item.authScheme
         form.adapter = item.adapter
         form.tunnel = item.tunnel.map(TunnelDraft.init)
+        form.loadedReference = item.reference
         for valueID in Set(item.fields.map(\.valueID)) {
-            form.valueUsers[valueID] = contents.usages(ofValue: valueID).map(\.reference)
+            form.valueUsers[valueID] = ValuePath.all(ofValue: valueID, in: contents)
         }
         form.carriedOriginals = originals.filter { $0.itemID == item.id && item.field(named: $0.fieldName)?.isFile == true }
         if let pending, let field = item.fields.first(where: { $0.valueID == pending.valueID }), !field.isFile {
@@ -220,14 +222,13 @@ public struct RegisterForm: Equatable {
             let purpose = row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret, name: name)
             let loaded = loadedValue(at: offset)
             let valueID: UUID
-            if row.isReference, let referenced = row.valueID {
-                valueID = referenced
-            } else if let loaded, loaded.id == row.valueID,
+            if let loaded, loaded.id == row.valueID,
                keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.value == row.value && loaded.isSecret == row.isSecret) {
                 valueID = loaded.id
             } else {
-                let value = VaultValue(id: row.valueID ?? UUID(), kind: row.kind, value: row.value, isSecret: row.isSecret,
-                                       fileName: row.fileName)
+                let keptName = loaded.flatMap { $0.id == row.valueID && $0.hasName ? $0.name : nil }
+                let value = VaultValue(id: row.valueID ?? UUID(), name: keptName ?? name, kind: row.kind, value: row.value,
+                                       isSecret: row.isSecret, fileName: row.fileName)
                 values.append(value)
                 valueID = value.id
             }
@@ -358,35 +359,6 @@ public struct RegisterForm: Equatable {
                                 remotePort: Int(tunnel.remotePort.trimmingCharacters(in: .whitespaces)) ?? 0)
     }
 
-    /// 「기존 값 참조」: 그 줄이 금고의 다른 값을 가리키게 한다. 값 내용은 화면에 오지 않는다. 파일 값이면 용도는 파일 키다.
-    public mutating func useExistingValue(at index: Int, _ choice: ValueChoice) {
-        guard fields.indices.contains(index) else { return }
-        var row = fields[index]
-        row.valueID = choice.id
-        row.value = ""
-        row.isSecret = choice.isSecret
-        row.kind = choice.isFile ? .file : .text
-        row.fileName = choice.fileName
-        row.isReference = true
-        row.referenceLabel = choice.label
-        if choice.isFile {
-            row.purpose = .fileKey
-        } else if row.purpose == .fileKey {
-            row.purpose = nil
-        }
-        fields[index] = row
-        if loadedValues.indices.contains(index) { loadedValues[index] = nil }
-        inputOrder.removeAll { choice.isFile && $0 == .field(name: row.name) }
-    }
-
-    /// 참조를 풀고 빈 새 값으로 되돌린다.
-    public mutating func clearReference(at index: Int) {
-        guard fields.indices.contains(index), fields[index].isReference else { return }
-        var row = Self.newTextKey
-        row.name = fields[index].name
-        fields[index] = row
-    }
-
     /// 필드 줄을 위아래로 옮긴다. delta 는 -1(위) · +1(아래)이다. 입력 순서는 이름으로 가리키므로 그대로다.
     public mutating func moveField(at index: Int, by delta: Int) {
         let target = index + delta
@@ -396,19 +368,20 @@ public struct RegisterForm: Equatable {
         loadedValues.swapAt(index, target)
     }
 
-    /// 수정으로 연 줄의 값을 쓰는 항목 이름(이 항목 포함). 새 줄 · 참조로 바꾼 줄은 빈 목록이다.
-    public func valueUsers(at index: Int) -> [String] {
+    /// 수정으로 연 줄의 값을 이 줄 말고 가리키는 「항목 › 필드」. 이 줄의 값을 바꾸면 함께 바뀌는 곳이다. 새 줄은 빈 목록이다.
+    public func sharedPlaces(at index: Int) -> [String] {
         guard let loaded = loadedValue(at: index), fields.indices.contains(index), fields[index].valueID == loaded.id else { return [] }
-        return valueUsers[loaded.id] ?? []
+        let own = fields[index].loadedName.map { ValuePath.text(reference: loadedReference, field: $0) }
+        return (valueUsers[loaded.id] ?? []).filter { $0 != own }
     }
 
-    /// 둘 이상이 쓰는 값을 이 줄에서 바꿨을 때의 안내. 쓰는 곳 이름만 있고 값은 없다.
+    /// 다른 곳도 가리키는 값을 이 줄에서 바꿨을 때의 안내. 「항목 › 필드」만 있고 값은 없다.
     public func sharedChangeNotice(at index: Int) -> String? {
-        let users = valueUsers(at: index)
-        guard users.count > 1, let loaded = loadedValue(at: index), !keepsStoredValue(at: index) else { return nil }
+        let places = sharedPlaces(at: index)
+        guard !places.isEmpty, let loaded = loadedValue(at: index), !keepsStoredValue(at: index) else { return nil }
         let row = fields[index]
         guard row.value != loaded.value || row.isSecret != loaded.isSecret else { return nil }
-        return "이 값을 쓰는 곳 \(users.count)곳이 함께 바뀝니다: \(users.joined(separator: ", "))"
+        return "저장하면 함께 바뀝니다: \(ValuePath.summary(places))"
     }
 
     private func loadedValue(at index: Int) -> VaultValue? {

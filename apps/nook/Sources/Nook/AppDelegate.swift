@@ -26,11 +26,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let agentStatus = AgentStatusModel()
     private let ruleSelection = RuleSelection()
     private var registerWindow: RegisterWindowController?
+    /// 참조 추가 열 보기 (#1507). 조회 화면의 「참조 추가…」가 연다.
+    private var referenceWindow: ReferenceWindowController?
+    private var purposeSheet: NSWindow?
     private var itemViewWindow: ItemViewWindowController?
     private var settingsWindow: SettingsWindowController?
     private var programSheet: NSWindow?
     private var importWindow: ImportWindowController?
-    private var picker: PickerController?
+    /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 관리 윈도우의 「입력」으로 타이핑한다.
+    private lazy var typing: TypingController = {
+        let typing = TypingController(vault: vault, port: deliveryPort)
+        typing.onRefused = { [weak self] decision in self?.tellNotTyped(decision) }
+        typing.onTyped = { [weak self] in self?.closeAfterPurpose() }
+        return typing
+    }()
     private let hotKey = GlobalHotKey()
     /// ⌘Z 범위: 팝오버 목록 · 설정의 목록 각각에서 지운 삭제 예정 항목 (#1485).
     private enum ListPlace { case popover, settings }
@@ -75,8 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 목록에 올리고 macOS 의 안내 대화상자를 띄운다. 이미 켜져 있으면 아무것도 띄우지 않는다.
         _ = Accessibility.isTrusted(prompt: true)
 
-        picker = PickerController(vault: vault, port: deliveryPort)
-        let status = hotKey.register { [weak self] in self?.picker?.open() }
+        let status = hotKey.register { [weak self] in self?.openFromHotKey() }
         AppLog.result("hotkey-register", host: nil, code: LogCode(status: status))
 
         watchLock()
@@ -299,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem?.button, let buttonWindow = button.window else { return }
         refreshModels()
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         panel.show(below: anchor)
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -361,6 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let backup = BackupSectionState(folder: NookSettings.load().backupFolderPath,
                                         failed: { if case .failed = vault.lastBackup { return true } else { return false } }())
         if let settings = settingsWindow?.model {
+            vaultState.inputTarget = typing.hasTarget
             settings.vault = vaultState
             settings.backup = backup
             settings.adapters = adapters
@@ -378,7 +388,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 설정
 
+    /// 실행 중인 앱을 Spotlight · Finder · `open -a Nook` 으로 다시 열면 설정 윈도우를 띄운다 (#1507).
+    /// 메뉴 막대가 좁아 상단 바 아이콘이 가려지면 팝오버 · 설정에 닿는 입구가 이것뿐이다. 설정의 금고 섹션에 항목 목록이 있다.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings(focus: nil)
+        return false
+    }
+
+    /// 단축키(전역 단축키는 이것 하나): 앞 앱을 기억하고 관리 윈도우(설정의 금고 섹션 · 항목 목록)를 띄운다 (ADR-0053 「흐름」 단축키 입력, #1507).
+    private func openFromHotKey() {
+        typing.rememberFrontApp()
+        showSettings(focus: .vault)
+    }
+
+    /// 아이콘(팝오버의 톱니바퀴 · 안내 줄) · 다시 열기로 연 관리 윈도우. 입력할 앱을 모르므로 기억을 지운다(「입력」은 꺼진다).
     private func openSettings(focus: SettingsSection?) {
+        typing.forget()
+        showSettings(focus: focus)
+    }
+
+    /// 「입력」이 입력하지 않았으면 관리 윈도우를 다시 띄우고 사유를 알린다. 기억한 앱은 그대로 두어 다시 누를 수 있다.
+    private func tellNotTyped(_ decision: InputDecision) {
+        guard let notice = decision.notice(hotKey: GlobalHotKey.label) else { return }
+        showSettings(focus: .vault)
+        warnInSettings(notice.title, detail: notice.detail, on: nil)
+    }
+
+    private func showSettings(focus: SettingsSection?) {
         closePanel()
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(
@@ -387,12 +423,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     unlock: { [weak self] in
                         self?.unlockVault()
                         self?.refreshModels()
+                        // Touch ID 대화상자가 닫히면 macOS 가 앞 앱을 되살려 설정 윈도우가 뒤로 간다. 다시 앞으로 가져온다 (#1507).
+                        self?.settingsWindow?.present(focus: .vault)
                     },
                     lockNow: { [weak self] in self?.lockNow() },
                     openVaultKey: { [weak self] in self?.openVaultKey() },
                     openImport: { [weak self] in self?.openImport() },
                     openRegister: { [weak self] in self?.openNewItem() },
+                    openPurposeReview: { [weak self] in self?.openPurposeReview() },
                     openItem: { [weak self] id in self?.openItem(id) },
+                    type: { [weak self] id in self?.typing.type(id) },
                     delete: { [weak self] id in self?.delete(id, from: .settings) },
                     restore: { [weak self] id in self?.restore(id) }),
                 backup: BackupSectionActions(changeFolder: { [weak self] in self?.chooseBackupFolder() },
@@ -523,6 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshModels()
                 self?.openItem(id)
             }
+            window.onCancelled = { [weak self] id in self?.openItem(id) }
             registerWindow = window
         }
         ruleSelection.reload()
@@ -540,7 +581,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             if itemViewWindow == nil {
-                itemViewWindow = ItemViewWindowController(edit: { [weak self] id in self?.editItem(id) })
+                itemViewWindow = ItemViewWindowController(edit: { [weak self] id in self?.editItem(id) },
+                                                          addReference: { [weak self] id in self?.openReference(id) },
+                                                          copy: { [weak self] id, fieldName in self?.copyField(id, fieldName: fieldName) })
             }
             itemViewWindow?.present(item, in: contents)
         } catch {
@@ -548,24 +591,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 조회 화면의 「수정」. 금고가 잠긴 뒤라면 편집 화면을 열 때마다 Touch ID 를 받는다 (EditorOpening).
-    /// 편집 화면은 그 항목과 그 항목이 참조하는 값으로 채운다. 비밀 텍스트 필드 값은 화면에 내지 않는다 (#1426, #1472).
-    private func editItem(_ id: UUID) {
+    /// 입력 · 복사로 진입 목적(비밀을 꺼내 쓰기)을 이뤘으면 조회 화면과 관리 윈도우를 닫는다 (#1507 유저 플로우 1 · 2).
+    /// 다음 단축키 입력은 새로 연다. 기억한 앱도 지워, 닫힌 뒤 남은 기억으로 입력하지 않는다.
+    private func closeAfterPurpose() {
+        itemViewWindow?.dismiss()
+        settingsWindow?.window?.close()
+        typing.forget()
+    }
+
+    /// 조회 화면의 「복사」 (#1507). 텍스트 필드 하나를 금고에서 다시 읽어 클립보드 입구로만 넘긴다(숨김 표시 · 60초 뒤 지움).
+    /// 파일 키와 삭제 예정 항목은 복사하지 않는다. 타이핑이 아니라서 앞 앱을 보지 않는다.
+    private func copyField(_ id: UUID, fieldName: String) {
+        do {
+            let contents = try vault.load()
+            let host = contents.item(id: id)?.destination.webHost
+            guard let item = contents.item(id: id), let field = item.field(named: fieldName), FieldCopy.allows(field, of: item) else {
+                AppLog.result("copy-field", host: host, code: "not-found")
+                return
+            }
+            SecretClipboard.copyField(try contents.resolved(field))
+            AppLog.result("copy-field", host: host, code: "ok")
+            closeAfterPurpose()
+        } catch {
+            AppLog.result("copy-field", host: nil, code: LogCode(error: error))
+        }
+    }
+
+    /// 금고가 열려 있게 한다. 잠긴 뒤라면 Touch ID 를 받고, 등록된 지문이 바뀌었으면 복구 코드 창을 연다 (EditorOpening).
+    private func openVaultForEditing(reason: String) -> Bool {
         switch EditorOpening.decide(lock.state) {
         case .recoveryNeeded:
             openVaultKey()
-            return
+            return false
         case .touchID:
             do {
-                try lock.confirm(try vault.readHeader(), reason: "항목 편집 열기")
+                try lock.confirm(try vault.readHeader(), reason: reason)
                 purger.vaultUnlocked()
             } catch {
                 AppLog.result("edit-open", host: nil, code: LogCode(error: error))
-                return
+                return false
             }
         case .open:
             break
         }
+        return true
+    }
+
+    /// 조회 화면의 「수정」. 금고가 잠긴 뒤라면 편집 화면을 열 때마다 Touch ID 를 받는다 (EditorOpening).
+    /// 편집 화면은 그 항목과 그 항목이 참조하는 값으로 채운다. 비밀 텍스트 필드 값은 화면에 내지 않는다 (#1426, #1472).
+    private func editItem(_ id: UUID) {
+        if let reference = referenceWindow, SameItemWindows.conflicts(open: reference.openItemID, requested: id) {
+            reference.focus()
+            warnInSettings(SameItemWindows.message, detail: SameItemWindows.detail, on: reference.window)
+            return
+        }
+        guard openVaultForEditing(reason: "항목 편집 열기") else { return }
         do {
             let contents = try vault.load()
             guard let item = contents.item(id: id), item.deletedAt == nil else {
@@ -581,6 +661,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 조회 화면의 「참조 추가…」 (#1507). 진입은 항상 항목이다. 항목 목록 열 → 필드 열을 펼쳐 같은 값을 가리키는 필드를 더한다.
+    /// 금고 목록이 필요해 잠긴 뒤라면 Touch ID 를 받는다. 저장은 열 보기가 다시 Touch ID 를 받는다.
+    private func openReference(_ itemID: UUID) {
+        closePanel()
+        if let editor = registerWindow, SameItemWindows.conflicts(open: editor.openItemID, requested: itemID) {
+            editor.focus()
+            warnInSettings(SameItemWindows.message, detail: SameItemWindows.detail, on: editor.window)
+            return
+        }
+        guard openVaultForEditing(reason: "참조 추가 열기") else { return }
+        let contents: VaultContents
+        do {
+            contents = try vault.load()
+        } catch {
+            AppLog.result("reference-open", host: nil, code: LogCode(error: error))
+            return
+        }
+        guard contents.item(id: itemID)?.deletedAt == nil else {
+            AppLog.result("reference-open", host: nil, code: "not-found")
+            return
+        }
+        if referenceWindow == nil {
+            let window = ReferenceWindowController(vault: vault, confirmTouchID: { [vault, lock] reason in
+                try lock.confirm(try vault.readHeader(), reason: reason)
+            })
+            window.onSaved = { [weak self] id in
+                self?.refreshModels()
+                self?.openItem(id)
+            }
+            window.onCancelled = { [weak self] id in self?.openItem(id) }
+            referenceWindow = window
+        }
+        itemViewWindow?.dismiss()
+        referenceWindow?.present(itemID: itemID, contents: contents)
+    }
+
+    /// 설정 금고 섹션의 「용도 다시 맞추기…」 (#1507). 필드 이름으로 고른 용도 후보를 시트로 보이고,
+    /// 사람이 고른 줄만 Touch ID 를 받은 뒤 한 번에 바꾼다.
+    private func openPurposeReview() {
+        guard let window = settingsWindow?.window, purposeSheet == nil else { return }
+        guard openVaultForEditing(reason: "용도 다시 맞추기 열기") else { return }
+        let contents: VaultContents
+        do {
+            contents = try vault.load()
+        } catch {
+            AppLog.result("purpose-review", host: nil, code: LogCode(error: error))
+            return
+        }
+        let model = PurposeReviewModel(changes: contents.purposeChanges, contents: contents)
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.contentView = NSHostingView(rootView: PurposeReviewView(
+            model: model,
+            cancel: { [weak self] in self?.endPurposeSheet() },
+            apply: { [weak self] in self?.applyPurposeChanges(model) }))
+        sheet.contentView?.layoutSubtreeIfNeeded()
+        if let size = sheet.contentView?.fittingSize { sheet.setContentSize(size) }
+        purposeSheet = sheet
+        settingsWindow?.present(focus: .vault)
+        window.beginSheet(sheet)
+    }
+
+    private func endPurposeSheet() {
+        if let sheet = purposeSheet { settingsWindow?.window?.endSheet(sheet) }
+        purposeSheet = nil
+    }
+
+    /// 「바꾸기」: Touch ID 를 받은 뒤 고른 줄의 용도를 한 번에 바꾼다. 거절이면 아무것도 바꾸지 않는다.
+    private func applyPurposeChanges(_ model: PurposeReviewModel) {
+        let chosen = model.chosenChanges
+        do {
+            let header = try vault.readHeader()
+            let applied = try vault.update { contents -> Bool in
+                let applied = try contents.applyPurposeChanges(chosen, approve: { [lock] in
+                    (try? lock.confirm(header, reason: "용도 \(chosen.count)개 바꾸기")) != nil
+                })
+                guard applied else { throw NotConfirmed() }
+                return applied
+            }
+            AppLog.result("purpose-review", host: nil, code: applied ? "ok" : "none")
+            endPurposeSheet()
+            refreshModels()
+        } catch is NotConfirmed {
+            AppLog.result("purpose-review", host: nil, code: "not-confirmed")
+            settingsWindow?.present(focus: nil)
+        } catch {
+            AppLog.result("purpose-review", host: nil, code: LogCode(error: error))
+            warnInSettings("용도를 바꾸지 못했습니다.", detail: LogCode(error: error).text, on: purposeSheet)
+        }
+    }
+
     /// 키체인에서 가져오기 (#1469). 앱이 키체인을 직접 읽어 금고에 넣고, 원래 항목은 지우지 않는다.
     private func openImport() {
         closePanel()
@@ -593,11 +763,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 항목을 지우면 삭제 예정이 되고(#1485) 그 목록의 ⌘Z 범위에 들어간다. 같은 쓰기에서 10분이 지난 삭제 예정 항목을 금고에서 지운다.
+    /// 그 항목만 쓰는 값이 있으면 「항목 › 필드」와 함께 확인받고, 취소하면 지우지 않는다(#1507). 값은 삭제 확정 때 함께 지워진다.
     private func delete(_ id: UUID, from place: ListPlace) {
         do {
             let now = Date()
             let purged = try vault.update { contents -> [UUID] in
-                contents.delete(id: id, at: now)
+                let deleted = contents.delete(id: id, at: now) { names in
+                    ValueRemovalConfirm.ask(ValueRemovalNotice.itemDeletion(names))
+                }
+                guard deleted else { throw NotConfirmed() }
                 return contents.purge(at: now)
             }
             AppLog.result("delete", host: nil, code: "ok")
@@ -609,6 +783,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let manager = place == .popover ? panel?.undoManager : settingsWindow?.window?.undoManager
             manager?.registerUndo(withTarget: self) { target in target.undoDeletion(in: place) }
             manager?.setActionName("삭제")
+        } catch is NotConfirmed {
+            AppLog.result("delete", host: nil, code: "not-confirmed")
         } catch {
             AppLog.result("delete", host: nil, code: LogCode(error: error))
         }

@@ -10,16 +10,24 @@ final class ItemViewModel: ObservableObject {
 
 /// 항목을 열면 먼저 뜨는 조회 화면 (#1485). 필드 이름 · 용도 · 값은 가림 · 참조 · 어댑터 · 위임 · 인증 방식 유무 · 터널.
 /// 「수정」은 편집 화면을 연다. 금고가 잠긴 뒤라면 그때 Touch ID 를 받는다(AppDelegate 가 EditorOpening 으로 정한다).
+/// 「참조 추가…」는 이 항목에서 참조 추가 열 보기를 연다. 다른 항목 필드의 값을 가리키는 필드를 이 항목에 더한다 (#1507).
+/// 텍스트 필드 줄의 「복사」는 항목 id 와 필드 이름만 넘긴다. 값은 AppDelegate 가 금고에서 읽어 클립보드 입구로 넘긴다 (#1507).
 final class ItemViewWindowController: NSWindowController {
     private let model = ItemViewModel()
 
-    init(edit: @escaping (UUID) -> Void) {
+    init(edit: @escaping (UUID) -> Void, addReference: @escaping (UUID) -> Void, copy: @escaping (UUID, String) -> Void) {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let view = ItemView(model: model, edit: { [weak self] in
             guard let id = self?.model.itemID else { return }
             edit(id)
+        }, addReference: { [weak self] in
+            guard let id = self?.model.itemID else { return }
+            addReference(id)
+        }, copy: { [weak self] fieldName in
+            guard let id = self?.model.itemID else { return }
+            copy(id, fieldName)
         })
         window.contentView = NSHostingView(rootView: view)
     }
@@ -49,6 +57,8 @@ final class ItemViewWindowController: NSWindowController {
 private struct ItemView: View {
     @ObservedObject var model: ItemViewModel
     let edit: () -> Void
+    let addReference: () -> Void
+    let copy: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.section) {
@@ -80,6 +90,11 @@ private struct ItemView: View {
                                 Text(reference)
                                     .textStyle(.badge)
                             }
+                            if field.canCopy {
+                                Button("복사") { copy(field.name) }
+                                    .buttonKind(.secondary)
+                                    .help("클립보드에 복사합니다. 클립보드 기록 앱이 저장하지 않게 숨김 표시를 달고 60초 뒤 지웁니다")
+                            }
                         }
                     }
                 }
@@ -101,6 +116,10 @@ private struct ItemView: View {
                 }
                 HStack {
                     Spacer()
+                    Button("참조 추가…", action: addReference)
+                        .buttonKind(.secondary)
+                        .disabled(overview.deletion != nil)
+                        .help("다른 항목의 필드를 골라, 같은 값을 가리키는 필드를 이 항목에 더합니다")
                     Button("수정", action: edit)
                         .buttonKind(.primary)
                         .disabled(overview.deletion != nil)
