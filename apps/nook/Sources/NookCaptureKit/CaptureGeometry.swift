@@ -31,6 +31,15 @@ public enum CaptureGeometry {
                y: min(max(rect.minY + offset.height, bounds.minY), bounds.maxY - rect.height), width: rect.width, height: rect.height)
     }
 
+    /// 영역을 뺀 나머지 화면을 겹치지 않게 덮는 네 조각(위 · 아래 · 왼쪽 · 오른쪽). 영역이 없으면 첫 조각이 화면 전체다.
+    static func outside(of selection: CGRect?, in bounds: CGRect) -> [CGRect] {
+        guard let hole = selection else { return [bounds, .zero, .zero, .zero] }
+        return [CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: hole.minY - bounds.minY),
+                CGRect(x: bounds.minX, y: hole.maxY, width: bounds.width, height: bounds.maxY - hole.maxY),
+                CGRect(x: bounds.minX, y: hole.minY, width: hole.minX - bounds.minX, height: hole.height),
+                CGRect(x: hole.maxX, y: hole.minY, width: bounds.maxX - hole.maxX, height: hole.height)]
+    }
+
     static func corners(of rect: CGRect) -> [CGPoint] {
         [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
          CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]

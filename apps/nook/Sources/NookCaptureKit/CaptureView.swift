@@ -1,6 +1,6 @@
 import AppKit
 
-/// 화면 하나를 덮는 선택 · 마크업 화면. 멈춘 화면 이미지는 아래 레이어가 보이고, 여기서는 딤드 · 테두리 · 표시만 그린다.
+/// 화면 하나를 덮는 선택 · 마크업 화면. 멈춘 화면 이미지는 아래 레이어가 보이고, 여기서는 딤드 · 테두리 · 표시만 얹는다.
 public final class CaptureView: NSView, NSTextFieldDelegate {
     public enum Action { case copy, save, pin, cancel }
 
@@ -10,6 +10,8 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         case select(from: CGPoint)
         /// 영역의 모서리를 끈다. 맞은편 모서리는 그대로다.
         case resizeSelection(anchor: CGPoint)
+        /// 영역을 크기 그대로 옮긴다.
+        case moveSelection(from: CGPoint, rect: CGRect)
         case draw(from: CGPoint)
         /// 그려 둔 사각형의 모서리를 끌거나 사각형을 옮긴다. before 는 실행 취소로 돌아갈 상태다.
         case resizeBox(Int, anchor: CGPoint, before: [Markup])
@@ -20,7 +22,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
     static let hint = "드래그하여 캡처해 주세요"
     /// 아직 고르기 전이면 할 일을 화면 가운데에 보인다. 커서가 십자로 바뀌기 전에는 어둡기만 해서 멈춘 것으로 보인다.
     private(set) var showsHint = true {
-        didSet { if oldValue != showsHint { needsDisplay = true } }
+        didSet { if oldValue != showsHint { refresh() } }
     }
 
     public private(set) var selection: CGRect?
@@ -30,7 +32,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
             commitText()
             if tool != .box { selectedBox = nil }
             updateToolbar()
-            needsDisplay = true
+            refresh()
         }
     }
     public var onAction: ((Action) -> Void)?
@@ -52,13 +54,27 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
     /// 영역을 처음 고른 뒤에 만든다. 화면마다 미리 만들면 선택 화면이 뜨는 시간이 늘어난다.
     private var toolbar: CaptureToolbar?
 
+    /// 영역 밖을 어둡게 하는 네 조각(위 · 아래 · 왼쪽 · 오른쪽). 고르기 전에는 첫 조각이 화면을 다 덮는다.
+    private let dims = (0..<4).map { _ in ColorPatch(fill: NSColor(white: 0, alpha: CaptureView.dimAlpha)) }
+    private let canvas = MarkupCanvas()
+    private let border = ColorPatch(fill: .clear, border: .controlAccentColor)
+    private let handles = CaptureView.makeHandles()
+    private let boxHandles = CaptureView.makeHandles()
+    private let hintLabel = HintLabel(CaptureView.hint)
+
+    private static func makeHandles() -> [ColorPatch] {
+        (0..<4).map { _ in ColorPatch(fill: .white, border: .controlAccentColor, isRound: true) }
+    }
+
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override public func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
-        if let selectedRect { addCursorRect(selectedRect.intersection(bounds), cursor: .openHand) }
+        // 도구를 쓰는 동안 영역 안쪽은 그리는 자리다.
+        if tool == nil, let selection { addCursorRect(selection, cursor: .moveAllDirections) }
+        if let selectedRect { addCursorRect(selectedRect.intersection(bounds), cursor: .moveAllDirections) }
         guard #available(macOS 15.0, *) else { return }
         let positions: [NSCursor.FrameResizePosition] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
         for (rect, reach) in [(selection, CaptureGeometry.cornerReach), (selectedRect, CaptureGeometry.boxReach)] {
@@ -79,47 +95,44 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         undone = []
         tool = nil
         hideToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     private var selectedRect: CGRect? { selectedBox.flatMap { markups[$0].box } }
 
     // MARK: 그리기
 
-    override public func draw(_ dirtyRect: NSRect) {
-        let dim = NSBezierPath(rect: bounds)
-        if let selection { dim.append(NSBezierPath(rect: selection)) }
-        dim.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(Self.dimAlpha).setFill()
-        dim.fill()
-        if showsHint { drawHint() }
-        guard let selection else { return }
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: selection).addClip()
-        (markups + [draft].compactMap { $0 }).forEach { $0.draw() }
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.controlAccentColor.setStroke()
-        NSBezierPath(rect: selection.insetBy(dx: -0.5, dy: -0.5)).stroke()
-        drawHandles(of: selection)
-        // 고른 사각형의 손잡이. 화면에만 보이고 결과 이미지에는 없다.
-        if let selectedRect { drawHandles(of: selectedRect) }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        (dims + [canvas, border] + handles + boxHandles + [hintLabel]).forEach(addSubview)
+        refresh()
     }
 
-    private func drawHint() {
-        // 워터마크처럼 흐린 흰 글씨다. 밝은 화면에서도 윤곽이 남도록 번진 그림자만 옅게 둔다.
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor(white: 0, alpha: 0.4)
-        shadow.shadowBlurRadius = 8
-        let text = NSAttributedString(string: Self.hint, attributes: [
-            .font: NSFont.systemFont(ofSize: 16, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.8),
-            .kern: 0.5, .shadow: shadow,
-        ])
-        let size = text.size()
-        text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override public func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        refresh()
     }
 
-    private func drawHandles(of rect: CGRect) {
-        CaptureGeometry.corners(of: rect).forEach(Self.drawHandle)
+    /// 지금 상태대로 조각들의 자리를 맞춘다. 화면만 한 것은 여기서도 그리지 않고 자리만 옮긴다.
+    private func refresh() {
+        for (dim, rect) in zip(dims, CaptureGeometry.outside(of: selection, in: bounds)) { dim.place(rect) }
+        canvas.show(markups + [draft].compactMap { $0 }, in: selection)
+        border.place(selection?.insetBy(dx: -1, dy: -1))
+        // 고른 사각형의 손잡이도 화면에만 보이고 결과 이미지에는 없다.
+        place(handles, at: selection)
+        place(boxHandles, at: selection == nil ? nil : selectedRect)
+        hintLabel.isHidden = !showsHint
+        hintLabel.setFrameOrigin(CGPoint(x: (bounds.midX - hintLabel.frame.width / 2).rounded(), y: (bounds.midY - hintLabel.frame.height / 2).rounded()))
+    }
+
+    private func place(_ handles: [ColorPatch], at rect: CGRect?) {
+        let corners = rect.map(CaptureGeometry.corners)
+        for (index, handle) in handles.enumerated() {
+            handle.place(corners.map { CGRect(x: $0[index].x - 4, y: $0[index].y - 4, width: 8, height: 8) })
+        }
     }
 
     static func drawHandle(at corner: CGPoint) {
@@ -175,6 +188,11 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
             if tool == .text { beginText(at: point) } else { drag = .draw(from: point) }
             return
         }
+        // 표시는 크기를 바꿀 때처럼 화면의 그 자리에 남는다.
+        if selection.contains(point) {
+            drag = .moveSelection(from: point, rect: selection)
+            return
+        }
         // 표시를 그린 뒤에는 다시 고르지 않는다. 잘못 끌어 표시를 잃지 않게 한다.
         if markups.isEmpty { startSelecting(at: point) }
     }
@@ -185,7 +203,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         drag = .select(from: point)
         selection = nil
         hideToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     override public func mouseDragged(with event: NSEvent) {
@@ -196,6 +214,9 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         case .resizeSelection(let anchor):
             // 너무 작아지면 직전 크기를 지킨다.
             if let resized = CaptureGeometry.selection(from: anchor, to: point, in: bounds) { selection = resized }
+        case .moveSelection(let start, let rect):
+            hideToolbar()
+            selection = CaptureGeometry.moved(rect, by: CGSize(width: (point.x - start.x).rounded(), height: (point.y - start.y).rounded()), in: bounds)
         case .draw(let start): extendDraft(from: start, to: point)
         case .resizeBox(let index, let anchor, _):
             let rect = CaptureGeometry.rect(from: anchor, to: point)
@@ -203,7 +224,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         case .moveBox(let index, let start, let rect, _):
             setBox(index, CaptureGeometry.moved(rect, by: CGSize(width: point.x - start.x, height: point.y - start.y), in: bounds))
         }
-        needsDisplay = true
+        refresh()
     }
 
     private func extendDraft(from start: CGPoint, to point: CGPoint) {
@@ -231,7 +252,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         let drawn = draft
         draft = nil
         switch finished {
-        case .select, .resizeSelection: break
+        case .select, .resizeSelection, .moveSelection: break
         case .resizeBox(_, _, let before), .moveBox(_, _, _, let before):
             // 끄는 동안 여러 번 바뀌어도 실행 취소로는 한 번이다. 누르기만 했으면 남기지 않는다.
             if before != markups { remember(before) }
@@ -250,7 +271,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         // 끌지 않고 누르기만 했으면 다시 알려 준다.
         showsHint = selection == nil
         placeToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     private func add(_ markup: Markup) {
@@ -269,7 +290,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
     private func selectBox(at point: CGPoint) {
         selectedBox = markups.lastIndex { $0.box?.insetBy(dx: -4, dy: -4).contains(point) ?? false }
         updateToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     /// 고른 사각형을 채우거나 비운다. 고른 것이 없으면 다음에 그릴 사각형에 쓴다.
@@ -283,7 +304,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
             fillsBoxes.toggle()
         }
         updateToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     /// 고른 사각형과 다음에 그릴 표시의 색을 바꾼다. 입력 중인 글자에도 바로 적용한다.
@@ -295,7 +316,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
             markups[index].color = picked
         }
         updateToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     private func placeToolbar() {
@@ -365,7 +386,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         if !text.isEmpty { add(Markup(.text(text, at: CGPoint(x: field.frame.minX + inset, y: field.frame.minY)), color: color)) }
         field.removeFromSuperview()
         window?.makeFirstResponder(self)
-        needsDisplay = true
+        refresh()
     }
 
     private func dropText() {
@@ -433,7 +454,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         markups = state
         if let index = selectedBox, index >= markups.count { selectedBox = nil }
         updateToolbar()
-        needsDisplay = true
+        refresh()
     }
 
     private func perform(_ action: Action) {

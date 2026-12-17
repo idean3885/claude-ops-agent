@@ -182,6 +182,57 @@ final class CaptureTests: XCTestCase {
         }
     }
 
+    // 상황: 영역을 고른 뒤 그 안을 잡고 끈다.
+    // 기대: 크기는 그대로이고 자리만 바뀐다. 화면 밖으로는 나가지 않고, 누르기만 하면 그대로다.
+    func test_영역_안쪽을_끌면_크기_그대로_옮겨진다() {
+        let view = makeView()
+        drag(view, [CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 250)])
+        drag(view, [CGPoint(x: 200, y: 200), CGPoint(x: 220, y: 190), CGPoint(x: 250, y: 260)])
+        XCTAssertEqual(view.selection, CGRect(x: 150, y: 160, width: 200, height: 150))
+        drag(view, [CGPoint(x: 200, y: 200)])
+        XCTAssertEqual(view.selection, CGRect(x: 150, y: 160, width: 200, height: 150))
+        drag(view, [CGPoint(x: 200, y: 200), CGPoint(x: 790, y: -500)])
+        XCTAssertEqual(view.selection, CGRect(x: 600, y: 0, width: 200, height: 150))
+        drag(view, [CGPoint(x: 100, y: 300), CGPoint(x: 200, y: 400)])
+        XCTAssertEqual(view.selection, CGRect(x: 100, y: 300, width: 100, height: 100), "영역 밖을 끌면 새로 고른다")
+    }
+
+    func test_표시를_그린_뒤_영역을_옮겨도_표시는_화면의_그_자리에_남는다() {
+        let view = makeView()
+        drag(view, [CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 300)])
+        view.tool = .line
+        drag(view, [CGPoint(x: 150, y: 150), CGPoint(x: 200, y: 150)])
+        XCTAssertEqual(view.selection, CGRect(x: 100, y: 100, width: 200, height: 200), "도구를 쓰는 중에는 옮기지 않고 그린다")
+        let drawn = view.markups
+        view.tool = nil
+        drag(view, [CGPoint(x: 250, y: 250), CGPoint(x: 270, y: 260)])
+        XCTAssertEqual(view.selection, CGRect(x: 120, y: 110, width: 200, height: 200))
+        XCTAssertEqual(view.markups, drawn)
+    }
+
+    // 상황: 큰 화면 여러 개에서 캡처를 시작한다.
+    // 기대: 화면만 한 뷰는 draw(_:) 로 칠하지 않는다. 칠하면 그것만으로 1초가 넘게 걸려 선택 화면이 늦게 뜬다.
+    func test_화면을_덮는_뷰는_직접_칠하지_않는다() {
+        func draws(_ view: NSView) -> Bool {
+            class_getInstanceMethod(type(of: view), #selector(NSView.draw(_:))) != class_getInstanceMethod(NSView.self, #selector(NSView.draw(_:)))
+        }
+        let view = makeView()
+        let half = screen.width * screen.height / 2
+        let large = ([view] + descendants(NSView.self, in: view)).filter { !$0.isHidden && $0.frame.width * $0.frame.height > half }
+        XCTAssertGreaterThanOrEqual(large.count, 2, "화면 전체와 어두운 막")
+        XCTAssertEqual(large.filter(draws).map { "\(type(of: $0))" }, [])
+    }
+
+    func test_영역_밖을_덮는_조각은_영역을_빼고_화면을_꼭_채운다() {
+        let hole = CGRect(x: 100, y: 50, width: 200, height: 300)
+        let parts = CaptureGeometry.outside(of: hole, in: screen)
+        XCTAssertEqual(parts.map { $0.width * $0.height }.reduce(0, +), screen.width * screen.height - hole.width * hole.height)
+        for (index, part) in parts.enumerated() {
+            XCTAssertTrue(screen.contains(part))
+            for other in parts[(index + 1)...] + [hole] { XCTAssertTrue(part.intersection(other).isEmpty) }
+        }
+    }
+
     func test_표시를_그린_뒤_영역을_넓혀도_표시는_화면의_그_자리에_남는다() {
         let view = makeView()
         drag(view, [CGPoint(x: 200, y: 200), CGPoint(x: 400, y: 400)])
