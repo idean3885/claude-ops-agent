@@ -136,7 +136,7 @@ PlantUML 사용 시: `example.puml` → `example.svg` 필수 생성
 
 ### 산출물 특성
 
-테스트는 빈 디렉토리에 설치해서 검증한다. 빌드 단계는 없다.
+테스트는 빈 디렉토리에 설치해서 검증한다. 빌드 단계는 없다. 예외는 Nook 앱이다(릴리즈가 빌드해 올린다, ADR-0057).
 
 ### Git Flow (이 레포)
 
@@ -315,7 +315,7 @@ main ────────────────●─────
   ```bash
   python3 scripts/selftest-cluster-scope-check.py
   ```
-- [ ] **`apps/nook/` 를 고쳤으면 바뀐 점을 쌓고(`bash apps/nook/scripts/bump.sh add <patch|minor|major> "한 줄"`) 자체 점검을 실행한다.** 앱 버전은 PR 에서 올리지 않는다. 머지 직후 릴리즈 워크플로가 한 번 올린다. 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
+- [ ] **`apps/nook/` 를 고쳤으면 바뀐 점을 쌓고(`bash apps/nook/scripts/bump.sh add <patch|minor|major> "한 줄"`) 자체 점검을 실행한다.** 앱 버전은 PR 에서 올리지 않는다. 머지 직후 릴리즈 워크플로가 한 번 올린다. 릴리즈마다 앱이 공개되고 공개한 앱은 바꿀 수 없으므로, Nook 변경은 PR 하나에 모으고 머지 전에 [「릴리즈 전 시험」](apps/nook/docs/development.md#릴리즈-전-시험)으로 설치까지 확인한다 (ADR-0057). 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
   ```bash
   bash scripts/selftest-nook.sh
   ```

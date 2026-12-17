@@ -2,8 +2,8 @@ import Foundation
 import NookModules
 
 /// 공개된 릴리즈로 앱을 업데이트한다 (#1525). 앱은 최신 릴리즈가 무엇인지만 확인하고 트리거 파일에 그 번호를 쓴다.
-/// 받아서 빌드 · 설치하는 일은 launchd 가 띄우는 업데이트 작업(scripts/update.sh)이 한다. 이 앱의 자식이 아니라 이 앱의 권한을 물려받지 않는다 (ADR-0053).
-/// 설치 방법(레포를 받음 · 플러그인)과 상관없이 같은 흐름이고, 같은 인증서로 다시 빌드해 권한이 유지된다.
+/// 받아서 대조 · 서명 · 설치하는 일은 launchd 가 띄우는 업데이트 작업(scripts/update.sh)이 한다. 이 앱의 자식이 아니라 이 앱의 권한을 물려받지 않는다 (ADR-0053).
+/// 설치 방법(레포를 받음 · 플러그인)과 상관없이 같은 흐름이고, 같은 인증서로 다시 서명해 권한이 유지된다.
 enum AppUpdater {
     enum Outcome {
         case started(UpdateRequest)

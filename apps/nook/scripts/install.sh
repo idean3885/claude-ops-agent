@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Nook 설치의 유일한 진입점. 멱등이라 업데이트도 이 명령 하나다 (docs/design/nook.md).
-#   macOS · 명령줄 도구 확인 → 서명 신원 확인(없으면 만든다) → 빌드 · 서명 → /Applications 의 셸 교체 → LaunchAgent 로 실행(로그인 때 자동 실행)
+#   macOS 확인 → 릴리즈의 앱 받기 · 원본 대조 → 서명 신원 확인(없으면 만든다) → 이 맥의 인증서로 서명 → /Applications 의 셸 교체 → LaunchAgent 로 실행(로그인 때 자동 실행)
 #   → 모듈 작업 · 업데이트 작업 등록(launchd, #1488 · #1470) → 설치되어 있던 모듈만 새 앱으로 교체(modules.sh sync) → 손쉬운 사용 권한 확인(Secrets 가 있을 때)
 # 새로 설치하면 모듈은 하나도 없다. 사람이 상단 바의 Nook 에서 필요한 것을 설치한다.
 # 사람 몫:
 #   - 최초 설치: 인증서 신뢰 대화상자의 맥 로그인 암호 1회. 손쉬운 사용 토글은 Secrets 모듈을 설치했을 때 1회.
 #   - 매 실행(재실행 · 업데이트 포함): 서명 확인 1회. codesign 이 서명 키를 쓸 때 macOS 가 묻는다.
 #     키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다(누르면 고친 소스도 확인 없이 서명된다).
-#   bash install.sh [--rotate-cert]
+#   bash install.sh [--from <폴더>] [--rotate-cert]
+#   --from  릴리즈에서 받는 대신 폴더의 Nook.zip · Nook.zip.sha256 을 쓴다. package.sh 나 PR 의 GitHub 빌드로 만든 것을 릴리즈 전에 시험할 때 쓴다.
+#           대조 · 서명 · 교체는 릴리즈 설치와 같다.
+# 개발 도구(git · swift)를 쓰지 않는다. 받을 릴리즈는 이 스크립트와 함께 온 레포의 VERSION 이 정한다 (ADR-0057, #1533).
 #   --rotate-cert  서명 키를 make-cert.sh --rotate 로 새로 만든 뒤 이어서 설치한다(이전 방식 서명 키를 바꿀 때).
 #   NOOK_SIGN_ID=<신원>  기본 "ops-agent local code signing"
-#   NOOK_DIST=<디렉토리>  빌드 번들을 둘 자리. build.sh 와 같은 값을 쓴다. 기본 ~/Library/Caches/Nook/dist
-#   시험용 변수(modules.sh 머리말)가 있으면 인증서 · 빌드를 건너뛰고 NOOK_DIST 의 번들을 가짜 HOME 에 설치한다. 실제 자리에는 쓸 수 없다.
+#   NOOK_DIST=<디렉토리>  받은 앱을 두고 서명할 자리. 기본 ~/Library/Caches/Nook/dist
+#   시험용 변수(modules.sh 머리말)가 있으면 인증서를 건너뛰고 가짜 HOME 에 설치한다. --from · NOOK_RELEASES_URL 이 없으면 NOOK_DIST 의 번들을 그대로 쓴다. 실제 자리에는 쓸 수 없다.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -19,6 +22,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=modules.sh
 . "$HERE/modules.sh"
 SAY_NAME="install.sh"
+# shellcheck source=app.sh
+. "$HERE/app.sh"
 DEFAULT_SIGN_ID="ops-agent local code signing"
 SIGN_ID="${NOOK_SIGN_ID:-$DEFAULT_SIGN_ID}"
 # make-cert.sh 가 지금 방식(서명 키 접근 목록에 codesign 없음)으로 키를 만들 때 남기는 표식.
@@ -42,12 +47,15 @@ MODULES_PLIST="$AGENTS/$MODULES_LABEL.plist"
 UPDATE_LABEL="io.github.idean3885.nook.update"
 UPDATE_PLIST="$AGENTS/$UPDATE_LABEL.plist"
 
-ROTATE_CERT=0
-case "${1:-}" in
-  "") ;;
-  --rotate-cert) ROTATE_CERT=1 ;;
-  *) echo "install.sh: 모르는 옵션: $1 (쓸 수 있는 것: --rotate-cert)" >&2; exit 64 ;;
-esac
+ROTATE_CERT=0; FROM=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rotate-cert) ROTATE_CERT=1 ;;
+    --from) FROM="${2:-}"; [ -d "$FROM" ] || { echo "install.sh: --from 의 폴더가 없다: ${FROM:--}" >&2; exit 64; }; shift ;;
+    *) echo "install.sh: 모르는 옵션: $1 (쓸 수 있는 것: --from <폴더> · --rotate-cert)" >&2; exit 64 ;;
+  esac
+  shift
+done
 
 require_isolation || exit 64
 
@@ -59,22 +67,29 @@ if version_below "$MACOS" 13; then
   exit 69
 fi
 if version_below "$MACOS" 14; then echo "install.sh: Capture 는 macOS 14 이상에서 쓸 수 있다(지금 $MACOS). 나머지는 그대로 쓴다."; fi
-# 도구가 없을 때 swift 를 부르면 설치 창이 뜨므로 xcode-select 로 먼저 본다.
-if ! "${NOOK_TEST_BIN:-/usr/bin}/xcode-select" -p >/dev/null 2>&1; then
-  echo "install.sh: Apple 명령줄 도구가 없다. xcode-select --install 을 실행해 뜬 창에서 설치한 뒤 다시 실행한다." >&2
-  exit 69
-fi
-SWIFT_NEEDED="$(sed -nE 's#^// swift-tools-version: *([0-9.]+).*#\1#p' "$HERE/../Package.swift")"
-SWIFT_FOUND="$("${NOOK_TEST_BIN:+$NOOK_TEST_BIN/}swift" --version 2>/dev/null | sed -nE 's/.*Swift version ([0-9.]+).*/\1/p' | head -1)" || SWIFT_FOUND=""
-if [ -z "$SWIFT_FOUND" ] || version_below "$SWIFT_FOUND" "$SWIFT_NEEDED"; then
-  echo "install.sh: Swift $SWIFT_NEEDED 이상이 필요하다(지금 ${SWIFT_FOUND:-없음}). 시스템 설정 「소프트웨어 업데이트」에서 명령줄 도구를 업데이트하거나 xcode-select --install 을 실행한 뒤 다시 실행한다." >&2
-  exit 69
-fi
-
-# 애드혹은 빌드마다 서명이 바뀌어 키체인 접근 허용과 손쉬운 사용 권한이 초기화된다 (ADR-0051 「자체 서명 인증서로 서명한다」).
+# 애드혹은 앱마다 서명이 바뀌어 키체인 접근 허용과 손쉬운 사용 권한이 초기화된다 (ADR-0051 「자체 서명 인증서로 서명한다」).
 if [ "$SIGN_ID" = "-" ] && ! test_mode; then
   echo "install.sh: 애드혹 서명(-)으로는 설치하지 않는다." >&2
   exit 1
+fi
+
+# 설치할 앱. 받지 못하거나 원본과 다르면 이 맥에서 아무것도 바꾸기 전에 멈춘다.
+#   같은 버전의 앱만 받는다: 릴리즈 번호는 레포의 VERSION, 앱 버전은 apps/nook/VERSION.
+PREPARED=0
+if test_mode && [ -z "$FROM${NOOK_RELEASES_URL:-}" ]; then
+  echo "install.sh: 시험용 실행이라 $DIST 의 번들을 그대로 쓴다."
+else
+  mkdir -p "$DIST"
+  PREPARED=1
+  if [ -n "$FROM" ]; then
+    echo "install.sh: 릴리즈 대신 이 폴더의 앱을 설치한다: $FROM"
+  else
+    FROM="$DIST"; rm -f "$DIST/$APP_ZIP" "$DIST/$APP_SUM"
+    RELEASE="v$(tr -d '[:space:]' < "$HERE/../../../VERSION")"
+    echo "install.sh: 앱을 받는 중: $RELEASE"
+    fetch_app "$RELEASE" "$DIST" || { echo "install.sh: 앱을 받지 못했다($RELEASE). 인터넷 연결을 확인하고 다시 실행한다." >&2; exit "$APP_FETCH_FAILED"; }
+  fi
+  unpack_app "$FROM" "$(tr -d '[:space:]' < "$HERE/../VERSION")" "$DIST" || { echo "install.sh: 설치하지 않는다." >&2; exit "$APP_MISMATCH"; }
 fi
 
 # 0. 이전 이름(MenubarPasswords)에서 옮긴다. 설정 폴더(서명 키 표식 · 암호 규칙)는 새 이름으로 옮기고,
@@ -115,7 +130,7 @@ rm -rf "$HOME/Library/Caches/$OLD_NAME"
 # 1. 서명 신원. 없으면 만들고 신뢰한다(여기서 macOS 가 맥 로그인 암호를 묻는다).
 #    0.1.x 의 make-cert.sh 는 서명 키 접근 목록에 codesign 을 넣어 확인 없이 서명됐다. 표식이 없으면 그 키다.
 if test_mode; then
-  echo "install.sh: 시험용 실행이라 인증서 · 빌드를 건너뛰고 $DIST 의 번들을 쓴다."
+  echo "install.sh: 시험용 실행이라 인증서를 건너뛴다."
 else
   if [ "$SIGN_ID" = "$DEFAULT_SIGN_ID" ]; then NAME_ARG=""; else NAME_ARG=" \"$SIGN_ID\""; fi
   if [ "$ROTATE_CERT" = 1 ]; then
@@ -131,9 +146,13 @@ else
     bash "$HERE/make-cert.sh" "$SIGN_ID"
   fi
 
-  # 2. 빌드 · 하드닝 런타임 서명
   echo "install.sh: 서명할 때 macOS 가 서명 키 사용을 묻는다. 키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다."
-  NOOK_SIGN_ID="$SIGN_ID" NOOK_DIST="$DIST" bash "$HERE/build.sh"
+fi
+
+# 2. 이 맥의 인증서로 다시 서명한다. macOS 권한과 에이전트 연결은 인증서를 보므로, 어디서 빌드했든 업데이트해도 이어진다.
+if [ "$PREPARED" = 1 ]; then
+  report_stage signing
+  sign_app "$SIGN_ID" "$DIST/Nook.app" "$HERE/../support/Nook.entitlements" || { echo "install.sh: 서명하지 못했다. 설치하지 않는다." >&2; exit 1; }
 fi
 
 report_stage installing

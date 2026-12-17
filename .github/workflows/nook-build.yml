@@ -1,0 +1,44 @@
+name: Nook Build
+
+# Nook 앱을 만들어 산출물로 남긴다 (ADR-0057). 릴리즈와 PR 이 같은 명령(package.sh)을 쓴다.
+# PR 의 산출물은 릴리즈 전에 받아 `install.sh --from <폴더>` 로 시험한다.
+on:
+  pull_request:
+    paths: ['apps/nook/**', '.github/workflows/nook-build.yml']
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      release:
+        description: 쌓인 변경으로 앱 버전을 올린 뒤 만든다. 릴리즈 잡이 같은 방법으로 올려 커밋한다.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # 화면 모양은 빌드한 SDK 를 따라간다. 로컬 빌드와 같은 macOS 26 SDK 로 고정한다.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Bump app version
+        if: inputs.release
+        run: bash apps/nook/scripts/bump.sh release
+
+      - name: Package
+        run: bash apps/nook/scripts/package.sh "$RUNNER_TEMP/nook"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nook
+          path: ${{ runner.temp }}/nook
+          if-no-files-found: error
+          retention-days: 14
