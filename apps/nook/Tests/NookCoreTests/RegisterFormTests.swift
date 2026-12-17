@@ -70,15 +70,19 @@ final class RegisterFormTests: XCTestCase {
     }
 
     // 상황: 편집 화면에서 저장된 항목의 필드 줄을 위아래로 옮긴다(#1485).
-    // 기대: 줄 순서와 줄마다 저장된 값이 함께 옮겨지고, 입력 순서(타이핑 순서)는 그대로다. 값이 함께 옮겨지지 않으면 저장할 때 아이디와 암호가 서로 바뀐다.
-    func test_필드_줄을_옮기면_값이_함께_옮겨지고_입력_순서는_그대로다() throws {
+    // 기대: 줄 순서와 줄마다 저장된 값이 함께 옮겨지고, 저장하면 옮긴 순서대로 입력한다. 값이 함께 옮겨지지 않으면 저장할 때 아이디와 암호가 서로 바뀌고,
+    // 입력 순서가 따라오지 않으면 화면에 보이는 것과 다른 순서로 쳐져 암호가 아이디 입력란에 들어간다.
+    func test_필드_줄을_옮기면_값이_함께_옮겨지고_저장하면_그_순서대로_입력한다() throws {
         let draft = try webItem(password: fixtureValue(9))
         let contents = try vaultContents(draft)
         var form = RegisterForm.replacing(draft.item, in: contents)
         form.moveField(at: 1, by: -1)
         XCTAssertEqual(form.fields.map(\.name), ["암호", "아이디"])
-        XCTAssertEqual(form.inputOrder, [.field(name: "아이디"), .tab, .field(name: "암호")])
         let built = try form.build()
+        XCTAssertEqual(built.item.inputOrder, [.field(name: "암호"), .tab, .field(name: "아이디")])
+        var saved = contents
+        try saved.save(built)
+        XCTAssertEqual(try saved.typingSteps(for: built.item), [.text(fixtureValue(9)), .tab, .text("dummy-user")])
         XCTAssertEqual(built.item.fields.map(\.name), ["암호", "아이디"])
         XCTAssertEqual(built.storedValues(in: contents), [fixtureValue(9), "dummy-user"])
         form.moveField(at: 0, by: -1)
@@ -143,10 +147,10 @@ final class RegisterFormAgentTests: XCTestCase {
     }
 }
 
-/// 등록 화면이 받지 않는 것의 보존 (#1472). 등록 화면은 환경 · 목적지 · 입력 순서 · 환경 변수 이름을 받지 않으므로,
+/// 등록 화면이 받지 않는 것의 보존 (#1472). 등록 화면은 환경 · 목적지 · Tab 과 Enter 의 자리 · 환경 변수 이름을 받지 않으므로,
 /// 고쳐 저장할 때 저장돼 있던 것을 그대로 저장해야 한다. 잃으면 화면에서 되살릴 길이 없다.
 final class RegisterFormPreservationTests: XCTestCase {
-    /// 환경 · 목적지 · 사람이 고친 입력 순서(Enter 포함, 순서에서 뺀 칸 host) · 칸별 환경 변수 이름 · 보이는 칸이 있는 항목.
+    /// 환경 · 목적지 · 이전 버전에서 사람이 고친 입력 순서(화면과 다른 순서, Enter 포함, 순서에서 뺀 칸 host) · 칸별 환경 변수 이름 · 보이는 칸이 있는 항목.
     private func customizedItem() -> ItemDraft {
         var draft = ItemDraft(item: VaultItem(environment: "prod", name: "db",
                                               destination: .tool(bundleID: "com.example.dbtool", displayName: "DB 도구"), fields: [],
@@ -163,7 +167,7 @@ final class RegisterFormPreservationTests: XCTestCase {
     }
 
     // 상황: 값이 바뀌어 수정으로 열고 비밀 키만 다시 넣어 저장한다.
-    // 기대: 환경 · 목적지 · 입력 순서 · 환경 변수 이름 · 키별 비밀 여부가 그대로다.
+    // 기대: 환경 · 목적지 · Tab 과 Enter 의 자리 · 순서에서 뺀 칸 · 환경 변수 이름 · 키별 비밀 여부가 그대로다. 필드는 화면에 보이는 순서대로 입력한다.
     // 잃으면 목록 줄(환경 · 이름) · 단축키 입력 순서 · 에이전트 실행 설정이 깨지고, 보이던 칸이 가려진다.
     func test_수정으로_열어_값만_넣고_저장하면_환경_목적지_입력_순서_환경_변수_이름을_그대로_저장한다() throws {
         let original = customizedItem()
@@ -176,7 +180,7 @@ final class RegisterFormPreservationTests: XCTestCase {
         let saved = draft.item
         XCTAssertEqual(saved.environment, item.environment)
         XCTAssertEqual(saved.destination, item.destination)
-        XCTAssertEqual(saved.inputOrder, item.inputOrder)
+        XCTAssertEqual(saved.inputOrder, [.field(name: "user"), .tab, .field(name: "password"), .enter])
         XCTAssertEqual(saved.fields.map(\.environmentName), ["DB_USER", "DB_PASS", nil])
         XCTAssertEqual(saved.fields.map(\.purpose), [.account, .password, .address])
         XCTAssertEqual(saved.fields.map { draft.stored($0.name, in: contents)?.isSecret }, [false, true, false])
@@ -198,7 +202,7 @@ final class RegisterFormPreservationTests: XCTestCase {
     }
 
     // 상황: 고친 입력 순서가 있는 항목에 키 하나를 더하고, 키 하나는 이름을 바꾼다.
-    // 기대: 저장된 순서는 그대로 두고 이름 변경만 따라가며, 새 키는 끝에 Tab · 키로 붙는다. 원래 순서에 없던 칸(host)은 계속 빠져 있다.
+    // 기대: Tab · Enter 의 자리는 그대로 두고 화면에 보이는 순서대로 입력하며, 새 키는 끝에 Tab · 키로 붙는다. 원래 순서에 없던 칸(host)은 계속 빠져 있다.
     func test_수정에서_키를_더하면_저장된_입력_순서_끝에_Tab_과_새_키가_붙는다() throws {
         var form = try customizedForm()
         form.fields[1].value = fixtureValue(2)
@@ -207,7 +211,7 @@ final class RegisterFormPreservationTests: XCTestCase {
         form.renameField(at: 3, to: "otp")
         form.fields[3].value = fixtureValue(3)
         let saved = try form.build().item
-        XCTAssertEqual(saved.inputOrder, [.field(name: "password"), .tab, .field(name: "account"), .enter, .tab, .field(name: "otp")])
+        XCTAssertEqual(saved.inputOrder, [.field(name: "account"), .tab, .field(name: "password"), .enter, .tab, .field(name: "otp")])
         XCTAssertEqual(saved.destination, customizedItem().item.destination)
         XCTAssertEqual(saved.environment, "prod")
     }
@@ -217,7 +221,7 @@ final class RegisterFormPreservationTests: XCTestCase {
         var form = try customizedForm()
         form.renameField(at: 0, to: "")
         let saved = try form.build().item
-        XCTAssertEqual(saved.inputOrder, [.field(name: "password"), .tab, .field(name: "키1"), .enter])
+        XCTAssertEqual(saved.inputOrder, [.field(name: "키1"), .tab, .field(name: "password"), .enter])
     }
 }
 

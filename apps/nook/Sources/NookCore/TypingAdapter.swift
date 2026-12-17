@@ -43,7 +43,7 @@ public final class TypingAdapter: CredentialAdapter {
         }
         switch request.action {
         case "type":
-            return try request.item.inputOrder.map { step in
+            return try request.item.typingOrder.map { step in
                 switch step {
                 case .field(let name): return try text(name)
                 case .tab: return .tab

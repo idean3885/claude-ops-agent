@@ -215,7 +215,7 @@ final class ScreenStateTests: XCTestCase {
 
     // 상황: 사람이 필드 줄을 아래로 옮기고 저장한다(수정으로 연 비밀 필드는 비워 둔 채).
     // 기대: 필드 순서가 바뀌고 각 필드는 원래 값을 그대로 가리킨다. 줄만 옮기고 값이 따라오지 않으면 다른 필드의 값을 타이핑한다.
-    func test_필드_줄을_옮기면_순서만_바뀌고_값은_그_필드를_따라간다() throws {
+    func test_필드_줄을_옮기면_순서가_바뀌고_값은_그_필드를_따라간다() throws {
         let draft = try webItem(password: fixtureValue(8))
         var contents = try vaultContents(draft)
         var form = RegisterForm.replacing(draft.item, in: contents)
@@ -225,7 +225,7 @@ final class ScreenStateTests: XCTestCase {
         let saved = try XCTUnwrap(contents.item(id: draft.item.id))
         XCTAssertEqual(saved.fields.map(\.name), ["암호", "아이디"])
         XCTAssertTrue(contents.text(saved, "암호") == fixtureValue(8), "옮긴 필드의 값이 바뀌었다")
-        XCTAssertEqual(saved.inputOrder, draft.item.inputOrder)
+        XCTAssertEqual(try contents.typingSteps(for: saved), [.text(fixtureValue(8)), .tab, .text("dummy-user")])
     }
 
     // 상황: 사람이 API 항목에 인증 방식(기본 주소 · 자리)을 넣는다. 그대로 다시 열면 바뀐 것이 없다.

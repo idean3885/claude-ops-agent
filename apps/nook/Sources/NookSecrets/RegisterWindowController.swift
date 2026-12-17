@@ -452,9 +452,9 @@ private struct RegisterView: View {
         return VStack(alignment: .leading, spacing: Space.tight) {
             HStack(spacing: Space.row) {
                 VStack(spacing: Space.hairline) {
-                    IconButton(.moveUp, help: "위로") { model.form.moveField(at: index, by: -1) }
+                    IconButton(.moveUp, help: "위로: 입력하는 순서도 함께 바뀝니다") { model.form.moveField(at: index, by: -1) }
                         .disabled(index == 0)
-                    IconButton(.moveDown, help: "아래로") { model.form.moveField(at: index, by: 1) }
+                    IconButton(.moveDown, help: "아래로: 입력하는 순서도 함께 바뀝니다") { model.form.moveField(at: index, by: 1) }
                         .disabled(index == fields.count - 1)
                 }
                 TextField(RegisterForm.placeholderName(at: index), text: name)
