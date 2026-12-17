@@ -41,7 +41,7 @@ claude plugin update ops-agent@ops-agent
 | PreToolUse | 커밋 메시지 · PR 제목 · 본문 · 코멘트에서 한글과 붙은 한자 | **실행 전 차단** |
 | PreToolUse | 이슈 · PR 본문 · 코멘트의 불릿 안 머리말 · 물결표 취소선 (글 판정 가드) | **실행 전 차단** |
 | PreToolUse | 어댑터(`scripts/gh-issue.sh`)를 거치지 않은 이슈 생성 (`gh issue create` · `gh api …/issues`) | **실행 전 차단** |
-| PreToolUse | 사용자가 직접 요청하지 않은 이슈 생성 (어댑터 호출) | **승인 화면** |
+| PreToolUse | 사용자가 직접 요청하지 않은 이슈 생성 (어댑터 호출) | **차단** |
 | PreToolUse | 머지·릴리즈·force push·클러스터 변경·리소스 삭제 | **사용자가 세션 허용을 켤 때까지 차단** |
 | PreToolUse | 기본 브랜치 직접 push, `reset --hard`·`clean -f`·`branch -D`·`update-ref -d`·`restore` | **사용자가 세션 허용을 켤 때까지 차단** |
 | PreToolUse | 커밋·push·PR 생성 직전, 그 세션이 플로우 가이드를 읽었는지 | 기록 (`metrics/flow-entry.jsonl`). 읽지 않은 세션의 PR 생성은 **차단** |
@@ -154,7 +154,7 @@ flowchart LR
 | `scripts/issue-body-rules.mjs` | 이슈 본문 구조 룰 정본 (ISS1 · ISS5 · ISS6 · ISS7 · ISS10). 어댑터가 부른다. | [action-gate.md](action-gate.md) |
 | `scripts/han-intrusion.mjs` | 한글 음절에 붙은 한자(생성 중 바뀐 글자) 검사. 이슈 어댑터와 커밋 · PR 쓰기 훅(한자 섞임 가드)이 부른다. 띄어 쓴 한자 낱말은 통과 | [PROVIDER.md](../providers/PROVIDER.md) |
 | `scripts/selftest-han-intrusion.py` | han-intrusion.mjs 자체 점검 | [PROVIDER.md](../providers/PROVIDER.md) |
-| `scripts/selftest-issue-request.mjs` | 이슈 생성 직접 요청 판정 자체 점검 (문장 판정 · 승인 화면 분기) | [action-gate.md](action-gate.md) |
+| `scripts/selftest-issue-request.mjs` | 이슈 생성 직접 요청 판정 자체 점검 (문장 판정 · 차단 분기) | [action-gate.md](action-gate.md) |
 | `scripts/selftest-action-gate.mjs` | 한시 권한 · 통과 기록 · 레포 유형 · 이슈 생성 가드 · 주장 검증 자체 점검 | [action-gate.md](action-gate.md) |
 | `scripts/selftest-issue-adapter.mjs` | 이슈 본문 룰 · 어댑터 계약 자체 점검 (가짜 gh · git) | [action-gate.md](action-gate.md) |
 | `scripts/selftest-build-guard.mjs` | 빌드 스크립트 가드 자체 점검 | [hooks-config.md](hooks-config.md) |

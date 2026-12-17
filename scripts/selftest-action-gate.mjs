@@ -238,11 +238,11 @@ const SCOPE_GATE_CASES = [
   ['+src:dst 강제 푸시는 닫힘', 'deny', 'git push origin +HEAD:feature/x', null],
   ['+기본 브랜치 refspec 은 git-force 만으로 닫힘', 'deny', 'git push origin +HEAD:main', ['git-force']],
   ['+기본 브랜치 refspec 은 두 갈래가 열리면 통과', 'pass', 'git push origin +HEAD:main', ['git-force', 'git-default-push']],
-  // 대화 기록이 없으면 이슈 생성은 승인 화면으로 간다. 갈래를 열면 통과하고 all 로는 열리지 않는다 (#1510 · #1516)
-  ['gh-issue.sh create 는 승인 화면', 'ask', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', null],
-  ['issue-create.sh 는 승인 화면', 'ask', 'bash ~/.claude/toolkits/x/scripts/issue-create.sh --payload p.json --no-start x --place 없음', null],
-  ['경로 없는 issue-create.sh 도 승인 화면', 'ask', 'issue-create.sh --payload p.json', null],
-  ['issue-create 는 all 로 열리지 않음', 'ask', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', ['all']],
+  // 대화 기록이 없으면 이슈 생성은 차단된다. 갈래를 열면 통과하고 all 로는 열리지 않는다 (#1510 · #1516)
+  ['gh-issue.sh create 는 차단', 'deny', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', null],
+  ['issue-create.sh 는 차단', 'deny', 'bash ~/.claude/toolkits/x/scripts/issue-create.sh --payload p.json --no-start x --place 없음', null],
+  ['경로 없는 issue-create.sh 도 차단', 'deny', 'issue-create.sh --payload p.json', null],
+  ['issue-create 는 all 로 열리지 않음', 'deny', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', ['all']],
   ['issue-create 갈래가 생성을 연다', 'pass', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', ['issue-create']],
   ['issue-create 갈래가 어댑터 생성을 연다', 'pass', 'bash scripts/issue-create.sh --payload p.json', ['issue-create']],
   ['gh-issue.sh start 는 생성이 아니라 통과', 'pass', 'bash scripts/gh-issue.sh start 12', null],
