@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookModules
 
-/// 공개된 새 버전 확인과 업데이트 명령.
+/// 공개된 새 버전 확인 (#1525).
 final class ReleaseCheckTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -30,28 +30,19 @@ final class ReleaseCheckTests: XCTestCase {
         XCTAssertEqual(AppUpdate.offer(installed: "0.27.0", available: "0.28.0")?.available.description, "0.28.0")
     }
 
-    // 상황: 레포를 받은 폴더 이름에 빈칸 · 작은따옴표가 있다.
-    // 기대: 명령이 그 폴더 하나를 가리킨다. 실제 셸로 풀어 확인한다.
-    func test_명령의_경로는_빈칸과_따옴표가_있어도_하나다() throws {
-        let repository = "/tmp/내 폴더/it's $HOME;x"
-        let command = UpdateCommand.text(repository: repository)
-        XCTAssertTrue(command.contains(" pull --ff-only && bash "))
-        let shell = Process()
-        let output = Pipe()
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "git() { printf '%s\\n' \"$2\"; }; bash() { printf '%s\\n' \"$1\"; }; " + command]
-        shell.standardOutput = output
-        try shell.run()
-        shell.waitUntilExit()
-        let lines = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines, [repository, repository + "/apps/nook/scripts/install.sh"])
-    }
-
-    // 상황: 레포 자리를 적어 둔 파일이 없거나 다른 내용이다.
-    // 기대: 그 값을 쓰지 않고 새로 받는 명령을 준다.
-    func test_레포_자리를_모르면_새로_받는_명령이다() {
-        XCTAssertEqual(UpdateCommand.repository(recorded: "/Users/a/claude-ops-agent\n"), "/Users/a/claude-ops-agent")
-        for recorded in [nil, "", "relative/path", "/a\nrm -rf x"] { XCTAssertNil(UpdateCommand.repository(recorded: recorded)) }
-        XCTAssertTrue(UpdateCommand.text(repository: nil).contains("git clone https://github.com/idean3885/claude-ops-agent.git"))
+    // 상황: 최신 릴리즈 주소가 다른 곳으로 넘어간다(로그인 화면 · 다른 레포 · 번호가 아닌 태그).
+    // 기대: 이 레포의 릴리즈 주소일 때만 태그로 읽는다.
+    func test_이_레포의_릴리즈_주소에서만_태그를_읽는다() {
+        let base = "https://github.com/idean3885/claude-ops-agent/releases/tag/"
+        XCTAssertEqual(ReleaseCheck.tag(redirectedTo: URL(string: base + "v12.5.0")), "v12.5.0")
+        for text in [base + "main", base + "v12.5", base + "v12.5.0/x", base + "v012.5.0", base,
+                     "http://github.com/idean3885/claude-ops-agent/releases/tag/v1.0.0",
+                     "https://example.com/idean3885/claude-ops-agent/releases/tag/v1.0.0",
+                     "https://github.com/other/claude-ops-agent/releases/tag/v1.0.0"] {
+            XCTAssertNil(ReleaseCheck.tag(redirectedTo: URL(string: text)), text)
+        }
+        XCTAssertNil(ReleaseCheck.tag(redirectedTo: nil))
+        XCTAssertNil(ReleaseCheck.versionURL(tag: "main"))
+        XCTAssertNil(PublishedRelease(tag: "main", version: AppVersion("0.1.0")!))
     }
 }

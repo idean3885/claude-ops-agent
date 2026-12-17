@@ -40,6 +40,8 @@ REASON=""
 SAY_NAME="modules.sh"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 say() { echo "$SAY_NAME $(now): $*"; }
+# 업데이트 작업 안에서 지금 하는 일을 적는다. Nook 이 읽어 보인다. 사람이 직접 설치할 때는 아무것도 하지 않는다.
+report_stage() { [ -z "${NOOK_UPDATE_STAGE:-}" ] || echo "$1" > "$NOOK_UPDATE_STAGE"; }
 
 # --- 시험용 변수의 격리
 

@@ -136,6 +136,7 @@ else
   NOOK_SIGN_ID="$SIGN_ID" NOOK_DIST="$DIST" bash "$HERE/build.sh"
 fi
 
+report_stage installing
 # 3. 셸을 끝내고 교체한다. 설치된 모듈은 여기서 건드리지 않고 5 가 바꾼다.
 #    이전 버전의 Nook 은 지금 Secrets 가 쓰는 LaunchAgent 이름으로 떠 있어 그 등록도 내린다.
 [ -w "$TARGET_DIR" ] || { echo "install.sh: $TARGET_DIR 에 쓸 수 없다. 관리자(admin) 계정에서 실행한다." >&2; exit 1; }
@@ -225,7 +226,7 @@ fi
 
 # 4c. 업데이트 작업 (ADR-0053 「업데이트는 launchd 작업으로 실행한다」, #1470).
 #     작업 = 업데이트 스크립트, 트리거 파일이 바뀌면 launchd 가 띄운다(RunAtLoad · KeepAlive 없음). 출력은 로그 파일로 간다.
-#     업데이트 스크립트는 설정 폴더에 복사해 둔다. 플러그인 설치본은 버전마다 경로가 바뀐다.
+#     업데이트 스크립트는 설정 폴더에 복사해 둔다. 받은 소스는 설치가 끝나면 지운다.
 #     복사는 새 파일을 만든 뒤 이름을 바꾼다. 업데이트 작업 안이면 지금 실행 중인 스크립트를 제자리에서 덮어쓰지 않아야 한다.
 #     업데이트 작업 안에서 실행 중이면(NOOK_UPDATE_JOB=1) 이 작업의 등록은 내리지 않는다. 내리면 실행 중인 이 설치가 함께 끝난다.
 UPDATE_SCRIPT="$SUPPORT/update.sh"
@@ -270,13 +271,8 @@ else
   echo "install.sh: 업데이트 작업을 등록했다: $UPDATE_PLIST (로그 $UPDATE_LOG)"
 fi
 
-# 4d. 이 레포의 자리. 새 버전이 나오면 Nook 이 여기서 다시 설치하는 명령을 안내한다. 플러그인 설치본(레포가 아님)이면 적지 않는다.
-SOURCE_ROOT="$(cd "$HERE/../../.." && pwd -P)"
-if [ -e "$SOURCE_ROOT/.git" ]; then
-  printf '%s\n' "$SOURCE_ROOT" > "$SUPPORT/source-path"
-else
-  rm -f "$SUPPORT/source-path"
-fi
+# 0.28.0 이 적어 두던 레포 자리. 업데이트가 릴리즈에서 직접 받으므로 쓰지 않는다 (#1525).
+rm -f "$SUPPORT/source-path"
 
 # 5. 모듈, 그다음 셸 실행. 셸은 시작하면서 캡처를 미리 띄우므로, 먼저 띄우면 바꾸는 중인 앱을 열어
 #    macOS 가 「손상되었거나 완전하지 않기 때문에 열 수 없습니다」를 띄운다(#1488). 모듈을 바꾸지 못했어도 셸은 띄운다.
