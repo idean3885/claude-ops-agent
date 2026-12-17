@@ -343,6 +343,7 @@ extension AgentCommandLine {
     public static let authSchemeExample = """
     --auth-scheme '{"baseURL":"https://api.example.com","placements":[{"purpose":"appKey","location":"header","name":"X-App-Key"}]}'
     (location: header · query · path, purpose: account · password · appKey · secret · address · general)
+    계정과 토큰을 함께 받는 Basic 인증: {"purpose":"account","location":"header","name":"Authorization","basicPassword":"secret"}
     """
 }
 

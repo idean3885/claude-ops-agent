@@ -315,6 +315,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .unknownPurpose: return "인증 방식 자리가 가리키는 용도의 필드가 없습니다."
             case .ambiguousPurpose: return "인증 방식 자리가 가리키는 용도의 필드가 둘 이상입니다. 필드의 용도를 나눠 주세요."
             case .invalidPrefix: return "헤더 접두는 헤더 자리에만, 줄바꿈 없이 넣습니다."
+            case .invalidBasic: return "Basic 인증은 계정과 암호에 서로 다른 용도의 필드를 골라 주세요."
             }
         default:
             return unknown
@@ -695,7 +696,13 @@ private struct RegisterView: View {
                 model.form.authSchemeDraft?.placements[index][keyPath: keyPath] = newValue
             })
         }
-        let location = binding(\.location, .header)
+        let kind = Binding(get: {
+            guard let placements = model.form.authSchemeDraft?.placements, placements.indices.contains(index) else { return PlacementKind.header }
+            return placements[index].kind
+        }, set: { (picked: PlacementKind) in
+            guard let count = model.form.authSchemeDraft?.placements.count, index < count else { return }
+            model.form.authSchemeDraft?.placements[index].change(to: picked, purposes: placementPurposes)
+        })
         return HStack(spacing: Space.row) {
             Picker("", selection: binding(\.purpose, .appKey)) {
                 ForEach(placementPurposes, id: \.self) { purpose in
@@ -704,15 +711,26 @@ private struct RegisterView: View {
             }
             .labelsHidden()
             .frame(width: Column.purpose)
-            Picker("", selection: location) {
-                Text("헤더").tag(AuthScheme.Location.header)
-                Text("경로").tag(AuthScheme.Location.path)
-                Text("질의").tag(AuthScheme.Location.query)
+            Picker("", selection: kind) {
+                ForEach(PlacementKind.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
-            TextField("이름", text: binding(\.name, ""))
-            if location.wrappedValue == .header {
+            .help("Basic: 계정과 암호(토큰)를 합쳐 Authorization 헤더에 넣습니다. 합친 값은 저장하지 않습니다")
+            if kind.wrappedValue == .basic {
+                Text("+")
+                    .textStyle(.note)
+                Picker("", selection: Binding(get: { binding(\.basicPassword, nil).wrappedValue ?? .secret },
+                                              set: { binding(\.basicPassword, nil).wrappedValue = $0 })) {
+                    ForEach(placementPurposes, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: Column.purpose)
+                Spacer()
+            } else {
+                TextField("이름", text: binding(\.name, ""))
+            }
+            if kind.wrappedValue == .header {
                 TextField("접두 (예: Bearer )", text: Binding(get: { binding(\.prefix, nil).wrappedValue ?? "" },
                                                             set: { binding(\.prefix, nil).wrappedValue = $0 }))
                     .frame(width: Column.label)

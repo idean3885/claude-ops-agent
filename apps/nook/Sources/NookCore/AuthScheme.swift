@@ -21,12 +21,21 @@ public struct AuthScheme: Equatable, Codable {
         public var name: String
         /// 헤더 값 앞에 붙이는 고정 글자(예: 「Bearer 」). 헤더에만 쓴다. 이전 금고 본문에는 없어 nil 로 읽힌다 (#1485).
         public var prefix: String?
+        /// HTTP Basic 인증(RFC 7617)이면 암호 쪽 값의 용도 (#1529). purpose 는 계정이고, 요청을 만들 때만 둘을 「계정:암호」로 합쳐 base64 로 넣는다.
+        /// 합친 값은 저장하지 않는다. 저장하면 사본이 생겨 토큰을 바꿀 때 어긋난다.
+        /// 자리의 종류를 늘리지 않고 없어도 되는 키로 둔다. 종류를 늘리면 이전 버전의 Nook 이 금고 전체를 읽지 못한다.
+        public var basicPassword: Purpose?
 
-        public init(purpose: Purpose, location: Location, name: String, prefix: String? = nil) {
+        public init(purpose: Purpose, location: Location, name: String, prefix: String? = nil, basicPassword: Purpose? = nil) {
             self.purpose = purpose
             self.location = location
             self.name = name
             self.prefix = prefix
+            self.basicPassword = basicPassword
+        }
+
+        public static func basic(account: Purpose, password: Purpose) -> Placement {
+            Placement(purpose: account, location: .header, name: AuthScheme.basicHeader, basicPassword: password)
         }
     }
 
@@ -35,6 +44,8 @@ public struct AuthScheme: Equatable, Codable {
         case path
         case query
     }
+
+    static let basicHeader = "Authorization"
 
     public enum Rejection: Error, Equatable {
         /// 기본 주소가 http · https 의 절대 주소가 아니다.
@@ -53,6 +64,8 @@ public struct AuthScheme: Equatable, Codable {
         case ambiguousPurpose
         /// 접두가 헤더가 아닌 자리에 있거나, 줄바꿈 · 제어 문자를 담았다.
         case invalidPrefix
+        /// Basic 인증이 Authorization 헤더가 아닌 자리에 있거나, 접두를 따로 정했거나, 계정과 암호가 같은 용도를 가리킨다.
+        case invalidBasic
     }
 
     /// 저장 전 검사. purposes 는 항목의 필드 용도들이다.
@@ -73,10 +86,16 @@ public struct AuthScheme: Equatable, Codable {
             // 헤더 이름은 대소문자를 가리지 않는다(RFC 9110 §5.1).
             let key = placement.location == .header ? placement.name.lowercased() : placement.name
             guard seen.insert("\(placement.location.rawValue):\(key)").inserted else { throw Rejection.duplicatePlacement }
-            switch purposes.filter({ $0 == placement.purpose }).count {
-            case 0: throw Rejection.unknownPurpose
-            case 1: break
-            default: throw Rejection.ambiguousPurpose
+            if let password = placement.basicPassword {
+                guard placement.location == .header, placement.name.caseInsensitiveCompare(Self.basicHeader) == .orderedSame,
+                      (placement.prefix ?? "").isEmpty, password != placement.purpose else { throw Rejection.invalidBasic }
+            }
+            for purpose in [placement.purpose, placement.basicPassword].compactMap({ $0 }) {
+                switch purposes.filter({ $0 == purpose }).count {
+                case 0: throw Rejection.unknownPurpose
+                case 1: break
+                default: throw Rejection.ambiguousPurpose
+                }
             }
         }
     }

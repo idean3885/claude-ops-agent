@@ -34,7 +34,7 @@ public final class APIAdapter: CredentialAdapter {
                                          tunnelPort: context.tunnelPort)
         let config = try CurlConfig.render(built, body: context.body)
         let launch = CommandLaunch(executable: executable, arguments: ["-q", "-K", "-"], environment: [:],
-                                   workingDirectory: context.workingDirectory, secrets: context.secrets,
+                                   workingDirectory: context.workingDirectory, secrets: context.secrets + built.derivedSecrets,
                                    standardInput: Data(config.utf8))
         let status = StatusCapture()
         do {
@@ -83,6 +83,8 @@ public struct BuiltAPIRequest: Equatable {
     public let headers: [(name: String, value: String)]
     /// 터널이 있으면 「host:port:127.0.0.1:로컬포트」.
     public let connectTo: String?
+    /// 금고의 값으로 만든 새 비밀(Basic 의 base64). 금고에 없는 바이트라 출력에서 따로 가려야 한다.
+    var derivedSecrets: [Data] = []
 
     public static func == (lhs: BuiltAPIRequest, rhs: BuiltAPIRequest) -> Bool {
         lhs.method == rhs.method && lhs.url == rhs.url && lhs.connectTo == rhs.connectTo
@@ -131,16 +133,30 @@ public enum APIRequest {
         var requestPath = basePath + path
         var query: [String] = []
         var headers: [(String, String)] = []
+        var derived: [Data] = []
+        func text(_ purpose: Purpose) throws -> String {
+            guard let field = try context.field(purpose) else { throw AdapterRejection.missingField(purpose) }
+            guard !field.isFile else { throw AdapterRejection.unsafeValue(purpose) }
+            return field.value
+        }
+        func headerText(_ purpose: Purpose) throws -> String {
+            let value = try text(purpose)
+            guard value.unicodeScalars.allSatisfy({ !CharacterSet.newlines.union(.controlCharacters).contains($0) }) else {
+                throw AdapterRejection.unsafeValue(purpose)
+            }
+            return value
+        }
         for placement in scheme.placements {
-            guard let field = try context.field(placement.purpose) else { throw AdapterRejection.missingField(placement.purpose) }
-            guard !field.isFile else { throw AdapterRejection.unsafeValue(placement.purpose) }
-            let value = field.value
+            if let password = placement.basicPassword {
+                let encoded = try basic(account: try headerText(placement.purpose), accountPurpose: placement.purpose, password: try headerText(password))
+                derived.append(Data(encoded.utf8))
+                headers.append((placement.name, "Basic " + encoded))
+                continue
+            }
+            let value = try text(placement.purpose)
             switch placement.location {
             case .header:
-                guard value.unicodeScalars.allSatisfy({ !CharacterSet.newlines.union(.controlCharacters).contains($0) }) else {
-                    throw AdapterRejection.unsafeValue(placement.purpose)
-                }
-                headers.append((placement.name, (placement.prefix ?? "") + value))
+                headers.append((placement.name, (placement.prefix ?? "") + (try headerText(placement.purpose))))
             case .query:
                 query.append("\(percentEncoded(placement.name))=\(percentEncoded(value))")
             case .path:
@@ -165,7 +181,13 @@ public enum APIRequest {
         }
         let defaultPort = baseScheme == "https" ? 443 : 80
         let connectTo = tunnelPort.map { "\(base.percentEncodedHost ?? host):\(base.port ?? defaultPort):127.0.0.1:\($0)" }
-        return BuiltAPIRequest(method: method, url: url, headers: headers, connectTo: connectTo)
+        return BuiltAPIRequest(method: method, url: url, headers: headers, connectTo: connectTo, derivedSecrets: derived)
+    }
+
+    /// RFC 7617 §2: 「계정:암호」를 base64 로. 받는 쪽은 첫 「:」에서 나누므로 계정에 「:」이 있으면 다른 계정으로 읽혀 거부한다.
+    static func basic(account: String, accountPurpose: Purpose, password: String) throws -> String {
+        guard !account.isEmpty, !account.contains(":") else { throw AdapterRejection.unsafeValue(accountPurpose) }
+        return Data("\(account):\(password)".utf8).base64EncodedString()
     }
 
     /// RFC 3986 unreserved 밖은 모두 인코딩한다. 경로 조각 · 질의 어디에 넣어도 구분자가 되지 않는다.
