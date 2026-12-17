@@ -224,32 +224,31 @@ else
   fail "모듈 앱 분리 · 여는 자리 · 신호 이름 · 앱 아이콘이 어긋난다: id=$CAPTURE_ID 아이콘 없음:${NO_ICON:- 없음}"; echo "$CAPTURE_API$NESTED_APPS$RAW_SIGNALS"
 fi
 
-# 12. 업데이트 작업 (#1470, #1525). 로컬에 만든 가짜 릴리즈 레포와 가짜 설치 명령으로 업데이트 스크립트를 실제로 돌린다.
+# 12. 업데이트 작업 (#1470, #1525). 로컬에 만든 가짜 릴리즈와 가짜 설치 명령으로 업데이트 스크립트를 실제로 돌린다.
 #     HOME 을 임시 폴더로 바꿔 실제 설정 폴더 · 설치된 앱을 건드리지 않는다.
 #     - 성공: 트리거를 지우고, 태그의 소스(같은 이름의 브랜치가 아님)로 설치하고, 도는 동안 running · 끝나면 succeeded, 받은 것을 지운다
 #     - 실패: 설치 명령의 종료 코드로 failed
 #     - 설치하지 않음: 없는 태그(download-failed) · 요청과 다른 버전(version-mismatch) · 설치된 것보다 높지 않은 버전(not-newer) · 모양이 다른 태그(bad-request)
-#     - 사람의 git 설정(주소 바꾸기)을 쓰지 않는다
+#     - 사람의 curl 설정을 쓰지 않는다
 #     - 트리거 없음(지운 변경으로 다시 뜸): 상태를 건드리지 않는다
 #     받을 곳은 스크립트에 고정되어 있고, install.sh 의 작업 등록은 트리거를 보고(WatchPaths) 로그로 내보내며 RunAtLoad · KeepAlive 가 없고, 작업 안에서는 자기 등록을 내리지 않는다.
 UPDATE_SH="$PKG/scripts/update.sh"
 FAKE_HOME="$(cd "$DIST" && pwd -P)/home"
 SUPPORT_DIR="$FAKE_HOME/Library/Application Support/Nook"
 RELEASES="$FAKE_HOME/releases"; FAKE_APP="$FAKE_HOME/Nook.app"; FAKE_TMP="$FAKE_HOME/tmp"
-mkdir -p "$SUPPORT_DIR" "$RELEASES/apps/nook/scripts" "$FAKE_APP/Contents" "$FAKE_TMP"
-release_git() { env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$RELEASES" -c user.name=t -c user.email=t@example.com "$@"; }
-publish() {  # publish <앱 버전> <표시>
-  printf '%s\n' "$1" > "$RELEASES/apps/nook/VERSION"; echo "# $2" > "$RELEASES/apps/nook/scripts/install.sh"
-  release_git add -A; release_git commit --quiet -m "$2"
+mkdir -p "$SUPPORT_DIR" "$RELEASES" "$FAKE_APP/Contents" "$FAKE_TMP"
+publish() {  # publish <tags|heads> <이름> <앱 버전> <표시> → GitHub 의 소스 묶음과 같은 자리 · 같은 모양(맨 위 폴더 하나)
+  local tree="$FAKE_HOME/tree"; rm -rf "$tree"; mkdir -p "$tree/repo-$2/apps/nook/scripts" "$RELEASES/archive/refs/$1"
+  printf '%s\n' "$3" > "$tree/repo-$2/apps/nook/VERSION"; echo "# $4" > "$tree/repo-$2/apps/nook/scripts/install.sh"
+  tar -czf "$RELEASES/archive/refs/$1/$2.tar.gz" -C "$tree" "repo-$2"
 }
-release_git init --quiet
-publish 0.11.0 old; release_git tag v10.11.0
-publish 0.12.0 release; release_git tag v10.12.0
-publish 0.12.0 branch; release_git branch v10.12.0; release_git branch trick
-publish 0.14.0 branch-only; release_git branch v10.14.0   # 태그 없이 브랜치만 있다
+publish tags v10.11.0 0.11.0 old
+publish tags v10.12.0 0.12.0 release
+publish heads v10.12.0 0.12.0 branch; publish heads trick 0.12.0 branch
+publish heads v10.14.0 0.14.0 branch-only   # 태그 없이 브랜치만 있다
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.11.5</string></dict></plist>' > "$FAKE_APP/Contents/Info.plist"
-# 사람의 git 설정이 쓰이면 주소가 없는 자리로 바뀌어 받기가 실패한다.
-printf '[url "file:///nowhere/"]\n\tinsteadOf = file://\n' > "$FAKE_HOME/.gitconfig"
+# 사람의 curl 설정이 쓰이면 파일 주소를 쓸 수 없어 받기가 실패한다.
+printf 'proto = "=https"\n' > "$FAKE_HOME/.curlrc"
 FAKE_OK="$DIST/fake-install-ok"; FAKE_FAIL="$DIST/fake-install-fail"; SEEN="$DIST/fake-install-seen"
 cat > "$FAKE_OK" <<FAKE
 #!/usr/bin/env bash
@@ -273,8 +272,8 @@ UPDATE_FAILS=""
 request v10.12.0 0.12.0; run_update "$FAKE_OK"
 grep -qx 'source=# release' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:태그소스"
 grep -qx 'job=1' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:작업표시"
-grep -qx 'stage=building' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:단계"
-{ grep -q '^report_stage signing$' "$PKG/scripts/build.sh" && grep -q '^report_stage installing$' "$PKG/scripts/install.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 단계:서명·설치"
+grep -qx 'stage=downloading' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:단계"
+{ grep -q '^  report_stage signing$' "$PKG/scripts/install.sh" && grep -q '^report_stage installing$' "$PKG/scripts/install.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 단계:서명·설치"
 grep -qx 'trigger=absent' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:트리거남음"
 grep -q '"state":"running"' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:running없음"
 { status_has '"state":"succeeded"' && status_has '"request":"2027-01-15T08:00:00Z"' && status_has '"exitCode":0' \
@@ -295,8 +294,13 @@ request v10.12.0 0.12.0; run_update "$FAKE_APPS"
 sed -i "" s/0.12.0/0.11.5/ "$FAKE_APP/Contents/Info.plist"; sed -i "" 's/^exit 75$/exit 1/' "$FAKE_APPS"
 request v10.12.0 0.12.0; run_update "$FAKE_APPS"
 { status_has '"state":"failed"' && status_has '"reason":"setup-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 마무리실패"
+{ grep -q '^APP_FETCH_FAILED=76$' "$PKG/scripts/app.sh" && grep -q '^APP_MISMATCH=78$' "$PKG/scripts/app.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 앱종료코드"
 { grep -q '^APPS_FAILED=75$' "$PKG/scripts/install.sh" && grep -q 'exit "$APPS_FAILED"' "$PKG/scripts/install.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 종료코드"
 sed -i "" s/0.12.0/0.11.5/ "$FAKE_APP/Contents/Info.plist"
+for pair in 76:download-failed 78:app-mismatch; do
+  printf '#!/usr/bin/env bash\nexit %s\n' "${pair%%:*}" > "$FAKE_FAIL"
+  request v10.12.0 0.12.0; run_update "$FAKE_FAIL"; status_has "\"reason\":\"${pair#*:}\"" || UPDATE_FAILS="$UPDATE_FAILS 사유:$pair"
+done
 # 이미 돌고 있으면 겹쳐 돌지 않는다.
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json")"; mkdir "$SUPPORT_DIR/update.lock"; echo $$ > "$SUPPORT_DIR/update.lock/pid"
 request v10.12.0 0.12.0; run_update "$FAKE_OK"
@@ -308,7 +312,7 @@ grep -A1 'wait.isLost(progress' "$SOURCES/NookShell/UpdateFlow.swift" | grep -q 
 { [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"
-grep -qF 'REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent.git}"' "$UPDATE_SH" || UPDATE_FAILS="$UPDATE_FAILS 받을곳"
+grep -qF 'REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent}"' "$UPDATE_SH" || UPDATE_FAILS="$UPDATE_FAILS 받을곳"
 INSTALL_SH="$PKG/scripts/install.sh"
 UPDATE_PLIST_BODY="$(sed -n '/<<UPDATE_PLIST$/,/^UPDATE_PLIST$/p' "$INSTALL_SH")"
 for key in WatchPaths '$UPDATE_TRIGGER' LimitLoadToSessionType StandardOutPath StandardErrorPath '$UPDATE_SCRIPT'; do
@@ -658,14 +662,17 @@ case "$name" in
   pgrep) [ -e "$state/run-$last" ] ;;
   pkill) [ -e "$state/hard-$last" ] || rm -f "$state/run-$last" ;;
   sw_vers) cat "$state/macos" 2>/dev/null || echo 14.5 ;;
-  xcode-select) [ -e "$state/no-tools" ] && exit 2; echo /Library/Developer/CommandLineTools ;;
   # 실제 tccutil 처럼 앱이 자리에 있을 때만 된다.
   tccutil) for app in "$HOME/Library/Application Support/Nook"/*.app "$HOME/Apps/Nook.app"; do [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" = "$last" ] && { echo "$last" >> "$state/revoked"; exit 0; }; done; exit 64 ;;
-  swift) echo "Apple Swift version $(cat "$state/swift" 2>/dev/null || echo 5.9) (swiftlang)" ;;
 esac
 FAKE
 chmod +x "$FAKE_BIN/fake"
-for command in launchctl open osascript pgrep pkill defaults tccutil sw_vers xcode-select swift; do ln -s fake "$FAKE_BIN/$command"; done
+for command in launchctl open osascript pgrep pkill defaults tccutil sw_vers; do ln -s fake "$FAKE_BIN/$command"; done
+# 개발 도구를 부르면 기록하고 실패한다. 설치 · 업데이트는 개발 도구 없이 끝나야 한다 (#1533).
+NO_DEV="$LAB/no-dev"; mkdir -p "$NO_DEV"
+for tool in git swift swiftc xcrun xcodebuild xcode-select clang cc make lipo python3; do
+  printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit 1\n' "$tool" "$LAB/dev-used" > "$NO_DEV/$tool"; chmod +x "$NO_DEV/$tool"
+done
 # 가짜 swift 는 빌드하지 않고 대역 실행 파일의 자리만 알려 준다. 모듈 목록 · 아이콘을 만드는 NookAssets 만 진짜다.
 printf '#!/bin/bash\ncase "$*" in *--show-bin-path*) echo "%s" ;; esac\n' "$STUB_BIN" > "$FAKE_SWIFT/swift"; chmod +x "$FAKE_SWIFT/swift"
 stub_build() {  # stub_build <이름> → $LAB/<이름>/Nook.app
@@ -700,7 +707,7 @@ else
   }
   lab() {  # lab [환경 변수...] -- <스크립트> [인자...]
     local vars=(); while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
-    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$LAB" HOME="$H" NOOK_SHELL_APP="$SHELL_AT" NOOK_TEST_BIN="$FAKE_BIN" NOOK_TEST_ADHOC=1 \
+    env -i PATH="$NO_DEV:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$LAB" HOME="$H" NOOK_SHELL_APP="$SHELL_AT" NOOK_TEST_BIN="$FAKE_BIN" NOOK_TEST_ADHOC=1 \
       ${vars[@]+"${vars[@]}"} /bin/bash "$@" >"$LAB/last.log" 2>&1
   }
   install_nook() { lab NOOK_DIST="$LAB/$1" "${@:2}" -- "$PKG/scripts/install.sh"; }  # install_nook <번들 이름> [환경 변수...]
@@ -996,11 +1003,48 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))' "$PKG/scripts/uninst
   new_home preflight
   blocked() { code_is 69 install_nook v1 && grep -q "$1" "$LAB/last.log" && [ ! -e "$SHELL_AT" ] && [ ! -e "$NS" ]; }
   echo 12.7.6 > "$STATE/macos"; expect 낮은macOS blocked 'macOS 13 이상'; rm "$STATE/macos"
-  : > "$STATE/no-tools"; expect 명령줄도구없음 blocked 'xcode-select --install'; rm "$STATE/no-tools"
-  echo 5.8.1 > "$STATE/swift"; expect 낮은swift blocked 'Swift 5.9 이상'
-  echo 6.3.3 > "$STATE/swift"; echo 13.6 > "$STATE/macos"; expect 높은swift install_nook v1
+  echo 13.6 > "$STATE/macos"; expect 맞는macOS install_nook v1
   expect 캡처안내 grep -q 'Capture 는 macOS 14 이상' "$LAB/last.log"
-  report "설치 전에 macOS · 명령줄 도구를 확인하고, 맞지 않으면 할 일을 알리고 멈춘다"
+  report "설치 전에 macOS 를 확인하고, 맞지 않으면 할 일을 알리고 멈춘다"
+
+  # 릴리즈의 앱 받기 (ADR-0057, #1533). 릴리즈 포장과 같은 함수로 묶고, 받기 → 대조 → 다시 서명 → 교체를 실제로 돌린다.
+  TAG="v$(tr -d '[:space:]' < "$PKG/../../VERSION")"; SERVER="$LAB/releases"; mkdir -p "$SERVER/$TAG"
+  pack() { /bin/bash -c '. "$1/modules.sh"; . "$1/app.sh"; pack_app "$2" "$3"' bash "$PKG/scripts" "$LAB/$1/Nook.app" "$2"; }
+  release_install() { lab NOOK_DIST="$H/dist" NOOK_RELEASES_URL="file://$SERVER" NOOK_SIGN_ID=- -- "$PKG/scripts/install.sh" "$@"; }
+  # 이 맥의 신원으로 서명하는지: 시험은 애드혹 신원을 쓰므로, 서명 명령이 명령줄 도구 · 모듈 · 셸에 모두 불렸는지 본다.
+  resigned() {
+    local log="$LAB/sign-log" code; mkdir -p "$LAB/sign-bin"; : > "$log"
+    printf '#!/bin/bash\ncase "$*" in *--sign*) echo "$*" >> "%s" ;; esac\nexec /usr/bin/codesign "$@"\n' "$log" > "$LAB/sign-bin/codesign"; chmod +x "$LAB/sign-bin/codesign"
+    lab NOOK_DIST="$H/dist" NOOK_RELEASES_URL="file://$SERVER" NOOK_SIGN_ID=- PATH="$LAB/sign-bin:$NO_DEV:/usr/bin:/bin:/usr/sbin:/sbin" -- "$PKG/scripts/install.sh" || return 1
+    for code in Helpers/nook secrets.nookmodule capture.nookmodule Nook.app; do grep -qE -- "--options runtime .*--sign - .*$code\$" "$log" || return 1; done
+  }
+  exe_is() { grep -aq "$1-NookShell" "$SHELL_AT/Contents/MacOS/NookShell" && codesign --verify --deep --strict "$SHELL_AT" 2>/dev/null && running_app NookShell; }
+  kept() { local want="$1"; shift; code_is "$want" release_install "$@" && exe_is "$NOW"; }
+  new_home release; printf 'proto = "=https"\n' > "$H/.curlrc"; NOW=v1
+  expect 포장 pack v1 "$SERVER/$TAG"
+  expect 받아설치 release_install; expect 받아설치:앱 exe_is v1
+  expect 받아설치:모듈 modules install secrets
+  expect 다시서명 resigned
+  # 원본과 다르면 멈추고 쓰던 앱이 그대로 돈다. 서버에는 다른 앱(v2)을 두어, 설치되면 드러나게 한다.
+  expect 새앱포장 pack v2 "$SERVER/$TAG"
+  cp -R "$SERVER" "$LAB/releases.good"; restore() { rm -rf "${SERVER:?}"; cp -R "$LAB/releases.good" "$SERVER"; }
+  printf x >> "$SERVER/$TAG/Nook.zip"; expect 바뀐앱 kept 78; restore
+  rm "$SERVER/$TAG/Nook.zip.sha256"; expect 체크섬없음 kept 76; restore
+  : > "$SERVER/$TAG/Nook.zip.sha256"; expect 빈체크섬 kept 78; restore
+  rm "$SERVER/$TAG/Nook.zip"; expect 앱없음 kept 76; restore
+  expect 깨진서명:포장 pack tampered "$SERVER/$TAG"; expect 깨진서명 kept 78; restore
+  mkdir -p "$LAB/oldver"; ditto "$LAB/v2/Nook.app" "$LAB/oldver/Nook.app"
+  plutil -replace CFBundleShortVersionString -string 0.0.1 "$LAB/oldver/Nook.app/Contents/Info.plist"; adhoc "$LAB/oldver/Nook.app"
+  expect 다른버전:포장 pack oldver "$SERVER/$TAG"; expect 다른버전 kept 78; restore
+  # 릴리즈 전 시험: 폴더의 앱도 같은 대조 · 서명을 지난다.
+  mkdir -p "$LAB/candidate"; expect 후보:포장 pack v2 "$LAB/candidate"
+  cp -R "$LAB/candidate" "$LAB/candidate-bad"; printf x >> "$LAB/candidate-bad/Nook.zip"
+  expect 바뀐후보 kept 78 --from "$LAB/candidate-bad"
+  expect 없는폴더 kept 64 --from "$LAB/nosuch"
+  rm -rf "${SERVER:?}"; expect 후보설치 release_install --from "$LAB/candidate"; expect 후보설치:앱 exe_is v2
+  expect 개발도구안씀 test ! -e "$LAB/dev-used"
+  [ ! -e "$LAB/dev-used" ] || sort -u "$LAB/dev-used" | head -5
+  report "릴리즈의 앱을 개발 도구 없이 받아 원본과 대조하고 다시 서명해 설치하며, 다르면 쓰던 앱을 그대로 둔다"
 
   # 시험용 환경 변수는 실제 홈 · 실제 앱 자리와 함께 쓸 수 없다. 이 변수로 실제 설치의 같은 인증서 확인을 끄지 못하게 한다.
   # 막지 못해도 아무것도 바뀌지 않게 목록에 없는 id 로 부른다(막으면 64, 막지 못하면 65).

@@ -61,13 +61,14 @@ public struct UpdateStatus: Equatable, Codable {
     public let log: String
     public let version: String?
     public let exitCode: Int?
-    /// 실패 사유 코드(bad-request · download-failed · version-mismatch · not-newer · install-failed · apps-failed · setup-failed · interrupted).
+    /// 실패 사유 코드(bad-request · download-failed · version-mismatch · app-mismatch · not-newer · install-failed · apps-failed · setup-failed · interrupted).
     public let reason: String?
 
     /// 사람에게 보일 실패 사유. apps-failed · setup-failed 는 Nook 이 새 버전이 된 뒤의 실패이고, 나머지는 쓰던 앱이 그대로다.
     public var reasonText: String {
         switch reason {
         case "download-failed": return "새 버전을 받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 누르세요"
+        case "app-mismatch": return "받은 앱이 원본과 달라 설치하지 않았습니다. 잠시 뒤 다시 누르세요"
         case "not-newer": return "이미 최신 버전입니다"
         case "install-failed": return "설치하지 못했습니다. 서명 확인에서 「허용」을 누르지 않았으면 다시 누르세요"
         case "apps-failed": return "Nook 은 새 버전이 되었지만 안의 앱을 바꾸지 못했습니다. 홈에서 그 앱을 제거한 뒤 다시 설치하세요"
@@ -95,17 +96,15 @@ public struct UpdateStatus: Equatable, Codable {
     }
 }
 
-/// 업데이트 작업이 지금 하는 일. 1분 안팎이 걸려, 바뀌는 것이 보이지 않으면 멈춘 것으로 보인다.
+/// 업데이트 작업이 지금 하는 일. 서명 확인을 기다리는 동안이 길어, 바뀌는 것이 보이지 않으면 멈춘 것으로 보인다.
 public enum UpdateStage: String, CaseIterable {
     case downloading
-    case building
     case signing
     case installing
 
     public var text: String {
         switch self {
         case .downloading: return "새 버전을 받는 중"
-        case .building: return "설치 준비 중(1~2분)"
         case .signing: return "서명 확인이 뜨면 맥 암호를 넣고 「허용」을 누르세요"
         case .installing: return "설치하고 다시 시작하는 중"
         }

@@ -10,9 +10,10 @@
 # 시험용 환경 변수(selftest-nook.sh). 하나라도 있으면 HOME · 셸 앱 자리 · 명령이 모두 실제가 아닐 때만 실행한다(require_isolation).
 #   NOOK_SHELL_APP=<경로>   셸 앱 자리. 기본 /Applications/Nook.app
 #   NOOK_TEST_BIN=<폴더>    launchctl · open · osascript 같은 시스템 명령을 이 폴더의 것으로 바꾼다
+#   NOOK_RELEASES_URL=<주소>  install.sh 가 앱을 받을 릴리즈 자리(app.sh)
 #   NOOK_TEST_ADHOC=1       셸과 모듈이 모두 애드혹일 때 같은 인증서 확인을 건너뛴다(애드혹은 인증서가 없다)
 
-TEST_OVERRIDES="${NOOK_SHELL_APP:-}${NOOK_TEST_BIN:-}${NOOK_TEST_ADHOC:-}"
+TEST_OVERRIDES="${NOOK_SHELL_APP:-}${NOOK_TEST_BIN:-}${NOOK_TEST_ADHOC:-}${NOOK_RELEASES_URL:-}"
 SHELL_APP="${NOOK_SHELL_APP:-/Applications/Nook.app}"
 SHELL_BUNDLE_ID="io.github.idean3885.nook.shell"
 MODULES_JSON="$SHELL_APP/Contents/Resources/modules.json"

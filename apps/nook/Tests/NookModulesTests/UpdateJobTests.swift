@@ -131,7 +131,7 @@ final class UpdateWatchTests: XCTestCase {
 
     // 실패하면 사람이 할 일을 알려야 한다. 코드만 보이면 다시 눌러도 되는지 모른다.
     func test_실패_사유는_사람이_할_일로_보인다() {
-        for reason in ["bad-request", "download-failed", "version-mismatch", "not-newer", "install-failed", "apps-failed", "setup-failed", "interrupted", nil] {
+        for reason in ["bad-request", "download-failed", "version-mismatch", "app-mismatch", "not-newer", "install-failed", "apps-failed", "setup-failed", "interrupted", nil] {
             let text = UpdateStatus(state: .failed, request: "r", at: "a", log: "/l", reason: reason).reasonText
             XCTAssertFalse(text.contains("-"), text)
             XCTAssertTrue(text.contains("다시 누르세요") || ["not-newer", "apps-failed", "setup-failed"].contains(reason), text)

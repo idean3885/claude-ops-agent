@@ -18,9 +18,19 @@ concurrency:
 # step output 은 run 블록에 expression 으로 넣지 않는다. 셸 실행 전에 문자열로 치환되어
 # VERSION · CHANGELOG(머지된 PR 이 바꾸는 값) 안의 셸 문법이 그대로 실행된다. env 로 넘긴다.
 # 이 잡의 push 는 잡 토큰(github.token)으로 하므로 워크플로를 다시 띄우지 않는다.
+#
+# 모든 릴리즈에 Nook 앱(Nook.zip · 체크섬)이 붙는다. 설치 · 업데이트가 최신 릴리즈에서 앱을 받기 때문이다 (ADR-0057).
+# 앱은 바뀐 릴리즈에서만 새로 만들고, 나머지는 앞 릴리즈의 파일을 그대로 옮긴다.
+# 앱을 다 만든 뒤에 버전을 올린다. 빌드가 실패하면 아무것도 올리지 않고 멈춘다.
 jobs:
-  release:
+  decide:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+      next: ${{ steps.version.outputs.next }}
+      tagver: ${{ steps.version.outputs.tagver }}
+      publish: ${{ steps.version.outputs.publish }}
+      carry: ${{ steps.nook.outputs.carry }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,23 +39,80 @@ jobs:
 
       - name: Decide version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           NEXT=$(./scripts/bump-version.sh next)
           echo "next=$NEXT" >> "$GITHUB_OUTPUT"
-          # 끊을 것이 없어도 VERSION 을 손으로 올린 머지(이 규칙 이전의 릴리즈 PR)는 태그가 없을 수 있다.
+          # 끊을 것이 없어도 앞 잡이 커밋만 올리고 공개에 실패했으면 릴리즈가 없을 수 있다. 다시 실행하면 이어서 공개한다.
+          # 태그가 아니라 릴리즈로 본다. 파일을 올리다 실패하면 태그만 남는다.
           TAGVER=${NEXT:-$(tr -d '[:space:]' < VERSION)}
           echo "tagver=$TAGVER" >> "$GITHUB_OUTPUT"
-          if git ls-remote --tags origin "refs/tags/v$TAGVER" | grep -q .; then
+          PUBLISHED=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
+          if grep -qxF "v$TAGVER" <<<"$PUBLISHED"; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # 앞 릴리즈의 앱을 그대로 쓸 수 있으면 그 태그를 낸다. 비어 있으면 새로 만든다.
+      - name: Decide Nook app
+        id: nook
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CARRY=""
+          if [ -z "$(bash apps/nook/scripts/bump.sh next)" ]; then
+            LATEST=$(gh release view --json tagName --jq .tagName)
+            ASSETS=$(gh release view "$LATEST" --json assets --jq '[.assets[].name] | sort | join(" ")')
+            if [ "$ASSETS" = "Nook.zip Nook.zip.sha256" ] && [ "$(git show "$LATEST:apps/nook/VERSION")" = "$(cat apps/nook/VERSION)" ]; then
+              CARRY="$LATEST"
+            fi
+          fi
+          echo "carry=$CARRY" >> "$GITHUB_OUTPUT"
+
+  app:
+    needs: decide
+    if: needs.decide.outputs.publish == 'true' && needs.decide.outputs.carry == ''
+    uses: ./.github/workflows/nook-build.yml
+    with:
+      ref: ${{ needs.decide.outputs.sha }}
+      release: true
+
+  release:
+    needs: [decide, app]
+    if: ${{ !cancelled() && needs.decide.outputs.publish == 'true' && (needs.app.result == 'success' || needs.app.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          fetch-depth: 0
+
+      # 버전을 올리기 전에 앱을 손에 쥔다. 받지 못하면 아무것도 올리지 않는다.
+      - name: Get built Nook app
+        if: needs.app.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: nook
+          path: ${{ runner.temp }}/nook
+
+      - name: Carry Nook app from previous release
+        if: needs.decide.outputs.carry != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARRY: ${{ needs.decide.outputs.carry }}
+        run: gh release download "$CARRY" --pattern 'Nook.zip*' --dir "$RUNNER_TEMP/nook"
+
+      - name: Check Nook app
+        run: cd "$RUNNER_TEMP/nook" && sha256sum --check --strict Nook.zip.sha256
+
       - name: Cut release
         id: cut
-        if: steps.version.outputs.next != ''
+        if: needs.decide.outputs.next != ''
         env:
-          NEXT: ${{ steps.version.outputs.next }}
+          NEXT: ${{ needs.decide.outputs.next }}
         run: |
           ./scripts/bump-version.sh release "$NEXT"
           # Nook 은 자기 버전을 따로 갖는다. 쌓인 변경이 있을 때만 여기서 한 번 올린다.
@@ -63,10 +130,10 @@ jobs:
           fi
 
       - name: Extract changelog
-        if: steps.version.outputs.publish == 'true' && (steps.version.outputs.next == '' || steps.cut.outputs.pushed == 'true')
+        if: needs.decide.outputs.next == '' || steps.cut.outputs.pushed == 'true'
         id: changelog
         env:
-          VERSION: ${{ steps.version.outputs.tagver }}
+          VERSION: ${{ needs.decide.outputs.tagver }}
         run: |
           BODY=$(awk -v ver="$VERSION" 'index($0, "## [" ver "]") == 1 {found=1; next} /^## \[/{if(found) exit} found{print}' CHANGELOG.md)
           [ -n "$BODY" ] || BODY="Release v$VERSION"
@@ -76,13 +143,16 @@ jobs:
             echo "CHANGELOG_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # 파일을 함께 넘기면 gh 가 초안에 모두 올린 뒤 공개한다. 공개한 릴리즈의 파일은 바꾸지 않는다(변경 불가 릴리즈).
       - name: Create tag and release
-        if: steps.version.outputs.publish == 'true' && (steps.version.outputs.next == '' || steps.cut.outputs.pushed == 'true')
+        if: needs.decide.outputs.next == '' || steps.cut.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ steps.version.outputs.tagver }}
+          TAG: v${{ needs.decide.outputs.tagver }}
           BODY: ${{ steps.changelog.outputs.body }}
         run: |
-          git tag "$TAG"
-          git push origin "$TAG"
-          gh release create "$TAG" --title "$TAG" --notes "$BODY"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          gh release create "$TAG" --title "$TAG" --notes "$BODY" "$RUNNER_TEMP/nook/Nook.zip" "$RUNNER_TEMP/nook/Nook.zip.sha256"

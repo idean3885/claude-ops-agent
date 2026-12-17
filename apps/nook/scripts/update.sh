@@ -3,7 +3,7 @@
 # install.sh 가 이 파일을 ~/Library/Application Support/Nook/update.sh 로 복사하고 launchd 작업으로 등록한다.
 # 앱은 트리거 파일(update-request)에 릴리즈 번호를 쓰기만 하고, launchd 가 그 변경을 보고 이것을 띄운다.
 # 그래서 앱의 자식이 아니고 앱의 손쉬운 사용 권한을 물려받지 않는다. 터미널도 없다. 출력은 launchd 가 로그 파일로 보낸다.
-#   잠금 → 트리거를 읽고 지움 → 상태 running → 릴리즈 소스를 임시 폴더에 받음 → 버전 확인 → install.sh → 상태 succeeded · failed → 받은 것을 지움
+#   잠금 → 트리거를 읽고 지움 → 상태 running → 릴리즈의 설치 스크립트를 임시 폴더에 받음 → 버전 확인 → install.sh → 상태 succeeded · failed → 받은 것을 지움
 # 받을 곳은 여기에 고정한다. 같은 사용자의 다른 프로그램이 트리거를 바꿔 써도 공개된 릴리즈만, 지금보다 높은 버전만 설치된다.
 # 사람이 받아 둔 레포와 플러그인 설치본은 읽지도 고치지도 않는다. 다른 프로그램이 미리 고쳐 둔 소스에 서명하지 않기 위해서다.
 #   셀프테스트용: NOOK_UPDATE_REPOSITORY=<레포>  NOOK_UPDATE_APP=<설치된 앱>  NOOK_UPDATE_INSTALL=<install.sh 대신 실행할 명령. 소스 경로를 첫 인자로 받는다>
@@ -16,10 +16,10 @@ WORK="$SUPPORT/.update-request.processing"
 STATUS="$SUPPORT/update-status.json"
 LOCK="$SUPPORT/update.lock"
 LOG="$HOME/Library/Logs/Nook/update.log"
-REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent.git}"
+REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent}"
 INSTALLED_APP="${NOOK_UPDATE_APP:-/Applications/Nook.app}"
 FETCHED=""
-# 지금 하는 일(downloading · building · signing · installing). 앱이 읽어 보인다. 뒤의 둘은 받은 릴리즈의 build.sh · install.sh 가 쓴다.
+# 지금 하는 일(downloading · signing · installing). 앱이 읽어 보인다. 뒤의 둘은 받은 릴리즈의 install.sh 가 쓴다.
 export NOOK_UPDATE_STAGE="$SUPPORT/update-stage"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -90,15 +90,13 @@ if [ -z "$REQUEST" ] || [ -z "$VERSION" ] || [ -z "$TAG" ]; then
   exit 65
 fi
 
-# 3. 릴리즈 소스를 받는다. 태그만 가리키고(같은 이름의 브랜치가 아님), 사람의 git 설정 · 훅 · 템플릿은 쓰지 않는다.
-#    git 이 받은 내용을 커밋 해시와 대조한다. 1분 동안 거의 오지 않으면 멈춘다.
+# 3. 릴리즈의 설치 스크립트를 받는다. 주소에 refs/tags 를 넣어 같은 이름의 브랜치를 받지 않는다.
+#    앱은 install.sh 가 같은 릴리즈에서 받아 원본과 대조한다. 개발 도구(git)를 쓰지 않고 사람의 curl 설정도 쓰지 않는다 (ADR-0057, #1533).
 FETCHED="$(mktemp -d "${TMPDIR:-/tmp}/nook-update.XXXXXX")" || { finish 73 download-failed; exit 73; }
 fetch_release() {
-  local git=(env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-    git -C "$FETCHED/source" -c core.hooksPath=/dev/null -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
-  mkdir "$FETCHED/source" && "${git[@]}" init --quiet --template= \
-    && "${git[@]}" fetch --quiet --depth 1 --no-tags "$REPOSITORY" "refs/tags/$TAG" \
-    && "${git[@]}" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+  curl -q --fail --silent --show-error --location --proto-redir '=https' --connect-timeout 15 --speed-limit 1000 --speed-time 60 \
+    -o "$FETCHED/source.tar.gz" "$REPOSITORY/archive/refs/tags/$TAG.tar.gz" \
+    && mkdir "$FETCHED/source" && tar -xzf "$FETCHED/source.tar.gz" -C "$FETCHED/source" --strip-components 1
 }
 echo downloading > "$NOOK_UPDATE_STAGE"
 if ! fetch_release; then
@@ -123,9 +121,9 @@ if ! higher "$VERSION" "$INSTALLED"; then
 fi
 
 # 5. 설치 명령. install.sh 는 새 앱의 서명을 확인한 뒤에만 쓰던 앱과 바꾸고, 바꾸다 실패하면 쓰던 앱을 다시 띄운다.
-#    install.sh 는 이 작업 안이면(NOOK_UPDATE_JOB=1) 이 작업의 등록을 내리지 않는다. 컴파일 캐시도 받은 폴더 안에 새로 만든다.
-echo building > "$NOOK_UPDATE_STAGE"
-export NOOK_UPDATE_JOB=1 NOOK_SCRATCH="$FETCHED/build"
+#    install.sh 는 이 작업 안이면(NOOK_UPDATE_JOB=1) 이 작업의 등록을 내리지 않는다.
+#    받은 앱도 받은 폴더 안에 두어 끝나면 함께 지운다.
+export NOOK_UPDATE_JOB=1 NOOK_DIST="$FETCHED/app"
 if [ -n "${NOOK_UPDATE_INSTALL:-}" ]; then
   "$NOOK_UPDATE_INSTALL" "$SOURCE"
 else
@@ -137,7 +135,8 @@ REPLACED="$(plutil -extract CFBundleShortVersionString raw -o - "$INSTALLED_APP/
 if [ "$code" -ne 0 ] && [ "$REPLACED" = "$VERSION" ]; then
   if [ "$code" -eq 75 ]; then finish "$code" apps-failed; else finish "$code" setup-failed; fi
 else
-  finish "$code"
+  # install.sh 가 앱을 받지 못했거나(76) 받은 앱이 원본과 다르다(78). app.sh 와 같은 값이다.
+  case "$code" in 76) finish "$code" download-failed ;; 78) finish "$code" app-mismatch ;; *) finish "$code" ;; esac
 fi
 if [ "$code" -eq 0 ]; then
   say "업데이트를 마쳤다."
