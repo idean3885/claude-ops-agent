@@ -378,7 +378,6 @@ let truncationNotice = '';
 // 통과하는 호출에 붙이는 조치 한 줄 (도구 경계 로드, docs/hooks-config.md 「도구 경계에서 로드한다」).
 let passNotice = '';
 // 막지 않고 하네스 승인 화면으로 넘길 사유. 남은 가드가 모두 통과했을 때만 낸다 (#1516)
-let askReason = '';
 const ROADMAP_NOTICE = '[ops-agent 이슈 생성 · 알림] 진행 중인 로드맵 이슈에 담을 일이면 새 이슈가 아니라 그 이슈의 항목(체크박스)으로 더한다. 원칙: docs/working-principles.md 「이슈는 그 이슈만으로 착수된다」';
 const ISSUE_ADAPTER_CREATE_RE = /\bgh-issue\.sh\s+create\b/;
 
@@ -884,7 +883,12 @@ if (!DISABLE) {
             && (s !== ACCESS_EMERGENCY_SCOPE || needsAccessEmergency(command, hookInput.cwd)));
           const carried = openScopes.filter(s => !blockedScopes.includes(s));
           const scopeArg = [...blockedScopes, ...carried].join(',') || 'all';
-          const msg = `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +
+          // 요청 없는 이슈 생성에는 개방 명령을 싣지 않는다. 실으면 어시스턴트가 사용자에게 개방을 조르게 된다.
+          const msg = gateResult.unrequestedIssue
+            ? '[ops-agent 이슈 생성 · 차단] 사용자가 이슈를 만들라고 하지 않았습니다.\n'
+              + '이슈는 사용자가 만들라고 직접 말했을 때만 만듭니다. 세션 마무리 · 갭 발견 · 후속 작업도 예외가 아닙니다.\n'
+              + '만들지 말고, 남은 일이면 보고에 한 줄로 적습니다. 다른 이슈의 본문에 대신 적거나 다른 명령으로 만들지 않습니다.'
+            : `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +
             `권한 개방은 사용자만 실행할 수 있습니다. 아래를 그대로 제시하고 기다리세요:\n` +
             `  !bash ${gateRoot}/scripts/action-gate-allow.sh on ${scopeArg}\n` +
             `대화창이 \`!\` 를 실행하지 않는 화면(Agent SDK 기반 데스크톱 대화창 등)이면 같은 한 줄을 메시지로 입력하게 안내합니다. 사용자 입력 훅이 사람이 친 그 한 줄만 받아 엽니다 (#1060).\n\n` +
@@ -1064,13 +1068,6 @@ function respondContinue() {
   const routeDeny = recordExpertRoute();
   if (routeDeny) {
     const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: routeDeny } };
-    if (truncationNotice) out.systemMessage = truncationNotice;
-    process.stdout.write(JSON.stringify(out));
-    return;
-  }
-  if (askReason) {
-    const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: askReason } };
-    if (passNotice) out.hookSpecificOutput.additionalContext = passNotice;
     if (truncationNotice) out.systemMessage = truncationNotice;
     process.stdout.write(JSON.stringify(out));
     return;
@@ -1862,20 +1859,16 @@ function runActionGate(command, sessionId, hookCwd) {
   return { blocked: outside.length > 0, ops: outside, detected: ops, allowed: [...allowed] };
 }
 
-// 이슈 생성만 막혔으면 차단하지 않는다 (#1516). 사용자가 직접 요청한 건수 안이면 통과시키고, 나머지는 하네스 승인
-// 화면으로 보낸다. 승인 화면은 사람이 누르므로 대화 속 승인 문장으로 열리지 않는다는 #1510 의 결정은 그대로다.
-// 서브에이전트 호출은 사용자의 요청을 직접 받은 자리가 아니라 항상 승인 화면으로 보낸다.
+// 이슈 생성만 막혔으면 사용자가 직접 요청한 건수 안인지 본다. 안이면 통과, 아니면 차단한다. 승인 화면으로 묻지 않는다
+// (#1516 의 승인 화면 분기를 거둠. 근거는 issue-request-rules.mjs 머리말).
+// 서브에이전트 호출은 사용자의 요청을 직접 받은 자리가 아니라 항상 차단한다.
 function issueCreateByRequest(gateResult, hookInput, command) {
   if (!gateResult.blocked || gateResult.ops.some(o => o.scope !== 'issue-create')) return gateResult;
   let left = 0;
   if (!hookInput.agent_id) {
-    try { left = remainingIssueRequests(transcriptTail(hookInput.transcript_path), hookInput.tool_use_id); } catch { /* 읽지 못하면 승인 화면 */ }
+    try { left = remainingIssueRequests(transcriptTail(hookInput.transcript_path), hookInput.tool_use_id); } catch { /* 읽지 못하면 요청 없음 */ }
   }
-  if (gateResult.ops.length > left) {
-    const title = command.match(/--title[=\s]+(?:"([^"]*)"|'([^']*)'|(\S+))/);
-    askReason = `[ops-agent 이슈 생성 · 승인 요청] 직접 요청받지 않은 이슈를 만들려고 합니다.${title ? `\n제목: ${title[1] || title[2] || title[3]}` : ''}\n`
-      + '승인하면 이 한 건만 만들어지고, 거절하면 만들지 않습니다.';
-  }
+  if (gateResult.ops.length > left) return { ...gateResult, unrequestedIssue: true };
   return { ...gateResult, blocked: false };
 }
 
@@ -2134,7 +2127,7 @@ function detectRepoActions(command) {
       ops.push({ category: 'repo', scope: 'repo-delete', tool: 'gh repo', verb: m[1] });
     } else if ((m = seg.match(/^(?:(?:ba)?sh\s+)?(?:\S*\/)?(gh-issue\.sh\s+create|issue-create\.sh)\b/))) {
       // 이슈 생성은 트래커에서 지우는 일이 사람 몫이라 복구 비용이 크다. 문장 승인으로 열지 않는다 (#1510).
-      // 직접 요청 · 승인 화면 분기는 issueCreateByRequest 가 맡는다 (#1516)
+      // 직접 요청 · 차단 분기는 issueCreateByRequest 가 맡는다 (#1516)
       ops.push({ category: 'repo', scope: 'issue-create', tool: m[1].split(/\s+/)[0], verb: 'create' });
     } else if (/^(?:\S*\/)?git\s+push\b/.test(seg)) {
       // `+<refspec>` 도 강제 push 다. 옵션이 아닌 낱말이 `+` 로 시작하는지 본다 (#1133).
