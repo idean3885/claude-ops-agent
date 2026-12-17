@@ -3,7 +3,7 @@ import NookCore
 import XCTest
 @testable import NookKeychain
 
-/// 보안 칩 키 사용 실패의 구분 (DESIGN.md 「흐름」 지문 변경). 실제 보안 칩 · 지문 대화상자는 부르지 않는다.
+/// 보안 칩 키 사용 실패의 구분 (docs/design/secrets.md 「흐름」 지문 변경). 실제 보안 칩 · 지문 대화상자는 부르지 않는다.
 final class SecureEnclaveKeyStoreTests: XCTestCase {
     // 사람이 지문 확인을 닫은 것은 키 무효가 아니다. 무효로 보면 취소할 때마다 복구 코드 화면이 뜬다.
     func test_지문_확인을_취소하면_무효가_아니라_취소다() {

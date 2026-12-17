@@ -32,7 +32,7 @@ public enum KeySlots {
         ])
     }
 
-    /// 지문 변경 · 새 기기: 보안 칩 자리만 새 키로 바꾸고 복구 코드 자리는 그대로 둔다. 종이에 적은 코드가 계속 유효하다.
+    /// 지문 변경 · 새 기기: 보안 칩 자리만 새 키로 바꾸고 복구 코드 자리는 그대로 둔다. 보관한 코드가 계속 유효하다.
     public static func replacingEnclave(_ header: VaultHeader, masterKey: SymmetricKey, enclaveKey: EnclaveKey) throws -> VaultHeader {
         guard header.wrappedKeys.contains(where: { $0.kind == recoveryKind }) else { throw Failure.missingSlot }
         let others = header.wrappedKeys.filter { $0.kind != enclaveKind }

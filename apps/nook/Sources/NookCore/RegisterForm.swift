@@ -3,7 +3,7 @@ import Foundation
 /// 등록 · 편집 화면의 입력 값 (#1426, #1466, #1472, #1479, #1485). 값은 화면 입력으로만 받는다.
 /// 편집 화면은 이름 · 필드 줄 N개(텍스트 · 파일 키, 필드마다 용도 · 순서) · 메모 · 어댑터 · 인증 방식 · 터널 ·
 /// 어댑터별 AI 위임 · 직접 지정(허용 명령 · 환경 변수 이름)을 받는다 (#1485). 다른 항목의 값을 가리키는 필드는 조회 화면의
-/// 「참조 추가…」가 더한다(ReferenceBoard, #1507).
+/// 「참조 추가」가 더한다(ReferenceBoard, #1507).
 /// 환경 · 목적지 · 입력 순서는 화면에서 정하지 않고, 수정이면 저장돼 있던 것을 그대로 저장한다.
 /// 줄은 금고의 값을 참조한다(#1485). 줄에 새로 넣은 값의 이름은 필드 이름이고, 수정으로 연 줄은 값 이름을 그대로 둔다(#1507).
 /// 수정으로 연 줄의 값을 바꾸면 그 값을 바꾸는 것이라 같은 값을 참조하는 모든 항목에 반영되고,
@@ -160,7 +160,7 @@ public struct RegisterForm: Equatable {
         case tooLarge
     }
 
-    /// 「항목 등록…」: 빈 이름과 빈 텍스트 키 한 줄로 연다. 환경은 빈 값, 목적지는 없음이다.
+    /// 「항목 등록」: 빈 이름과 빈 텍스트 키 한 줄로 연다. 환경은 빈 값, 목적지는 없음이다.
     public static var new: RegisterForm {
         RegisterForm(title: "항목 등록", editingID: nil, environment: "", name: "", destination: .none,
                      fields: [Self.newTextKey], inputOrder: [], unorderedFieldNames: [], memo: "",
@@ -436,7 +436,7 @@ public struct RegisterForm: Equatable {
         loadedValues.append(nil)
     }
 
-    /// 「파일 키 추가…」: 고른 파일의 내용을 파일 키 한 줄로 더한다. 상한보다 크면 더하지 않는다.
+    /// 「파일 키 추가」: 고른 파일의 내용을 파일 키 한 줄로 더한다. 상한보다 크면 더하지 않는다.
     public mutating func addFileKey(contents: Data, fileName: String, source: URL) throws {
         guard contents.count <= Self.fileKeyLimit else { throw FileKeyRejection.tooLarge }
         // 이름 · 값이 모두 빈 텍스트 줄(새 항목의 첫 줄 등)은 파일 키로 바꿔 끼운다. 남기면 파일 키 위에 빈 줄이 생겼다 (#1479).

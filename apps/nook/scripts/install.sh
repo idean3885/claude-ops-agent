@@ -1,39 +1,46 @@
 #!/usr/bin/env bash
-# 상단 바 암호 앱 설치의 유일한 진입점. 멱등이라 업데이트도 이 명령 하나다.
-#   서명 신원 확인(없으면 만든다) → 빌드 · 서명 → /Applications 교체 → LaunchAgent 로 실행(로그인 때 자동 실행 · 에이전트 XPC 서비스)
-#   → 명령줄 도구 nook 링크 → 업데이트 작업 등록(launchd, #1470) → 손쉬운 사용 권한 확인
+# Nook 설치의 유일한 진입점. 멱등이라 업데이트도 이 명령 하나다 (docs/design/nook.md).
+#   macOS · 명령줄 도구 확인 → 서명 신원 확인(없으면 만든다) → 빌드 · 서명 → /Applications 의 셸 교체 → LaunchAgent 로 실행(로그인 때 자동 실행)
+#   → 모듈 작업 · 업데이트 작업 등록(launchd, #1488 · #1470) → 설치되어 있던 모듈만 새 앱으로 교체(modules.sh sync) → 손쉬운 사용 권한 확인(Secrets 가 있을 때)
+# 새로 설치하면 모듈은 하나도 없다. 사람이 상단 바의 Nook 에서 필요한 것을 설치한다.
 # 사람 몫:
-#   - 최초 설치: 인증서 신뢰 대화상자의 맥 로그인 암호 1회, 손쉬운 사용 토글 1회.
+#   - 최초 설치: 인증서 신뢰 대화상자의 맥 로그인 암호 1회. 손쉬운 사용 토글은 Secrets 모듈을 설치했을 때 1회.
 #   - 매 실행(재실행 · 업데이트 포함): 서명 확인 1회. codesign 이 서명 키를 쓸 때 macOS 가 묻는다.
 #     키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다(누르면 고친 소스도 확인 없이 서명된다).
 #   bash install.sh [--rotate-cert]
 #   --rotate-cert  서명 키를 make-cert.sh --rotate 로 새로 만든 뒤 이어서 설치한다(이전 방식 서명 키를 바꿀 때).
 #   NOOK_SIGN_ID=<신원>  기본 "ops-agent local code signing"
 #   NOOK_DIST=<디렉토리>  빌드 번들을 둘 자리. build.sh 와 같은 값을 쓴다. 기본 ~/Library/Caches/Nook/dist
+#   시험용 변수(modules.sh 머리말)가 있으면 인증서 · 빌드를 건너뛰고 NOOK_DIST 의 번들을 가짜 HOME 에 설치한다. 실제 자리에는 쓸 수 없다.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 종료 · launchd 등록 · 서명 확인 함수와 파일 자리를 함께 쓴다.
+# shellcheck source=modules.sh
+. "$HERE/modules.sh"
+SAY_NAME="install.sh"
 DEFAULT_SIGN_ID="ops-agent local code signing"
 SIGN_ID="${NOOK_SIGN_ID:-$DEFAULT_SIGN_ID}"
 # make-cert.sh 가 지금 방식(서명 키 접근 목록에 codesign 없음)으로 키를 만들 때 남기는 표식.
-SIGNING_KEY_MARKER="$HOME/Library/Application Support/Nook/signing-key-acl-v2"
+SIGNING_KEY_MARKER="$SUPPORT/signing-key-acl-v2"
 DIST="${NOOK_DIST:-$HOME/Library/Caches/Nook/dist}"
 # Finder 「응용 프로그램」 · Spotlight · Launchpad 에 보이는 자리. 상단 바 아이콘이 가려지면 사람이 여기서 앱을 다시 열어 설정에 닿는다 (#1507).
 # admin 그룹이 쓸 수 있어 관리자 계정이면 sudo 가 필요 없다.
-TARGET_DIR="/Applications"
-TARGET="$TARGET_DIR/Nook.app"
+TARGET="$SHELL_APP"
+TARGET_DIR="$(dirname "$TARGET")"
 # #1507 이전 설치 자리. 홈 폴더 아래라 Finder 목록 · Spotlight 색인에 나오지 않을 수 있었다. 설치 뒤 지운다.
 LEGACY_TARGET_DIR="$HOME/Applications"
 ACCESSIBILITY_PANE="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-# 앱을 띄우는 LaunchAgent. 에이전트 XPC 서비스(MachServices)는 launchd 가 앱을 띄웠을 때만 등록된다 (#1468).
-AGENT_LABEL="io.github.idean3885.nook"
-AGENT_SERVICE="io.github.idean3885.nook.agent"
-AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
-# 명령줄 도구 링크 자리. 사용자 PATH 의 흔한 자리이고 관리자 권한이 필요 없다.
-CLI_LINK_DIR="$HOME/.local/bin"
+# 셸을 띄우는 LaunchAgent. 모듈의 LaunchAgent · 명령줄 링크는 modules.sh 가 맡는다.
+SHELL_PLIST="$AGENTS/$SHELL_BUNDLE_ID.plist"
+# 모듈 구조 이전의 Nook. 번들 ID 와 LaunchAgent 이름은 Secrets 가 물려받았다.
+PREVIOUS_BUNDLE_ID="io.github.idean3885.nook"
+# 모듈 작업 (#1488). 셸이 요청 파일을 쓰면 launchd 가 설치본 안의 modules.sh 를 띄운다.
+MODULES_LABEL="io.github.idean3885.nook.modules"
+MODULES_PLIST="$AGENTS/$MODULES_LABEL.plist"
 # 업데이트 작업 (#1470). 앱이 트리거 파일에 요청을 쓰면 launchd 가 업데이트 스크립트를 띄운다.
 UPDATE_LABEL="io.github.idean3885.nook.update"
-UPDATE_PLIST="$HOME/Library/LaunchAgents/$UPDATE_LABEL.plist"
+UPDATE_PLIST="$AGENTS/$UPDATE_LABEL.plist"
 
 ROTATE_CERT=0
 case "${1:-}" in
@@ -42,8 +49,30 @@ case "${1:-}" in
   *) echo "install.sh: 모르는 옵션: $1 (쓸 수 있는 것: --rotate-cert)" >&2; exit 64 ;;
 esac
 
+require_isolation || exit 64
+
+# 설치 전 점검. 맞지 않으면 아무것도 바꾸기 전에 할 일을 알리고 멈춘다. 대신 설치하지 않는다.
+version_below() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); exit !(x[1] + 0 < y[1] + 0 || (x[1] + 0 == y[1] + 0 && x[2] + 0 < y[2] + 0)) }'; }
+MACOS="$("${NOOK_TEST_BIN:-/usr/bin}/sw_vers" -productVersion)"
+if version_below "$MACOS" 13; then
+  echo "install.sh: macOS 13 이상에서 쓸 수 있다(지금 $MACOS). macOS 를 업데이트한 뒤 다시 실행한다." >&2
+  exit 69
+fi
+if version_below "$MACOS" 14; then echo "install.sh: Capture 는 macOS 14 이상에서 쓸 수 있다(지금 $MACOS). 나머지는 그대로 쓴다."; fi
+# 도구가 없을 때 swift 를 부르면 설치 창이 뜨므로 xcode-select 로 먼저 본다.
+if ! "${NOOK_TEST_BIN:-/usr/bin}/xcode-select" -p >/dev/null 2>&1; then
+  echo "install.sh: Apple 명령줄 도구가 없다. xcode-select --install 을 실행해 뜬 창에서 설치한 뒤 다시 실행한다." >&2
+  exit 69
+fi
+SWIFT_NEEDED="$(sed -nE 's#^// swift-tools-version: *([0-9.]+).*#\1#p' "$HERE/../Package.swift")"
+SWIFT_FOUND="$("${NOOK_TEST_BIN:+$NOOK_TEST_BIN/}swift" --version 2>/dev/null | sed -nE 's/.*Swift version ([0-9.]+).*/\1/p' | head -1)" || SWIFT_FOUND=""
+if [ -z "$SWIFT_FOUND" ] || version_below "$SWIFT_FOUND" "$SWIFT_NEEDED"; then
+  echo "install.sh: Swift $SWIFT_NEEDED 이상이 필요하다(지금 ${SWIFT_FOUND:-없음}). 시스템 설정 「소프트웨어 업데이트」에서 명령줄 도구를 업데이트하거나 xcode-select --install 을 실행한 뒤 다시 실행한다." >&2
+  exit 69
+fi
+
 # 애드혹은 빌드마다 서명이 바뀌어 키체인 접근 허용과 손쉬운 사용 권한이 초기화된다 (ADR-0051 「자체 서명 인증서로 서명한다」).
-if [ "$SIGN_ID" = "-" ]; then
+if [ "$SIGN_ID" = "-" ] && ! test_mode; then
   echo "install.sh: 애드혹 서명(-)으로는 설치하지 않는다." >&2
   exit 1
 fi
@@ -52,16 +81,31 @@ fi
 #    이전 앱은 종료해 지우고, 이전 빌드 캐시는 지운다. 키체인 항목은 그대로 두고 이관(#1469)이 옮긴다.
 OLD_NAME="MenubarPasswords"
 OLD_SUPPORT="$HOME/Library/Application Support/$OLD_NAME"
-NEW_SUPPORT="$HOME/Library/Application Support/Nook"
-if [ -d "$OLD_SUPPORT" ] && [ ! -e "$NEW_SUPPORT" ]; then
-  mv "$OLD_SUPPORT" "$NEW_SUPPORT"
-  echo "install.sh: 설정 폴더를 옮겼다: $OLD_SUPPORT → $NEW_SUPPORT"
+if [ -d "$OLD_SUPPORT" ] && [ ! -e "$SUPPORT" ]; then
+  mv "$OLD_SUPPORT" "$SUPPORT"
+  echo "install.sh: 설정 폴더를 옮겼다: $OLD_SUPPORT → $SUPPORT"
 fi
-if pgrep -xq "$OLD_NAME"; then
-  osascript -e "quit app \"$OLD_NAME\"" >/dev/null 2>&1 || true
-  sleep 2
-  pkill -x "$OLD_NAME" || true
+
+# 0b. 모듈 구조 이전의 Nook 에서 올라오면 Secrets 를 이어서 설치한다. 이전 앱을 바꾸거나 지우기 전에 표식을 남겨, 중간에 실패해 다시 실행해도 빠지지 않게 한다.
+#     근거는 사람이 Secrets 를 제거하면 남지 않는 것만 쓴다: 이전 앱 자체(번들 ID), 이전 앱을 가리키는 LaunchAgent.
+#     금고 파일은 근거가 아니다. 제거해도 남으므로, 근거로 쓰면 제거한 Secrets 가 업데이트 때 되살아난다.
+bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+is_previous_install() {
+  local program
+  [ "$(bundle_id "$TARGET")" = "$PREVIOUS_BUNDLE_ID" ] && return 0
+  [ "$(bundle_id "$LEGACY_TARGET_DIR/Nook.app")" = "$PREVIOUS_BUNDLE_ID" ] && return 0
+  [ -d "$LEGACY_TARGET_DIR/$OLD_NAME.app" ] && return 0
+  program="$(plutil -extract ProgramArguments.0 raw -o - "$AGENTS/$PREVIOUS_BUNDLE_ID.plist" 2>/dev/null || true)"
+  case "$program" in */Nook.app/Contents/MacOS/Nook) return 0 ;; esac
+  return 1
+}
+mkdir -p "$SUPPORT"
+if is_previous_install; then
+  : > "$SECRETS_PENDING"
+  echo "install.sh: 이전 버전의 Nook 을 찾았다. Secrets 를 이어서 설치한다."
 fi
+
+quit_app "io.github.idean3885.menubar-passwords" "$OLD_NAME" || true
 if [ -d "$LEGACY_TARGET_DIR/$OLD_NAME.app" ]; then
   rm -rf "$LEGACY_TARGET_DIR/$OLD_NAME.app"
   echo "install.sh: 이전 이름의 앱을 지웠다: $LEGACY_TARGET_DIR/$OLD_NAME.app. 손쉬운 사용 목록에 남은 $OLD_NAME 항목은 「-」로 지운다."
@@ -70,103 +114,124 @@ rm -rf "$HOME/Library/Caches/$OLD_NAME"
 
 # 1. 서명 신원. 없으면 만들고 신뢰한다(여기서 macOS 가 맥 로그인 암호를 묻는다).
 #    0.1.x 의 make-cert.sh 는 서명 키 접근 목록에 codesign 을 넣어 확인 없이 서명됐다. 표식이 없으면 그 키다.
-if [ "$SIGN_ID" = "$DEFAULT_SIGN_ID" ]; then NAME_ARG=""; else NAME_ARG=" \"$SIGN_ID\""; fi
-if [ "$ROTATE_CERT" = 1 ]; then
-  bash "$HERE/make-cert.sh" --rotate "$SIGN_ID"
+if test_mode; then
+  echo "install.sh: 시험용 실행이라 인증서 · 빌드를 건너뛰고 $DIST 의 번들을 쓴다."
 else
-  # 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 security 가 SIGPIPE 로 끝나 pipefail 에 걸린다.
-  IDENTITIES="$(security find-identity -v -p codesigning)"
-  if grep -qF "\"$SIGN_ID\"" <<<"$IDENTITIES" && ! { [ -f "$SIGNING_KEY_MARKER" ] && grep -qxF "$SIGN_ID" "$SIGNING_KEY_MARKER"; }; then
-    echo "install.sh: 이전 방식으로 만든 서명 키(코드 서명 도구가 확인 없이 씀)다. \`bash $HERE/make-cert.sh --rotate$NAME_ARG\` 로 바꾼다." >&2
-    echo "install.sh: 바꾸고 이어서 설치하려면 \`NOOK_SIGN_ID=\"$SIGN_ID\" bash $HERE/install.sh --rotate-cert\` 를 실행한다." >&2
-    exit 1
+  if [ "$SIGN_ID" = "$DEFAULT_SIGN_ID" ]; then NAME_ARG=""; else NAME_ARG=" \"$SIGN_ID\""; fi
+  if [ "$ROTATE_CERT" = 1 ]; then
+    bash "$HERE/make-cert.sh" --rotate "$SIGN_ID"
+  else
+    # 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 security 가 SIGPIPE 로 끝나 pipefail 에 걸린다.
+    IDENTITIES="$(security find-identity -v -p codesigning)"
+    if grep -qF "\"$SIGN_ID\"" <<<"$IDENTITIES" && ! { [ -f "$SIGNING_KEY_MARKER" ] && grep -qxF "$SIGN_ID" "$SIGNING_KEY_MARKER"; }; then
+      echo "install.sh: 이전 방식으로 만든 서명 키(코드 서명 도구가 확인 없이 씀)다. \`bash $HERE/make-cert.sh --rotate$NAME_ARG\` 로 바꾼다." >&2
+      echo "install.sh: 바꾸고 이어서 설치하려면 \`NOOK_SIGN_ID=\"$SIGN_ID\" bash $HERE/install.sh --rotate-cert\` 를 실행한다." >&2
+      exit 1
+    fi
+    bash "$HERE/make-cert.sh" "$SIGN_ID"
   fi
-  bash "$HERE/make-cert.sh" "$SIGN_ID"
+
+  # 2. 빌드 · 하드닝 런타임 서명
+  echo "install.sh: 서명할 때 macOS 가 서명 키 사용을 묻는다. 키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다."
+  NOOK_SIGN_ID="$SIGN_ID" NOOK_DIST="$DIST" bash "$HERE/build.sh"
 fi
 
-# 2. 빌드 · 하드닝 런타임 서명
-echo "install.sh: 서명할 때 macOS 가 서명 키 사용을 묻는다. 키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다."
-NOOK_SIGN_ID="$SIGN_ID" NOOK_DIST="$DIST" bash "$HERE/build.sh"
-
-# 3. 실행 중이면 종료하고 교체한다. LaunchAgent 로 띄운 앱은 등록을 내려(bootout) 종료한다.
-if launchctl print "gui/$UID/$AGENT_LABEL" >/dev/null 2>&1; then
-  launchctl bootout "gui/$UID/$AGENT_LABEL" 2>/dev/null || true
-fi
-wait_until_stopped() {  # wait_until_stopped <초> → 멈췄으면 0
-  local i
-  for ((i = 0; i < $1 * 2; i++)); do
-    pgrep -xq Nook || return 0
-    sleep 0.5
-  done
-  ! pgrep -xq Nook
-}
-if pgrep -xq Nook; then
-  echo "install.sh: 실행 중인 Nook 를 종료한다."
-  osascript -e 'quit app "Nook"' >/dev/null 2>&1 || true
-  if ! wait_until_stopped 5; then
-    pkill -x Nook || true
-    wait_until_stopped 5 || { echo "install.sh: Nook 가 종료되지 않는다." >&2; exit 1; }
-  fi
-fi
+# 3. 셸을 끝내고 교체한다. 설치된 모듈은 여기서 건드리지 않고 5 가 바꾼다.
+#    이전 버전의 Nook 은 지금 Secrets 가 쓰는 LaunchAgent 이름으로 떠 있어 그 등록도 내린다.
 [ -w "$TARGET_DIR" ] || { echo "install.sh: $TARGET_DIR 에 쓸 수 없다. 관리자(admin) 계정에서 실행한다." >&2; exit 1; }
-rm -rf "$TARGET"
+quit_app "$SHELL_BUNDLE_ID" NookShell || { echo "install.sh: Nook 이 종료되지 않는다." >&2; exit 1; }
+unregister "$SHELL_BUNDLE_ID" || { echo "install.sh: LaunchAgent 등록을 내리지 못했다: $SHELL_BUNDLE_ID" >&2; exit 1; }
+quit_app "$PREVIOUS_BUNDLE_ID" Nook || { echo "install.sh: 이전 버전의 Nook 이 종료되지 않는다." >&2; exit 1; }
+if [ -f "$SECRETS_PENDING" ]; then
+  unregister "$PREVIOUS_BUNDLE_ID" || { echo "install.sh: LaunchAgent 등록을 내리지 못했다: $PREVIOUS_BUNDLE_ID" >&2; exit 1; }
+fi
+# 사람이 방금 누른 모듈 설치가 셸 안의 앱을 복사하는 중일 수 있다.
+wait_unlocked 60 || { echo "install.sh: 앱 설치 작업이 끝나지 않는다. 잠시 뒤 다시 실행한다." >&2; exit 1; }
+[ -d "$DIST/Nook.app" ] || { echo "install.sh: 설치할 번들이 없다: $DIST/Nook.app" >&2; exit 1; }
+rm -rf "${TARGET:?}"
 ditto "$DIST/Nook.app" "$TARGET"
-codesign --verify --strict "$TARGET"
+verify_shell || { echo "install.sh: 설치한 Nook 의 서명이 맞지 않는다: $TARGET" >&2; exit 1; }
 echo "install.sh: 설치했다: $TARGET"
 if [ -d "$LEGACY_TARGET_DIR/Nook.app" ]; then
-  rm -rf "$LEGACY_TARGET_DIR/Nook.app"
+  rm -rf "${LEGACY_TARGET_DIR:?}/Nook.app"
   echo "install.sh: 이전 설치 자리의 앱을 지웠다: $LEGACY_TARGET_DIR/Nook.app. 손쉬운 사용 목록에 그 경로의 Nook 이 남아 있으면 「-」로 지운다."
 fi
 
-# 4. 실행. LaunchAgent(RunAtLoad · MachServices)로 등록해 띄운다. 로그인할 때도 이 등록으로 뜨고,
-#    nook 요청이 오면 앱이 꺼져 있어도 launchd 가 띄운다. 앱은 시작할 때 손쉬운 사용 권한이 없으면 요청해 목록에 자신을 올린다.
-mkdir -p "$(dirname "$AGENT_PLIST")"
-cat > "$AGENT_PLIST" <<PLIST
+# 4. 셸의 LaunchAgent(RunAtLoad) 파일. 로그인할 때도 이 등록으로 뜬다. 띄우는 것은 5 에서 모듈을 바꾼 뒤다.
+mkdir -p "$AGENTS"
+cat > "$SHELL_PLIST" <<SHELL_PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>$AGENT_LABEL</string>
+	<string>$SHELL_BUNDLE_ID</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>$TARGET/Contents/MacOS/Nook</string>
+		<string>$TARGET/Contents/MacOS/NookShell</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>LimitLoadToSessionType</key>
 	<string>Aqua</string>
-	<key>MachServices</key>
-	<dict>
-		<key>$AGENT_SERVICE</key>
-		<true/>
-	</dict>
 </dict>
 </plist>
-PLIST
-plutil -lint "$AGENT_PLIST" >/dev/null
-launchctl bootstrap "gui/$UID" "$AGENT_PLIST"
-echo "install.sh: LaunchAgent 로 실행했다: $AGENT_PLIST (로그인 때 자동 실행)"
-sleep 2
+SHELL_PLIST
+plutil -lint "$SHELL_PLIST" >/dev/null
 
-# 4b. 명령줄 도구. 번들 안 Contents/Helpers/nook 을 사용자 PATH 의 자리에 링크한다. 업데이트해도 링크는 그대로 새 번들을 가리킨다.
-mkdir -p "$CLI_LINK_DIR"
-ln -sfn "$TARGET/Contents/Helpers/nook" "$CLI_LINK_DIR/nook"
-echo "install.sh: 명령줄 도구 링크: $CLI_LINK_DIR/nook → $TARGET/Contents/Helpers/nook"
-case ":$PATH:" in
-  *":$CLI_LINK_DIR:"*) ;;
-  *) echo "install.sh: $CLI_LINK_DIR 가 PATH 에 없다. 셸 설정(~/.zshrc)에 export PATH=\"\$HOME/.local/bin:\$PATH\" 를 더한다." ;;
-esac
+# 4b. 모듈 작업 (#1488). 셸이 요청 파일(module-request)을 바꾸면 launchd 가 설치본 안의 modules.sh 를 띄운다(RunAtLoad · KeepAlive 없음).
+#     이미 같은 설정으로 등록되어 있으면 내리지 않는다. 내리면 그 순간 돌고 있던 모듈 설치가 함께 끝난다.
+#     업데이트 작업 안에서도(NOOK_UPDATE_JOB=1) 등록한다. 자기 등록이 아니고, 이전 버전에서 올라올 때는 이 등록이 아직 없다.
+MODULES_LOG="$HOME/Library/Logs/Nook/modules.log"
+mkdir -p "$(dirname "$MODULES_LOG")"
+cat > "$MODULES_PLIST.new" <<MODULES_PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$MODULES_LABEL</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>$TARGET/Contents/Resources/modules.sh</string>
+		<string>job</string>
+	</array>
+	<key>WatchPaths</key>
+	<array>
+		<string>$MODULE_TRIGGER</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>$MODULES_LOG</string>
+	<key>StandardErrorPath</key>
+	<string>$MODULES_LOG</string>
+</dict>
+</plist>
+MODULES_PLIST
+plutil -lint "$MODULES_PLIST.new" >/dev/null
+if registered "$MODULES_LABEL" && cmp -s "$MODULES_PLIST.new" "$MODULES_PLIST"; then
+  rm -f "$MODULES_PLIST.new"
+  echo "install.sh: 앱 설치 작업은 이미 등록되어 있다."
+else
+  wait_unlocked 60 || { echo "install.sh: 앱 설치 작업이 끝나지 않는다. 잠시 뒤 다시 실행한다." >&2; exit 1; }
+  mv -f "$MODULES_PLIST.new" "$MODULES_PLIST"
+  # 등록하기 전에 남은 요청을 지운다. 남아 있으면 등록하자마자 사람이 방금 누르지 않은 설치가 돈다.
+  rm -f "$MODULE_TRIGGER"
+  register "$MODULES_LABEL" "$MODULES_PLIST"
+  echo "install.sh: 앱 설치 작업을 등록했다: $MODULES_PLIST (로그 $MODULES_LOG)"
+fi
 
 # 4c. 업데이트 작업 (ADR-0053 「업데이트는 launchd 작업으로 실행한다」, #1470).
 #     작업 = 업데이트 스크립트, 트리거 파일이 바뀌면 launchd 가 띄운다(RunAtLoad · KeepAlive 없음). 출력은 로그 파일로 간다.
 #     업데이트 스크립트는 설정 폴더에 복사해 둔다. 플러그인 설치본은 버전마다 경로가 바뀐다.
 #     복사는 새 파일을 만든 뒤 이름을 바꾼다. 업데이트 작업 안이면 지금 실행 중인 스크립트를 제자리에서 덮어쓰지 않아야 한다.
 #     업데이트 작업 안에서 실행 중이면(NOOK_UPDATE_JOB=1) 이 작업의 등록은 내리지 않는다. 내리면 실행 중인 이 설치가 함께 끝난다.
-UPDATE_SCRIPT="$NEW_SUPPORT/update.sh"
-UPDATE_TRIGGER="$NEW_SUPPORT/update-request"
+UPDATE_SCRIPT="$SUPPORT/update.sh"
+UPDATE_TRIGGER="$SUPPORT/update-request"
 UPDATE_LOG="$HOME/Library/Logs/Nook/update.log"
-mkdir -p "$NEW_SUPPORT" "$(dirname "$UPDATE_LOG")"
+mkdir -p "$SUPPORT" "$(dirname "$UPDATE_LOG")"
 cp "$HERE/update.sh" "$UPDATE_SCRIPT.new"
 chmod 700 "$UPDATE_SCRIPT.new"
 mv -f "$UPDATE_SCRIPT.new" "$UPDATE_SCRIPT"
@@ -199,27 +264,50 @@ plutil -lint "$UPDATE_PLIST" >/dev/null
 if [ "${NOOK_UPDATE_JOB:-}" = 1 ]; then
   echo "install.sh: 업데이트 작업 안이라 업데이트 작업 등록은 그대로 둔다(바뀐 설정은 다음 로그인 때 읽는다)."
 else
-  if launchctl print "gui/$UID/$UPDATE_LABEL" >/dev/null 2>&1; then
-    launchctl bootout "gui/$UID/$UPDATE_LABEL" 2>/dev/null || true
-  fi
   # 등록하기 전에 남은 요청을 지운다. 남아 있으면 등록하자마자 사람이 누르지 않은 업데이트가 돈다.
   rm -f "$UPDATE_TRIGGER"
-  launchctl bootstrap "gui/$UID" "$UPDATE_PLIST"
+  register "$UPDATE_LABEL" "$UPDATE_PLIST"
   echo "install.sh: 업데이트 작업을 등록했다: $UPDATE_PLIST (로그 $UPDATE_LOG)"
 fi
 
-# 5. 손쉬운 사용 권한. 실행 파일을 직접 부르면 TCC 가 책임 프로세스(터미널)의 권한을 본다.
+# 5. 모듈, 그다음 셸 실행. 셸은 시작하면서 캡처를 미리 띄우므로, 먼저 띄우면 바꾸는 중인 앱을 열어
+#    macOS 가 「손상되었거나 완전하지 않기 때문에 열 수 없습니다」를 띄운다(#1488). 모듈을 바꾸지 못했어도 셸은 띄운다.
+#    설치되어 있던 것만 방금 설치한 셸에 든 것으로 바꾼다. 이전 버전에서 올라오는 중이면 Secrets 를 설치한다.
+SYNCED=1
+bash "$TARGET/Contents/Resources/modules.sh" sync || SYNCED=0
+register "$SHELL_BUNDLE_ID" "$SHELL_PLIST"
+echo "install.sh: LaunchAgent 로 실행했다: $SHELL_PLIST (로그인 때 자동 실행)"
+if [ "$SYNCED" = 0 ]; then
+  echo "install.sh: Nook 은 바꿨지만 안의 앱을 바꾸지 못했다. 위 출력을 확인하고 install.sh 를 다시 실행한다." >&2
+  exit 1
+fi
+INSTALLED=""
+for id in $(module_ids "$MODULES_JSON"); do
+  load_module "$MODULES_JSON" "$id" && module_installed && INSTALLED="$INSTALLED $id"
+done
+NEXT_UPDATE="다음 업데이트에서도 서명 확인(키체인 암호 + 「허용」, 「항상 허용」 금지)이 1회 뜬다."
+if [ -z "$INSTALLED" ]; then
+  echo "install.sh: 설치된 앱 없음. 상단 바의 Nook 에서 필요한 것을 설치한다."
+else
+  echo "install.sh: 설치된 앱:$INSTALLED"
+fi
+if ! load_module "$MODULES_JSON" "$SECRETS_ID" || ! module_installed; then
+  echo "install.sh: 남은 사람 몫 없음. $NEXT_UPDATE"
+  exit 0
+fi
+
+# 6. 손쉬운 사용 권한. Secrets 가 있을 때만 본다. 실행 파일을 직접 부르면 TCC 가 책임 프로세스(터미널)의 권한을 본다.
 #    open 으로 띄워 앱 자신의 권한을 본다. 하위 명령은 요청 윈도우를 띄우지 않고 결과만 낸다.
 REPLY_FILE="$(mktemp)"
 trap 'rm -f "$REPLY_FILE"' EXIT
 # 하위 명령이 빨리 끝나면 open -W 가 붙잡지 못하므로 대기 없이 띄우고 결과 줄을 최대 5초 기다린다.
-open -n -g --stdout "$REPLY_FILE" "$TARGET" --args --check-accessibility >/dev/null 2>&1 || true
+"$OPEN" -n -g --stdout "$REPLY_FILE" "$M_APP" --args --check-accessibility >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '^accessibility=' "$REPLY_FILE" && break; sleep 0.5; done
 if grep -q '^accessibility=true$' "$REPLY_FILE"; then
   echo "install.sh: 손쉬운 사용 권한: 켜져 있다."
-  echo "install.sh: 남은 사람 몫 없음. 다음 업데이트에서도 서명 확인(키체인 암호 + 「허용」, 「항상 허용」 금지)이 1회 뜬다."
+  echo "install.sh: 남은 사람 몫 없음. $NEXT_UPDATE"
 else
-  open "$ACCESSIBILITY_PANE"
-  echo "install.sh: 손쉬운 사용 설정 화면을 열었다. 목록의 Nook 를 켜 주세요(안내 대화상자의 「시스템 설정 열기」로 와도 같다)."
-  echo "install.sh: 남은 사람 몫: 손쉬운 사용에서 Nook 토글 1회. 다음 업데이트에서도 서명 확인(키체인 암호 + 「허용」, 「항상 허용」 금지)이 1회 뜬다."
+  "$OPEN" "$ACCESSIBILITY_PANE"
+  echo "install.sh: 손쉬운 사용 설정 화면을 열었다. 목록의 「Nook Secrets」를 켜 주세요(안내 대화상자의 「시스템 설정 열기」로 와도 같다)."
+  echo "install.sh: 남은 사람 몫: 손쉬운 사용에서 「Nook Secrets」 토글 1회. $NEXT_UPDATE"
 fi

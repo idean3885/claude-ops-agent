@@ -1,13 +1,15 @@
+import NookModules
 import XCTest
 @testable import NookCore
 
-/// 단축키 입력 · 조회 화면 복사 (DESIGN.md 「흐름」 단축키 입력, #1507).
+/// 단축키 입력 · 조회 화면 복사 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
 /// 단축키는 관리 윈도우를 열고 앞 앱을 기억한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
 /// 실패 메시지에 값을 싣지 않는다: 값은 비교 대상에 넣지 않는다.
 final class ItemInputTests: XCTestCase {
     private let clock = TestClock()
     private let own = AppIdentity(pid: 100, bundleID: "io.github.idean3885.nook")
     private let browser = AppIdentity(pid: 200, bundleID: "com.example.browser")
+    private let shell = NookPaths.shellBundleID
 
     // MARK: 「입력」 버튼
 
@@ -68,15 +70,21 @@ final class ItemInputTests: XCTestCase {
     // 상황: 다른 앱의 입력란에 커서를 둔 채 단축키를 누른다.
     // 기대: 그 앱을 입력할 앱으로 기억한다. 「입력」이 칠 곳이 그 앱이다.
     func test_단축키를_누를_때_앞에_있던_다른_앱을_기억한다() {
-        XCTAssertTrue(InputTarget.remembers(front: browser, own: own))
+        XCTAssertEqual(InputTarget.decide(front: browser, own: own, shellBundleID: shell), .remember)
     }
 
     // 상황: 관리 윈도우가 이미 앞에 있는데 단축키를 다시 누른다.
-    // 기대: 이 앱 자신을 입력할 앱으로 기억하지 않는다. 자신을 기억하면 「입력」이 Nook 의 입력란에 값을 친다.
-    func test_이_앱_자신이_앞이면_기억을_바꾸지_않는다() {
-        XCTAssertFalse(InputTarget.remembers(front: own, own: own))
-        XCTAssertFalse(InputTarget.remembers(front: AppIdentity(pid: 101, bundleID: own.bundleID), own: own))
-        XCTAssertFalse(InputTarget.remembers(front: nil, own: own))
+    // 기대: 앞서 기억한 앱을 그대로 둔다. 자신을 기억하면 「입력」이 Nook 의 입력란에 값을 치고, 지우면 입력하려던 사람이 처음부터 다시 해야 한다.
+    func test_관리_윈도우가_앞이면_기억한_앱을_그대로_둔다() {
+        XCTAssertEqual(InputTarget.decide(front: own, own: own, shellBundleID: shell), .keep)
+        XCTAssertEqual(InputTarget.decide(front: AppIdentity(pid: 101, bundleID: own.bundleID), own: own, shellBundleID: shell), .keep)
+    }
+
+    // 상황: 셸의 팝오버에서 「관리 열기」를 눌러 셸이 앞에 있다.
+    // 기대: 셸을 입력할 앱으로 기억하지 않는다. 아이콘으로 연 것과 같아 「입력」이 꺼진다.
+    func test_셸이_앞이면_기억하지_않는다() {
+        XCTAssertEqual(InputTarget.decide(front: AppIdentity(pid: 300, bundleID: shell), own: own, shellBundleID: shell), .forget)
+        XCTAssertEqual(InputTarget.decide(front: nil, own: own, shellBundleID: shell), .forget)
     }
 
     // MARK: 「입력」 뒤 앞 앱 대조

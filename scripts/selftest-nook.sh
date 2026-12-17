@@ -10,6 +10,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG="${NOOK_PKG:-$ROOT/apps/nook}"
 SOURCES="$PKG/Sources"
+code_lines() { grep -rnE --include='*.swift' "$1" "${@:2}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true; }  # 주석 줄을 뺀 소스 줄
 DIST="$(mktemp -d)"
 trap 'rm -rf "$DIST"' EXIT
 
@@ -22,29 +23,37 @@ TEST_LOG="$DIST/swift-test.log"
 if (cd "$PKG" && swift test >"$TEST_LOG" 2>&1); then ok "swift test"; else fail "swift test"; fi
 grep -E "Executed [0-9]+ tests|error:|failed" "$TEST_LOG" | tail -3
 
-# 2. 애드혹 서명으로 번들 빌드 (build.sh 의 서명 검증 포함)
-APP="$DIST/Nook.app"
-if NOOK_SIGN_ID=- NOOK_DIST="$DIST" bash "$PKG/scripts/build.sh" >/dev/null 2>&1; then
-  ok "build.sh (애드혹)"
+# 2. 애드혹 서명으로 번들 빌드 (build.sh 의 서명 검증 포함). 내는 것은 Nook.app 하나이고 모듈은 그 안에 있다 (#1488).
+BUNDLES="$DIST/bundles"
+APP="$BUNDLES/Nook.app"
+MODULES_IN_APP="$APP/Contents/Resources/Modules"
+SECRETS_APP="$MODULES_IN_APP/secrets.nookmodule"
+CAPTURE_APP="$MODULES_IN_APP/capture.nookmodule"
+mkdir -p "$BUNDLES"
+if NOOK_SIGN_ID=- NOOK_DIST="$BUNDLES" bash "$PKG/scripts/build.sh" >"$DIST/build.log" 2>&1 && [ "$(ls -A "$BUNDLES")" = "Nook.app" ]; then
+  ok "build.sh (애드혹, Nook.app 하나)"
 else
-  fail "build.sh (애드혹)"
+  fail "build.sh (애드혹, Nook.app 하나)"; grep -E "error:|build.sh:" "$DIST/build.log" | head -5
 fi
 
-# 3. 하드닝 런타임 플래그 (build.sh 와 따로 본다). 앱과 번들 안 명령줄 도구(nook, #1468) 둘 다 본다.
+# 3. 하드닝 런타임 플래그 (build.sh 와 따로 본다). 셸과 모든 모듈, Secrets 안의 명령줄 도구(nook, #1468)를 본다. 실행 파일은 앱마다 하나뿐이다.
 # 출력을 다 받은 뒤 본다. grep -q 로 바로 물리면 codesign 이 SIGPIPE 로 끝나 pipefail 에 걸린다
-SIGN_DETAILS="$( [ -d "$APP" ] && codesign -d --verbose=4 "$APP" 2>&1 )"
-if printf '%s\n' "$SIGN_DETAILS" | grep -Eq '^CodeDirectory .*flags=.*runtime'; then
-  ok "서명 runtime 플래그"
+has_runtime() { local details; details="$(codesign -d --verbose=4 "$1" 2>&1)"; grep -Eq '^CodeDirectory .*flags=.*runtime' <<<"$details"; }
+UNHARDENED=""
+for code in "$APP" "$MODULES_IN_APP"/*.nookmodule; do
+  has_runtime "$code" && [ "$(ls "$code/Contents/MacOS" 2>/dev/null | grep -c .)" = 1 ] || UNHARDENED="$UNHARDENED ${code##*/}"
+done
+if [ -z "$UNHARDENED" ]; then
+  ok "서명 runtime 플래그 (셸 · 모듈)"
 else
-  fail "서명 runtime 플래그"
+  fail "서명 runtime 플래그:$UNHARDENED"
 fi
-CLI_BIN="$APP/Contents/Helpers/nook"
-CLI_DETAILS="$( [ -f "$CLI_BIN" ] && codesign -d --verbose=4 "$CLI_BIN" 2>&1 )"
-if printf '%s\n' "$CLI_DETAILS" | grep -Eq '^CodeDirectory .*flags=.*runtime' && [ "$(ls "$APP/Contents/MacOS" 2>/dev/null)" = "Nook" ] \
-  && codesign --verify --strict "$CLI_BIN" 2>/dev/null; then
-  ok "명령줄 도구 Contents/Helpers/nook 서명 runtime 플래그"
+CLI_BIN="$SECRETS_APP/Contents/Helpers/nook"
+if has_runtime "$CLI_BIN" && [ "$(ls "$SECRETS_APP/Contents/MacOS" 2>/dev/null)" = "NookSecrets" ] \
+  && [ "$(find "$APP" -type d -name Helpers)" = "$SECRETS_APP/Contents/Helpers" ] && codesign --verify --strict "$CLI_BIN" 2>/dev/null; then
+  ok "명령줄 도구는 Secrets 의 Contents/Helpers/nook 하나이고 서명 runtime 플래그가 있음"
 else
-  fail "명령줄 도구 Contents/Helpers/nook 이 없거나 runtime 서명이 아니다"
+  fail "명령줄 도구가 Secrets 의 Contents/Helpers/nook 에 없거나 runtime 서명이 아니다"
 fi
 
 # 4. 아이디 · 암호 변수와 금고 칸 값(value)이 로그 호출 인자에 들어가지 않는다 (한 줄 단위 검사)
@@ -63,47 +72,63 @@ fi
 #     - AppLog.swift 의 func 는 result 하나(static · 자유 함수 · 접근 수식어 무관)이고 인자는 StaticString · HostName? · LogCode 다
 #     - LogCode 의 생성자는 정해진 넷(접근 수식어 포함해 그대로)이고 text 는 let 이다
 #     - Sources 어디에도 AppLog · LogCode 의 extension 이 없다
-#     - Logger 는 AppLog.swift 에 한 번, os_log · NSLog 는 0번이고 AppLog.swift 밖에서는 셋 다 쓰지 않는다
+#     - Logger 는 AppLog.swift 에 한 번, os_log · NSLog 는 0번이고 두 로그 파일(AppLog · 셸의 ShellLog) 밖에서는 셋 다 쓰지 않는다
 #     - AppLog.result 호출의 host 인자는 nil 이나 이미 정규화된 변수 host 뿐이다(여러 줄 호출 포함)
-APPLOG="$SOURCES/Nook/AppLog.swift"
+APPLOG="$SOURCES/NookSecrets/AppLog.swift"
 FUNCS="$(grep -cE '(^|[^A-Za-z_])func[[:space:]]' "$APPLOG" || true)"
 INITS="$(grep -E '^[[:space:]]*([a-z]+[[:space:]]+)*init[?!]?[[:space:]]*\(' "$APPLOG" | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ \{.*$//' | sort | tr '\n' '|')"
 EXPECTED_INITS='init(_ outcome: KeyTyper.Outcome)|init(error: Error)|init(status: OSStatus)|init(stringLiteral value: StaticString)|'
-EXTENSIONS="$(grep -rnE --include='*.swift' 'extension[[:space:]]+(AppLog|LogCode)\b' "$SOURCES" || true)"
+EXTENSIONS="$(grep -rnE --include='*.swift' 'extension[[:space:]]+(AppLog|LogCode|ShellLog)\b' "$SOURCES" || true)"
 LOGGER_IN="$(grep -cE '\bLogger[[:space:]]*\(' "$APPLOG" || true)"
 RAW_IN="$(grep -cE '\b(os_log|NSLog)[[:space:]]*\(' "$APPLOG" || true)"
-OUTSIDE="$(grep -rnE --include='*.swift' '\bLogger[[:space:]]*\(|\bos_log[[:space:]]*\(|\bNSLog[[:space:]]*\(' "$SOURCES" | grep -v '/AppLog.swift:' || true)"
-CALLS_TOTAL="$(cat "$SOURCES"/Nook/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(/g; print $n')"
-CALLS_OK="$(cat "$SOURCES"/Nook/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(\s*"[^"]*"\s*,\s*host:\s*(?:nil|host)\s*,/g; print $n')"
-if [ "$FUNCS" = "1" ] \
+OUTSIDE="$(grep -rnE --include='*.swift' '\bLogger[[:space:]]*\(|\bos_log[[:space:]]*\(|\bNSLog[[:space:]]*\(' "$SOURCES" | grep -vE '/(NookSecrets/AppLog|NookShell/ShellLog)\.swift:' || true)"
+CALLS_TOTAL="$(cat "$SOURCES"/NookSecrets/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(/g; print $n')"
+CALLS_OK="$(cat "$SOURCES"/NookSecrets/*.swift | perl -0777 -ne 'my $n=()=/AppLog\.result\s*\(\s*"[^"]*"\s*,\s*host:\s*(?:nil|host)\s*,/g; print $n')"
+# 셸 로그(ShellLog.swift, #1488)도 같은 모양으로 고정한다: func 하나, 인자는 StaticString · Module? · Code, Code 의 생성자는 정해진 셋.
+SHELL_LOG="$SOURCES/NookShell/ShellLog.swift"
+SHELL_INITS="$(grep -E '^[[:space:]]*([a-z]+[[:space:]]+)*init[?!]?[[:space:]]*\(' "$SHELL_LOG" 2>/dev/null | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ \{.*$//' | sort | tr '\n' '|')"
+SHELL_LOG_OK=0
+if [ "$(grep -cE '(^|[^A-Za-z_])func[[:space:]]' "$SHELL_LOG" 2>/dev/null)" = "1" ] \
+  && grep -Eq 'static func result\(_ action: StaticString, _ module: Module\? = nil, code: Code\)' "$SHELL_LOG" \
+  && [ "$SHELL_INITS" = 'init(error: Error)|init(status: OSStatus)|init(stringLiteral text: StaticString)|' ] \
+  && grep -Eq '^[[:space:]]*let text: String' "$SHELL_LOG" && ! grep -Eq '\bvar text\b|ExpressibleByStringInterpolation' "$SHELL_LOG" \
+  && [ "$(grep -cE '\bLogger[[:space:]]*\(' "$SHELL_LOG")" = "1" ] && ! grep -Eq '\b(os_log|NSLog)[[:space:]]*\(' "$SHELL_LOG"; then
+  SHELL_LOG_OK=1
+fi
+if [ "$FUNCS" = "1" ] && [ "$SHELL_LOG_OK" = "1" ] \
   && grep -Eq 'static func result\(_ action: StaticString, host: HostName\?, code: LogCode\)' "$APPLOG" \
   && [ "$INITS" = "$EXPECTED_INITS" ] \
   && grep -Eq '^[[:space:]]*let text: String' "$APPLOG" && ! grep -Eq '\bvar text\b' "$APPLOG" \
   && ! grep -q 'ExpressibleByStringInterpolation' "$APPLOG" \
   && [ -z "$EXTENSIONS" ] && [ "$LOGGER_IN" = "1" ] && [ "$RAW_IN" = "0" ] && [ -z "$OUTSIDE" ] \
   && [ "$CALLS_TOTAL" -gt 0 ] && [ "$CALLS_TOTAL" = "$CALLS_OK" ]; then
-  ok "앱 로그 통로가 허용 목록과 같음"
+  ok "앱 로그 통로가 허용 목록과 같음 (Secrets · 셸)"
 else
-  fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL"; echo "$EXTENSIONS$OUTSIDE"
+  fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL 셸=$SHELL_LOG_OK($SHELL_INITS)"; echo "$EXTENSIONS$OUTSIDE"
 fi
 
 # 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
-#    입구는 허용 목록 둘이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507).
+#    입구는 허용 목록 셋이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488).
 #    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
-CLIP="$SOURCES/Nook/SecretClipboard.swift"
-PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -v '/Nook/SecretClipboard.swift$' || true)"
+CLIP="$SOURCES/NookSecrets/SecretClipboard.swift"
+#    화면 캡처는 이미지만 쓴다(NookCaptureKit/CaptureOutput.swift 한 자리, setData 하나 · 읽기 없음, #1488). 금고를 쓰는 코드와 프로세스가 달라 비밀 값에 닿지 않는다.
+PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$' || true)"
+CAPTURE_CLIP="$SOURCES/NookCaptureKit/CaptureOutput.swift"
+CAPTURE_WRITES="$(grep -cE 'setData\(png, forType: \.png\)' "$CAPTURE_CLIP" 2>/dev/null || true)"
+CAPTURE_OTHER="$(grep -nE 'setString|writeObjects|string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CAPTURE_CLIP" 2>/dev/null || true)"
+CAPTURE_IMPORTS="$(grep -rnE --include='*.swift' 'import Nook(Core|Keychain)' "$SOURCES/NookCapture" "$SOURCES/NookCaptureKit" || true)"
 CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CLIP" 2>/dev/null || true)"
 # 문자열을 받는 함수는 private 이어야 한다. 화면에 입력 중인 값(String)을 넘길 길이 없게 한다.
 CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
 # private 이 아닌 함수의 시그니처가 허용 목록과 같아야 한다. 입구가 하나 더 생기면 여기서 걸린다.
 CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 's/^[[:space:]]+//; s/[[:space:]]*\{.*$//' | sort | tr '\n' '|')"
-EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|'
-if [ -z "$PASTEBOARD" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
+EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|'
+if [ -z "$PASTEBOARD$CAPTURE_OTHER$CAPTURE_IMPORTS" ] && [ "$CAPTURE_WRITES" = "1" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
   && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
-  ok "클립보드는 허용한 두 입구만 (새 암호 · 금고 칸, 숨김 표시 · 지움 · 읽기 없음)"
+  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 쓰고 금고 코드와 떨어져 있음"
 else
-  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN"
+  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
 fi
 
 # 6. 버전 원천은 VERSION 하나다. X.Y.Z 형식이고, CHANGELOG 맨 위 항목과 빌드한 번들의 버전이 같다.
@@ -142,7 +167,7 @@ fi
 
 # 9. 빌드 산출물(번들 · 컴파일 캐시)의 기본 자리는 플러그인 설치본 밖이다. 업데이트의 출처 대조가 설치본 안 산출물을 보지 않기 때문이다.
 #    swift build 호출(앱 · 명령줄 도구 · 경로 조회)은 모두 같은 컴파일 캐시 자리를 쓴다.
-BUILD_SH="$ROOT/apps/nook/scripts/build.sh"
+BUILD_SH="$PKG/scripts/build.sh"
 SWIFT_BUILDS="$(grep -cE '^[^#]*swift build' "$BUILD_SH")"
 if grep -qF 'DIST="${NOOK_DIST:-$HOME/Library/Caches/Nook/dist}"' "$BUILD_SH" \
   && [ "$SWIFT_BUILDS" -ge 2 ] && [ "$(grep -cE '^[^#]*swift build.*--scratch-path "\$SCRATCH"' "$BUILD_SH")" -eq "$SWIFT_BUILDS" ]; then
@@ -153,8 +178,8 @@ fi
 
 # 10. 에이전트 XPC 리스너는 AgentListener.swift 한 곳에서만 만들고, 연결 서명 요건을 건 뒤에 연다 (ADR-0053 실측 3, #1468).
 #     요건을 만들 수 없으면(애드혹) 열지 않는 분기가 있어야 한다.
-AGENT_LISTENER="$SOURCES/Nook/AgentListener.swift"
-LISTENERS="$(grep -rnE --include='*.swift' 'NSXPCListener[[:space:]]*\(' "$SOURCES" | grep -v '/Nook/AgentListener.swift:' || true)"
+AGENT_LISTENER="$SOURCES/NookSecrets/AgentListener.swift"
+LISTENERS="$(grep -rnE --include='*.swift' 'NSXPCListener[[:space:]]*\(' "$SOURCES" | grep -v '/NookSecrets/AgentListener.swift:' || true)"
 if [ -z "$LISTENERS" ] && [ -f "$AGENT_LISTENER" ] \
   && grep -q 'listener.setConnectionCodeSigningRequirement(requirement)' "$AGENT_LISTENER" \
   && grep -q 'guard let requirement = AgentWire.signingRequirement' "$AGENT_LISTENER"; then
@@ -166,12 +191,37 @@ fi
 # 11. 앱은 설치 명령 · 터미널을 띄우지 않고 트리거 파일에 요청만 쓴다 (#1470).
 #     주석 줄을 뺀 앱 소스에 터미널 · 다른 앱으로 파일 열기 · 스크립트 실행 · launchctl · 설치 스크립트 이름이 없어야 하고,
 #     업데이트 실행기는 UpdateTrigger 로 요청을 쓴다. 프로세스 생성은 8 이 따로 본다.
-LAUNCH_PATTERN='withApplicationAt|openApplication|com\.apple\.Terminal|NSAppleScript|OSAScript|launchctl|open\(URL\(fileURLWithPath|install\.sh|update\.(sh|command)|/scripts/'
-LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-if [ -z "$LAUNCHES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/Nook/AppUpdater.swift" 2>/dev/null; then
-  ok "앱은 설치 명령 · 터미널을 띄우지 않고 업데이트 작업을 깨우기만 함"
+LAUNCH_PATTERN='withApplicationAt|openApplication|com\.apple\.Terminal|NSAppleScript|OSAScript|launchctl|open\(URL\(fileURLWithPath|(install|modules)\.sh|update\.(sh|command)|/scripts/'
+#     예외는 설치된 모듈을 여는 ModuleLauncher.swift 의 호출 한 줄이고 11b 가 본다. 모듈 설치 · 제거도 ModuleRequest 로 요청만 쓴다 (#1488).
+LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '/NookShell/ModuleLauncher\.swift:[0-9]+:.*openApplication\(at: NookPaths\.app\(module\)' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -z "$LAUNCHES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/NookShell/AppUpdater.swift" 2>/dev/null \
+  && grep -rqE --include='*.swift' '(^|[^A-Za-z])ModuleRequest\(' "$SOURCES/NookShell"; then
+  ok "앱은 설치 명령 · 터미널을 띄우지 않고 업데이트 · 모듈 작업을 깨우기만 함"
 else
   fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES"
+fi
+
+# 11b. 모듈은 각자 별도 앱이고 셸이 연다 (#1488). 번들 ID 가 다르고 Nook 번들 밖에서 떠야 화면 녹화 권한이 셸 · 금고 앱에 붙지 않는다.
+#      - 여는 자리는 ModuleLauncher.swift 하나이고, 여는 호출은 하나 · 대상은 설치 자리의 앱(NookPaths.app)뿐이다. 캡처는 셸이 시작할 때 대기로 띄운다
+#      - 셸 번들 안에 .app 이 없다. 있으면 설치하지 않은 모듈이 앱으로 등록되고, 그 안에서 뜨면 권한이 「Nook」으로 올라간다
+#      - 신호 이름은 ModuleSignal.swift 한 곳에만 있다. 두 프로세스에 따로 적으면 달라져도 오류가 없다
+#      - 캡처 앱은 번들 ID 가 따로이고, 화면 캡처 API 는 NookCapture 밖에 없다(runtime 서명은 3 이 본다). 셸과 모든 모듈에 아이콘이 있다
+LAUNCHER="$SOURCES/NookShell/ModuleLauncher.swift"
+NESTED_APPS="$(find "$APP/Contents" -name '*.app' 2>/dev/null)"
+CAPTURE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$CAPTURE_APP/Contents/Info.plist" 2>/dev/null || true)"
+RAW_SIGNALS="$(grep -rnE --include='*.swift' 'Notification\.Name\("io\.github|postNotificationName' "$SOURCES" | grep -v '/NookModules/ModuleSignal.swift:' || true)"
+CAPTURE_API="$(grep -rnE --include='*.swift' 'ScreenCaptureKit|CG(Request|Preflight)ScreenCaptureAccess|CGWindowListCreateImage' "$SOURCES" | grep -vE '/NookCapture(Kit)?/' || true)"
+NO_ICON=""; for code in "$APP" "$MODULES_IN_APP"/*.nookmodule; do [ -s "$code/Contents/Resources/AppIcon.icns" ] || NO_ICON="$NO_ICON ${code##*/}"; done
+# 아이콘이 서로 같으면 Dock · 권한 목록에서 앱이 구분되지 않는다.
+SAME_ICON="$(find "$APP" -name AppIcon.icns -exec shasum {} + | cut -d" " -f1 | sort | uniq -d)"; [ -z "$SAME_ICON" ] || NO_ICON="$NO_ICON 같은아이콘"
+if [ "$(grep -cE 'openApplication\(|NSWorkspace\.shared\.open\(' "$LAUNCHER" 2>/dev/null)" = "1" ] \
+  && grep -qF 'openApplication(at: NookPaths.app(module)' "$LAUNCHER" && grep -qF '"--standby"' "$LAUNCHER" \
+  && grep -qF 'ModuleLauncher.standby(' "$SOURCES/NookShell/ShellDelegate.swift" \
+  && grep -rqF 'ModuleSignal.open.observe(.capture)' "$SOURCES/NookCaptureKit" \
+  && [ -z "$NESTED_APPS$RAW_SIGNALS$CAPTURE_API$NO_ICON" ] && [ "$CAPTURE_ID" = "io.github.idean3885.nook.capture" ]; then
+  ok "모듈은 별도 앱이고 여는 자리 · 신호 이름이 한 곳, 화면 캡처 API 는 캡처 앱에만 있음 · 앱 아이콘 있음"
+else
+  fail "모듈 앱 분리 · 여는 자리 · 신호 이름 · 앱 아이콘이 어긋난다: id=$CAPTURE_ID 아이콘 없음:${NO_ICON:- 없음}"; echo "$CAPTURE_API$NESTED_APPS$RAW_SIGNALS"
 fi
 
 # 12. 업데이트 작업 (#1470). install.sh 대신 가짜 명령(NOOK_UPDATE_INSTALL)으로 업데이트 스크립트를 실제로 돌린다.
@@ -232,45 +282,78 @@ else
   fail "업데이트 작업:$UPDATE_FAILS"; tail -5 "$DIST/update.out" 2>/dev/null
 fi
 
-# 13. 화면 디자인 (#1474). 화면 코드(Sources/Nook 중 Design/ 밖)는 여백 · 간격 · 모서리 · 글꼴 크기를 토큰 이름으로만 쓴다.
+# 13. 화면 디자인 (#1474). 화면 코드(셸 · Secrets)와 공통 부품(NookUI 중 Tokens.swift 밖)은 여백 · 간격 · 모서리 · 글꼴 크기를 토큰 이름으로만 쓴다.
 #     숫자를 직접 쓰면 화면마다 값이 어긋나도 컴파일 · 테스트에 신호가 없다. 주석 줄은 보지 않는다.
-#     프레임 치수(윈도우 폭 · 목록 최대 높이 · 점 크기)는 화면 고유 레이아웃이라 보지 않는다(README 「화면 디자인」).
-#     카드 재질(SwiftUI 재질)은 Design/GlassCard.swift 한 곳에만 있고, 시스템 유리 효과(glassEffect)는 어디에도 쓰지 않는다
+#     프레임 치수(윈도우 폭 · 목록 최대 높이 · 점 크기)는 화면 고유 레이아웃이라 보지 않는다(docs/design/screens.md).
+#     카드 재질(SwiftUI 재질)은 NookUI/GlassCard.swift 한 곳에만 있고, 시스템 유리 효과(glassEffect)는 어디에도 쓰지 않는다
 #     (내용 카드에 걸면 크기가 바뀔 때 배경이 사라지고 뒤 글자가 비쳤다, #1474).
-APP_UI="$SOURCES/Nook"
+UI_PARTS="$SOURCES/NookUI"
+SCREENS=("$SOURCES/NookShell" "$SOURCES/NookSecrets" "$UI_PARTS")
 RAW_NUMBER='\.padding\([^)]*[0-9]|spacing:[[:space:]]*[0-9]|[Rr]adius:[[:space:]]*[0-9]|size:[[:space:]]*[0-9]|NSEdgeInsets\([^)]*[0-9]'
-RAW_NUMBERS="$(grep -rnE --include='*.swift' "$RAW_NUMBER" "$APP_UI" | grep -v "^$APP_UI/Design/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+RAW_NUMBERS="$(grep -rnE --include='*.swift' "$RAW_NUMBER" "${SCREENS[@]}" | grep -v "^$UI_PARTS/Tokens.swift:" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
 GLASS='\.glassEffect[[:space:]]*\(|\.(ultraThin|thin|regular|thick|ultraThick|bar)Material\b'
-GLASS_OUTSIDE="$(grep -rnE --include='*.swift' "$GLASS" "$APP_UI" | grep -v "^$APP_UI/Design/GlassCard.swift:" || true)"
-GLASS_EFFECT="$(grep -rnE --include='*.swift' '\.glassEffect[[:space:]]*\(' "$APP_UI" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-if [ -f "$APP_UI/Design/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS_OUTSIDE" ] && [ -z "$GLASS_EFFECT" ]; then
+GLASS_OUTSIDE="$(grep -rnE --include='*.swift' "$GLASS" "${SCREENS[@]}" | grep -v "^$UI_PARTS/GlassCard.swift:" || true)"
+GLASS_EFFECT="$(grep -rnE --include='*.swift' '\.glassEffect[[:space:]]*\(' "${SCREENS[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -f "$UI_PARTS/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS_OUTSIDE" ] && [ -z "$GLASS_EFFECT" ]; then
   ok "화면 코드는 토큰 이름만 쓰고 재질은 카드 부품 한 곳, 시스템 유리 효과 없음"
 else
   fail "화면 코드에 숫자 직접 사용 또는 카드 밖 유리 효과:"; echo "$RAW_NUMBERS$GLASS_OUTSIDE$GLASS_EFFECT"
 fi
+
+# 13b. 테두리 없는 버튼에는 모두 호버 배경이 있다 (docs/design/screens.md, #1488). 빠져도 컴파일 · 테스트에 신호가 없다.
+#      셸 · Secrets · 공통 부품은 .buttonStyle(.plain) 바로 다음 줄이 호버 부품이고, Nook Capture 는 NSButton 을 직접 만들지 않는다.
+HOVER_MISSING="$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
+  FNR == 1 { plain = 0 }
+  plain { if ($0 !~ /\.(hoverHighlight|textButtonHover)\(\)/) print FILENAME ":" FNR - 1; plain = 0 }
+  /\.buttonStyle\(\.(plain|borderless)\)/ { plain = 1 }' {} +)"
+HOVER_MISSING="$HOVER_MISSING$(grep -rnE --include='*.swift' 'NSButton\([^)]+\)' "$SOURCES/NookCaptureKit" || true)"
+if [ -z "$HOVER_MISSING" ] && grep -q 'HoverStyle.opacity' "$UI_PARTS/Tokens.swift" \
+  && grep -q 'HoverStyle.opacity' "$SOURCES/NookCaptureKit/HoverButton.swift"; then
+  ok "테두리 없는 버튼은 모두 공통 호버 배경을 쓴다 (셸 · Secrets · Capture)"
+else
+  fail "호버 배경이 없는 테두리 없는 버튼:"; echo "$HOVER_MISSING"
+fi
+
+# 13e. 항목 목록은 줄 전체를 눌러 상세로 들어간다 (docs/design/screens.md, #1488). 줄의 모양을 정하지 않으면 글자 위만 눌린다.
+if awk '/maxWidth: \.infinity, alignment: \.leading/ { wide = NR } /\.contentShape\(Rectangle\(\)\)/ && wide && NR - wide <= 4 { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/StatusPopover.swift"; then
+  ok "항목 목록은 줄 전체를 눌러 들어간다"
+else
+  fail "항목 목록의 줄에 누를 수 있는 영역(contentShape)이 없다"
+fi
+
+# 13d. 금고가 열리면 10분 지난 삭제 예정 항목을 정리한다 (#1488). 앱이 잠금의 알림에 정리를 잇지 않으면 다시 열었을 때 지난 항목이 보인다.
+if awk '/lock\.onUnlock = / { on = NR } on && NR <= on + 2 && /purger\.tick\(\)/ { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/AppDelegate.swift"; then
+  ok "금고가 열리면 지난 삭제 예정 항목을 정리한다"
+else
+  fail "금고가 열릴 때(VaultLock.onUnlock) 정리를 부르지 않는다"
+fi
+
+# 13c. 버튼 이름에 「…」을 붙이지 않는다 (docs/design/screens.md, #1488).
+ELLIPSIS="$(code_lines '(Button\(|button: )"[^"]*…"' "$SOURCES")"
+if [ -z "$ELLIPSIS" ]; then ok "버튼 이름에 줄임표가 없다"; else fail "버튼 이름의 줄임표:"; echo "$ELLIPSIS"; fi
 
 # 14. 자격 증명 전달은 포트 어댑터 패턴이다 (ADR-0053 「컴포넌트 다이어그램」, #1485).
 #     판정 · 조립(에이전트 요청 처리 · 단축키 입력 · XPC 수신)과 포트는 구체 어댑터 타입 · 키 입력기 · 프로세스 생성 · 실행기를 직접 쓰지 않는다.
 #     대상에 닿는 길은 포트로 부른 어댑터뿐이다. 예외: 마지막 수단 nook run 은 AgentService 가 실행기 프로토콜(CommandRunning)로 띄운다.
 #     구체 어댑터를 만들어 등록하는 자리는 앱 조립(AppDelegate.swift)뿐이다. 주석 줄은 보지 않는다.
 # 단축키 입력은 선택 창(PickerController)이 없어지고 TypingController 가 맡는다 (#1507).
-CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/Nook/TypingController.swift" "$SOURCES/Nook/AgentListener.swift")
+CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/NookSecrets/TypingController.swift" "$SOURCES/NookSecrets/AgentListener.swift")
 CONCRETE='\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter|ChildProcessRunner|Process|NSTask|KeyTyper[[:space:]]*\.[[:space:]]*type)\b'
 DIRECT="$(grep -nE "$CONCRETE" "${CORE_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
 MISSING_CORE=""; for file in "${CORE_FILES[@]}"; do [ -f "$file" ] || MISSING_CORE="$MISSING_CORE $(basename "$file")"; done
-ASSEMBLY="$(grep -rlnE --include='*.swift' '\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter)[[:space:]]*\(' "$SOURCES/Nook" | grep -v '/Nook/AppDelegate.swift$' || true)"
+ASSEMBLY="$(grep -rlnE --include='*.swift' '\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter)[[:space:]]*\(' "$SOURCES/NookSecrets" "$SOURCES/NookShell" | grep -v '/NookSecrets/AppDelegate.swift$' || true)"
 if [ -z "$DIRECT$MISSING_CORE$ASSEMBLY" ] && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookCore/AgentService.swift" \
-  && grep -q 'port: CredentialDeliveryPort' "$SOURCES/Nook/TypingController.swift"; then
+  && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookSecrets/TypingController.swift"; then
   ok "판정 · 조립은 자격 증명 전달 포트만 거치고 구체 어댑터 · 프로세스를 직접 쓰지 않음(마지막 수단 run 예외)"
 else
   fail "판정 · 조립이 포트를 거치지 않는다:$MISSING_CORE"; echo "$DIRECT$ASSEMBLY"
 fi
 
-# 15. 화면 문구 금지 낱말 (#1485, 이슈 「용어」). 화면 코드(Sources/Nook)와 화면 문구를 만드는 NookCore 파일(ScreenState.swift)의
+# 15. 화면 문구 금지 낱말 (#1485, 이슈 「용어」). 화면 코드(셸 · Secrets · 공통 부품)와 화면 문구를 만드는 파일(NookModules · NookCore/ScreenState.swift)의
 #     문자열 리터럴에 「칸」 · 「역할」 · 「커넥터」 · 「사용법」 · 「지문」(사용자 확인 뜻)을 쓰지 않는다. 표준 말은 필드 · 용도 · 어댑터 · 인증 방식 · Touch ID 다.
 #     예외: 생체 정보 뜻의 「등록된 지문」 · 「지문을 등록」은 둔다(Nook 이 다루지 않는 macOS 의 지문 등록을 가리킨다).
 #     주석 줄은 보지 않는다. 한 줄의 리터럴만 보고, 여러 줄 리터럴은 쓰지 않는다.
-SCREEN_FILES=("$SOURCES"/Nook/*.swift "$SOURCES"/Nook/Design/*.swift "$SOURCES/NookCore/ScreenState.swift")
+SCREEN_FILES=("$SOURCES"/NookShell/*.swift "$SOURCES"/NookSecrets/*.swift "$SOURCES"/NookUI/*.swift "$SOURCES"/NookModules/*.swift "$SOURCES/NookCore/ScreenState.swift")
 FORBIDDEN_WORDS="$(grep -nE '"[^"]*"' "${SCREEN_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' \
   | perl -ne 'my ($loc, $code) = /^([^:]+:[0-9]+):(.*)$/ or next; while ($code =~ /"((?:[^"\\]|\\.)*)"/g) { my $text = $1; $text =~ s/등록된 지문|지문을 등록//g; print "$loc: $1\n" if $text =~ /(칸|역할|커넥터|사용법|지문)/ }' || true)"
 if [ -f "$SOURCES/NookCore/ScreenState.swift" ] && [ -z "$FORBIDDEN_WORDS" ]; then
@@ -279,28 +362,47 @@ else
   fail "화면 문구에 금지 낱말:"; echo "$FORBIDDEN_WORDS"
 fi
 
-# 16. 상단 바 아이콘이 가려져도 앱 다시 열기로 설정에 닿는다 (#1507). 팝오버 · 설정의 입구가 아이콘 하나뿐이면
-#     메뉴 막대가 좁을 때 Nook 에 갈 길이 없다. 다시 열기 처리가 설정 윈도우를 띄우는지 본다.
-REOPEN="$(awk '/func applicationShouldHandleReopen/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/AppDelegate.swift" 2>/dev/null)"
-if printf '%s' "$REOPEN" | grep -q 'openSettings('; then
-  ok "앱을 다시 열면 설정 윈도우가 뜬다(아이콘이 가려졌을 때의 입구)"
+# 16. 상단 바 아이콘이 가려져도 앱 다시 열기로 닿는다 (#1507). 팝오버 · 설정의 입구가 아이콘 하나뿐이면 메뉴 막대가 좁을 때 Nook 에 갈 길이 없다.
+#     Nook(셸)을 다시 열면 셸 화면이, Nook Secrets 를 다시 열면 설정 윈도우가 뜨는지 본다.
+func_body() { awk -v name="func $2(" 'index($0, name){f=1} f{print} f&&/^    }/{exit}' "$1" 2>/dev/null; }  # func_body <파일> <함수 이름>
+SHELL_MAIN="$SOURCES/NookShell/ShellDelegate.swift"
+REOPEN_SECRETS="$(func_body "$SOURCES/NookSecrets/AppDelegate.swift" applicationShouldHandleReopen)"
+REOPEN_SHELL="$(func_body "$SHELL_MAIN" applicationShouldHandleReopen)"
+if grep -q 'openSettings(' <<<"$REOPEN_SECRETS" && grep -Eq '(^|[^A-Za-z.])open\(\.' <<<"$REOPEN_SHELL"; then
+  ok "앱을 다시 열면 셸 화면 · Secrets 설정 윈도우가 뜬다(아이콘이 가려졌을 때의 입구)"
 else
-  fail "앱 다시 열기가 설정 윈도우를 띄우지 않는다"
+  fail "앱 다시 열기가 셸 화면 · Secrets 설정 윈도우를 띄우지 않는다"
 fi
 
-# 17. 전역 단축키는 하나(⌃⌥⌘L)이고 관리 윈도우를 연다 (DESIGN.md 「흐름」 단축키 입력, #1507).
+# 17. 전역 단축키는 둘이고 셸 한 곳만 등록한다 (#1488). 눌리면 그 모듈에 open 을 보낸다.
+#     ⌃⌥⌘L 은 Secrets 의 관리 윈도우를 열고(docs/design/secrets.md 「흐름」 단축키 입력, #1507), F1 은 화면 캡처만 시작한다.
 #     단축키를 더하면 사람이 외울 것이 늘고, 단축키가 관리 윈도우가 아닌 다른 창을 열면 입력 · 관리의 입구가 다시 갈린다.
-#     등록 호출(RegisterEventHotKey)은 소스 전체에 하나, 그 등록을 부르는 자리(hotKey.register)도 하나이고,
-#     그 자리가 부르는 openFromHotKey 는 앞 앱을 기억하고 설정(관리) 윈도우를 띄운다. 주석 줄은 보지 않는다.
-HOTKEY_REGS="$(grep -rnE --include='*.swift' 'RegisterEventHotKey[[:space:]]*\(' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | wc -l | tr -d ' ')"
-HOTKEY_CALLS="$(grep -rnE --include='*.swift' 'hotKey\.register[[:space:]]*\{' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-HOTKEY_OPEN="$(awk '/private func openFromHotKey/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/AppDelegate.swift" 2>/dev/null)"
-if [ "$HOTKEY_REGS" = "1" ] && [ "$(printf '%s\n' "$HOTKEY_CALLS" | grep -c .)" = "1" ] \
-  && printf '%s' "$HOTKEY_CALLS" | grep -q 'openFromHotKey()' \
-  && printf '%s' "$HOTKEY_OPEN" | grep -q 'rememberFrontApp()' && printf '%s' "$HOTKEY_OPEN" | grep -q 'showSettings('; then
-  ok "전역 단축키 등록은 하나이고 앞 앱을 기억한 뒤 관리 윈도우를 연다"
+#     - 등록 호출(RegisterEventHotKey)은 소스 전체에 하나이고 셸의 GlobalHotKey.swift 에 있다. 키는 모듈 목록(Module.hotKey)에서만 온다
+#     - 단축키를 만드는 자리 · 등록을 부르는 자리는 하나씩이고, 눌리면 start → deliver(.open) → ModuleLauncher.deliver 다
+#     - launchd 가 맡은 모듈(Secrets)은 앱으로 열지 않고 서비스를 불러 launchd 가 띄우게 한다. 앱으로 열면 nook 요청이 왔을 때 하나가 더 뜬다
+#     - Secrets 는 open 을 받으면 openFromHotKey 로 앞 앱을 기억하고 설정(관리) 윈도우를 띄운다. 주석 줄은 보지 않는다.
+HOTKEY_REGS="$(code_lines 'RegisterEventHotKey[[:space:]]*\(' "$SOURCES")"
+HOTKEY_MADE="$(code_lines '(^|[^A-Za-z])GlobalHotKey\(' "$SOURCES")"
+HOTKEY_CALLS="$(code_lines '\.register[[:space:]]*\{' "$SOURCES")"
+HOTKEY_KEYS="$(code_lines 'kVK_' "$SOURCES/NookShell" "$SOURCES/NookModules")"
+HOTKEY_OPEN="$(func_body "$SOURCES/NookSecrets/AppDelegate.swift" openFromHotKey)"
+HOTKEY_START="$(func_body "$SHELL_MAIN" start)"
+HOTKEY_SEND="$(func_body "$SHELL_MAIN" deliver)"
+HOTKEY_WAKE="$(func_body "$SOURCES/NookShell/ModuleLauncher.swift" deliver | grep -nE 'wake\(service\)|launch\(module' | head -1)"
+HOTKEY_FAILS=""
+{ [ "$(grep -c . <<<"$HOTKEY_REGS")" = 1 ] && grep -q '/NookShell/GlobalHotKey.swift:' <<<"$HOTKEY_REGS"; } || HOTKEY_FAILS="$HOTKEY_FAILS 등록자리"
+{ [ "$(grep -c . <<<"$HOTKEY_MADE")" = 1 ] && grep -q '/NookShell/.*GlobalHotKey(module\.hotKey)' <<<"$HOTKEY_MADE" && [ -z "$HOTKEY_KEYS" ]; } || HOTKEY_FAILS="$HOTKEY_FAILS 목록밖키"
+{ [ "$(grep -c . <<<"$HOTKEY_CALLS")" = 1 ] && grep -q '/NookShell/.*start(module)' <<<"$HOTKEY_CALLS"; } || HOTKEY_FAILS="$HOTKEY_FAILS 눌렀을때"
+grep -q 'deliver(\.open, to: module)' <<<"$HOTKEY_START" || HOTKEY_FAILS="$HOTKEY_FAILS 여는자리"
+grep -q 'ModuleLauncher\.deliver(signal, to: module' <<<"$HOTKEY_SEND" || HOTKEY_FAILS="$HOTKEY_FAILS open보내기"
+grep -q 'wake(service)' <<<"$HOTKEY_WAKE" || HOTKEY_FAILS="$HOTKEY_FAILS launchd가띄움"
+grep -rqE --include='*.swift' 'ModuleSignal\.open\.observe\(\.secrets\).*openFromHotKey\(\)' "$SOURCES/NookSecrets" || HOTKEY_FAILS="$HOTKEY_FAILS open받기"
+{ grep -q 'rememberFrontApp()' <<<"$HOTKEY_OPEN" && grep -q 'showSettings(' <<<"$HOTKEY_OPEN"; } || HOTKEY_FAILS="$HOTKEY_FAILS 관리윈도우"
+[ "$(grep -cE 'hotKey: HotKey\(' "$SOURCES/NookModules/Module.swift")" = 2 ] || HOTKEY_FAILS="$HOTKEY_FAILS 개수"
+if [ -z "$HOTKEY_FAILS" ]; then
+  ok "전역 단축키는 셸이 모듈 목록의 둘만 등록하고 open 을 보낸다: 관리 윈도우(앞 앱을 기억한 뒤 연다) · 화면 캡처"
 else
-  fail "전역 단축키 등록이 하나가 아니거나 관리 윈도우를 열지 않는다: 등록=$HOTKEY_REGS"; echo "$HOTKEY_CALLS"
+  fail "전역 단축키:$HOTKEY_FAILS"; echo "$HOTKEY_REGS$HOTKEY_MADE$HOTKEY_CALLS$HOTKEY_KEYS"
 fi
 
 # 18. 입력은 관리 윈도우 항목 줄의 「입력」 버튼으로만 한다 (#1507). 키보드로 고르는 입력 전용 목록 윈도우와 그 키 처리가 없고,
@@ -308,14 +410,14 @@ fi
 #     - 선택 창 파일(PickerController.swift · PickerFlow.swift)이 없다
 #     - 화면 코드 · NookCore 에 검색 칸 키 처리(doCommandBy) · Enter 선택(insertNewline) · 검색 입력란(NSSearchField)이 없다(팝오버 패널은 키 처리가 없어 보지 않는다)
 #     - TypingController 는 앱을 내리고(NSApp.hide) 대조한 뒤에 deliver 를 부른다(파일 안 순서)
-TYPING="$SOURCES/Nook/TypingController.swift"
+TYPING="$SOURCES/NookSecrets/TypingController.swift"
 KEY_LIST="$(grep -rnE --include='*.swift' 'doCommandBy|insertNewline|NSSearchField' "$SOURCES" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
 HIDE_AT="$(grep -n 'NSApp\.hide(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
 DECIDE_AT="$(grep -n 'InputDecision\.decide(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
 GUARD_AT="$(grep -n 'guard decision == \.type else' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
 DELIVER_AT="$(grep -n 'port\.deliver(' "$TYPING" 2>/dev/null | head -1 | cut -d: -f1)"
 DELIVERS="$(grep -c 'port\.deliver(' "$TYPING" 2>/dev/null || true)"
-if [ ! -e "$SOURCES/Nook/PickerController.swift" ] && [ ! -e "$SOURCES/NookCore/PickerFlow.swift" ] && [ -z "$KEY_LIST" ] \
+if [ ! -e "$SOURCES/NookSecrets/PickerController.swift" ] && [ ! -e "$SOURCES/NookCore/PickerFlow.swift" ] && [ -z "$KEY_LIST" ] \
   && [ -n "$HIDE_AT" ] && [ -n "$DECIDE_AT" ] && [ -n "$GUARD_AT" ] && [ -n "$DELIVER_AT" ] && [ "$DELIVERS" = "1" ] \
   && [ "$HIDE_AT" -lt "$DECIDE_AT" ] && [ "$DECIDE_AT" -lt "$GUARD_AT" ] && [ "$GUARD_AT" -lt "$DELIVER_AT" ]; then
   ok "입력 전용 목록 윈도우와 키보드 입력 경로가 없고, 입력은 윈도우를 내리고 앞 앱 대조 뒤에만 포트로 넘김"
@@ -324,11 +426,11 @@ else
 fi
 
 # 19. 입력 · 복사로 진입 목적을 이루면 윈도우를 닫는다 (#1507 유저 플로우 1 · 2). 닫지 않으면 비밀을 꺼낸 뒤에도 관리 화면이 남는다.
-APPD="$SOURCES/Nook/AppDelegate.swift"
+APPD="$SOURCES/NookSecrets/AppDelegate.swift"
 COPY_BODY="$(awk '/private func copyField\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
 CLOSE_BODY="$(awk '/private func closeAfterPurpose\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
 if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && printf '%s' "$COPY_BODY" | grep -q 'closeAfterPurpose()' \
-  && grep -q 'onTyped?()' "$SOURCES/Nook/TypingController.swift" 2>/dev/null \
+  && grep -q 'onTyped?()' "$SOURCES/NookSecrets/TypingController.swift" 2>/dev/null \
   && printf '%s' "$CLOSE_BODY" | grep -q 'itemViewWindow?.dismiss()' \
   && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()' \
   && printf '%s' "$CLOSE_BODY" | grep -q 'typing.forget()'; then
@@ -343,9 +445,9 @@ EDIT_BODY="$(awk '/private func editItem\(/{f=1} f{print} f&&/^    }/{exit}' "$A
 REF_BODY="$(awk '/private func openReference\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
 RETURNS=1
 for W in RegisterWindowController ReferenceWindowController; do
-  WB="$(awk '/func windowWillClose\(/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/Nook/$W.swift" 2>/dev/null)"
+  WB="$(awk '/func windowWillClose\(/{f=1} f{print} f&&/^    }/{exit}' "$SOURCES/NookSecrets/$W.swift" 2>/dev/null)"
   printf '%s' "$WB" | grep -q 'onCancelled?(id)' || RETURNS=0
-  WF="$SOURCES/Nook/$W.swift"
+  WF="$SOURCES/NookSecrets/$W.swift"
   grep -q 'window.delegate = self' "$WF" || RETURNS=0
   # 열 때 돌아갈 항목을 적고, 저장하면 비운다(저장은 onSaved 가 조회 화면을 연다)
   PB="$(awk '/    func present\(/{f=1} f{print} f&&/^    }/{exit}' "$WF")"
@@ -353,7 +455,7 @@ for W in RegisterWindowController ReferenceWindowController; do
   grep -B2 'onSaved?(' "$WF" | grep -q 'returnItemID = nil' || RETURNS=0
 done
 # 참조 추가의 Touch ID 취소는 저장하지 않고 닫는다(닫히면 조회 화면으로 돌아간다)
-grep -A3 '"not-confirmed"' "$SOURCES/Nook/ReferenceWindowController.swift" | grep -q 'window?.close()' || RETURNS=0
+grep -A3 '"not-confirmed"' "$SOURCES/NookSecrets/ReferenceWindowController.swift" | grep -q 'window?.close()' || RETURNS=0
 if printf '%s' "$EDIT_BODY" | grep -q 'SameItemWindows.conflicts(open: reference.openItemID' \
   && printf '%s' "$REF_BODY" | grep -q 'SameItemWindows.conflicts(open: editor.openItemID' \
   && [ "$(grep -c 'onCancelled = { \[weak self\] id in self?.openItem(id) }' "$APPD")" -eq 2 ] && [ "$RETURNS" -eq 1 ]; then
@@ -362,13 +464,13 @@ else
   fail "하위 진입의 같은 항목 판정 또는 조회 화면 복귀 배선이 없다"
 fi
 
-# 21. 설계 시나리오마다 확인하는 것이 있다 (DESIGN.md 「시나리오 확인」, #1514). 설계에 동작을 더하고 테스트를 빠뜨려도 다른 신호가 없다.
+# 21. 설계 시나리오마다 확인하는 것이 있다 (docs/design/secrets.md 「시나리오 확인」, #1514). 설계에 동작을 더하고 테스트를 빠뜨려도 다른 신호가 없다.
 #     그림의 종료 · 계속 지점에 번호가 있고, 번호마다 표에 줄이 있고, 표가 가리키는 테스트 · 자체 점검이 실제로 있는지 본다.
 #     테스트가 통과하는지는 1번이 본다.
 if SCENARIO_GAPS="$(python3 -I - "$PKG" "$0" <<'PY'
 import re, sys
 pkg, selftest = sys.argv[1:]
-design = open(f"{pkg}/DESIGN.md", encoding="utf-8").read()
+design = open(f"{pkg}/docs/design/secrets.md", encoding="utf-8").read()
 tests = open(f"{pkg}/Tests/NookCoreTests/ScenarioTests.swift", encoding="utf-8").read()
 checks = set(re.findall(r"^# (\d+)\. ", open(selftest, encoding="utf-8").read(), re.M))
 gaps, drawn = [], set()
@@ -406,6 +508,417 @@ PY
   ok "설계 시나리오의 번호마다 테스트 · 자체 점검 · 사람 확인 중 하나가 있다"
 else
   fail "설계 시나리오와 확인이 어긋난다:"; echo "$SCENARIO_GAPS"
+fi
+
+# 22. 셸 번들 안에 모든 모듈이 들어 있고 서명이 맞다 (docs/design/nook.md, #1488). 설치는 빌드하지 않고 여기 든 앱을 복사만 한다.
+#     - 모듈 목록(modules.json)과 소스의 Module.swift 가 같고, 목록의 모든 모듈이 Modules/<id>.nookmodule 에 있다. 설치 스크립트도 들어 있다
+#     - 이름을 .app 으로 바꿔 복사해도 서명이 유효하다. 안의 앱이 달라지면 셸의 서명 확인이 실패한다
+with_modules() { ( . "$PKG/scripts/modules.sh"; "$@" ); }  # modules.sh 의 함수를 부른다
+bundle_id_of() { load_module "$1" "$2" && echo "$M_BUNDLE_ID"; }
+check_bundle() {  # check_bundle <Nook.app> → 어긋난 것을 한 줄에 낸다
+  local app="$1" list="$1/Contents/Resources/modules.json" work ids id gaps=""
+  work="$(mktemp -d "$DIST/bundle.XXXXXX")"
+  ids="$(with_modules module_ids "$list")"
+  [ "$(sort <<<"$ids")" = "$(sed -nE 's/^[[:space:]]*id: "([a-z0-9-]+)".*/\1/p' "$SOURCES/NookModules/Module.swift" | sort)" ] || gaps="$gaps 목록"
+  [ "$(ls "$app/Contents/Resources/Modules" 2>/dev/null | sort)" = "$(sed 's/$/.nookmodule/' <<<"$ids" | sort)" ] || gaps="$gaps 모듈폴더"
+  cmp -s "$PKG/scripts/modules.sh" "$app/Contents/Resources/modules.sh" || gaps="$gaps 설치스크립트"
+  codesign --verify --deep --strict "$app" 2>/dev/null && [ "$(with_modules signed_identifier "$app")" = "io.github.idean3885.nook.shell" ] || gaps="$gaps 셸서명"
+  for id in $ids; do
+    ditto "$app/Contents/Resources/Modules/$id.nookmodule" "$work/$id.app" && codesign --verify --deep --strict "$work/$id.app" 2>/dev/null || gaps="$gaps $id:복사본서명"
+    [ "$(with_modules signed_identifier "$work/$id.app")" = "$(with_modules bundle_id_of "$list" "$id")" ] || gaps="$gaps $id:번들ID"
+    ditto "$app" "$work/changed-$id.app"
+    printf 'x' >> "$work/changed-$id.app/Contents/Resources/Modules/$id.nookmodule/Contents/Info.plist"
+    codesign --verify --deep --strict "$work/changed-$id.app" 2>/dev/null && gaps="$gaps $id:바뀌어도통과"
+  done
+  printf '%s' "$gaps"
+}
+BUNDLE_GAPS="$(check_bundle "$APP")"
+if [ -d "$APP" ] && [ -z "$BUNDLE_GAPS" ]; then
+  ok "셸 번들 안에 모든 모듈이 들어 있고, 복사해도 서명이 유효하며, 안의 앱이 바뀌면 셸의 서명 확인이 실패한다"
+else
+  fail "셸 번들 안의 모듈:$BUNDLE_GAPS"
+fi
+
+# 23. 셸과 캡처는 금고 코드를 싣지 않고, 셸은 화면 녹화 · 손쉬운 사용 권한을 쓰지 않는다 (docs/design/nook.md, #1488).
+#     셸에 하나라도 들어오면 macOS 권한이 셸로 올라가거나 금고 목록이 Secrets 프로세스 밖으로 나온다. 공용 부품에 들어와도 셸 · 캡처에 실린다.
+VAULT_IMPORTS="$(code_lines 'import[[:space:]]+([a-z]+[[:space:]]+)?Nook(Core|Keychain)' "$SOURCES/NookShell" "$SOURCES/NookCapture" "$SOURCES/NookCaptureKit" "$SOURCES/NookUI" "$SOURCES/NookDesign" "$SOURCES/NookModules")"
+VAULT_DEPENDS="$(grep -E 'arget\(name: "(NookShell|NookCapture|NookCaptureKit|NookUI|NookDesign|NookModules)"' "$PKG/Package.swift" | grep -E '"Nook(Core|Keychain)"' || true)"
+SHELL_RIGHTS="$(code_lines 'ScreenCaptureKit|CG(Request|Preflight)|CGWindowList|CGDisplayCreateImage|AXIsProcessTrusted|AXUIElement|CGEvent|IOHID' "$SOURCES/NookShell" "$SOURCES/NookUI" "$SOURCES/NookDesign" "$SOURCES/NookModules")"
+if [ -f "$SHELL_MAIN" ] && [ -z "$VAULT_IMPORTS$VAULT_DEPENDS$SHELL_RIGHTS" ]; then
+  ok "셸 · 캡처 · 공용 부품에 금고 코드가 없고, 셸에 화면 녹화 · 손쉬운 사용 API 가 없다"
+else
+  fail "셸 · 캡처에 금고 코드 또는 셸에 권한이 필요한 API:"; echo "$VAULT_IMPORTS$VAULT_DEPENDS$SHELL_RIGHTS"
+fi
+
+# 24. 모듈 설치 · 제거 · 동기화와 설치 명령 (docs/design/nook.md, #1488). 스크립트를 실제로 돌린다.
+#     build.sh 로 만든 번들(실행 파일만 작은 대역, 애드혹 서명)을 쓰고, HOME · 앱 자리 · launchctl · open 같은 명령은 모두 가짜다.
+#     가짜 명령은 등록 · 실행 상태를 폴더에 적어, 실제 launchd · 실행 중인 앱 · /Applications 를 건드리지 않는다.
+LAB="$(cd "$DIST" && pwd -P)/lab"
+FAKE_BIN="$LAB/bin"; STUB_BIN="$LAB/stub"; FAKE_SWIFT="$LAB/swift-bin"
+mkdir -p "$FAKE_BIN" "$STUB_BIN" "$FAKE_SWIFT"
+cat > "$FAKE_BIN/fake" <<'FAKE'
+#!/bin/bash
+state="$HOME/fake-state"; name="$(basename "$0")"; last="${!#}"
+mkdir -p "$state"; echo "$name $*" >> "$state/log"
+start() {  # start <앱>
+  local id exe
+  id="$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist")" || return 1
+  exe="$(plutil -extract CFBundleExecutable raw -o - "$1/Contents/Info.plist")"
+  [ -x "$1/Contents/MacOS/$exe" ] && echo "$id" > "$state/run-$exe"
+}
+case "$name" in
+  launchctl)
+    case "$1" in
+      print) [ -e "$state/reg-${2##*/}" ] ;;
+      bootout)
+        program="$(cat "$state/reg-${2##*/}" 2>/dev/null)" || exit 3
+        rm -f "$state/reg-${2##*/}"
+        [ -e "$state/hold-$(basename "$program")" ] || rm -f "$state/run-$(basename "$program")" ;;
+      bootstrap)
+        label="$(plutil -extract Label raw -o - "$3")"; program="$(plutil -extract ProgramArguments.0 raw -o - "$3")"
+        if [ -e "$state/fail-$label" ] || [ -e "$state/reg-$label" ]; then exit 5; fi
+        echo "$program" > "$state/reg-$label"
+        if [ "$(plutil -extract RunAtLoad raw -o - "$3" 2>/dev/null)" = true ]; then start "${program%/Contents/MacOS/*}"; fi
+        exit 0 ;;
+      *) exit 64 ;;
+    esac ;;
+  open)
+    app=""; reply=""
+    while [ $# -gt 0 ]; do case "$1" in --stdout) reply="$2"; shift ;; --args) break ;; *.app) app="$1" ;; esac; shift; done
+    if [ -n "$reply" ]; then echo "accessibility=true" > "$reply"; elif [ -n "$app" ]; then start "$app"; fi ;;
+  osascript) for run in "$state"/run-*; do if [ "$(cat "$run" 2>/dev/null)" = "$last" ] && [ ! -e "$state/hold-${run##*/run-}" ]; then rm -f "$run"; fi; done ;;
+  pgrep) [ -e "$state/run-$last" ] ;;
+  pkill) [ -e "$state/hard-$last" ] || rm -f "$state/run-$last" ;;
+  sw_vers) cat "$state/macos" 2>/dev/null || echo 14.5 ;;
+  xcode-select) [ -e "$state/no-tools" ] && exit 2; echo /Library/Developer/CommandLineTools ;;
+  # 실제 tccutil 처럼 앱이 자리에 있을 때만 된다.
+  tccutil) for app in "$HOME/Library/Application Support/Nook"/*.app "$HOME/Apps/Nook.app"; do [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" = "$last" ] && { echo "$last" >> "$state/revoked"; exit 0; }; done; exit 64 ;;
+  swift) echo "Apple Swift version $(cat "$state/swift" 2>/dev/null || echo 5.9) (swiftlang)" ;;
+esac
+FAKE
+chmod +x "$FAKE_BIN/fake"
+for command in launchctl open osascript pgrep pkill defaults tccutil sw_vers xcode-select swift; do ln -s fake "$FAKE_BIN/$command"; done
+# 가짜 swift 는 빌드하지 않고 대역 실행 파일의 자리만 알려 준다. 모듈 목록 · 아이콘을 만드는 NookAssets 만 진짜다.
+printf '#!/bin/bash\ncase "$*" in *--show-bin-path*) echo "%s" ;; esac\n' "$STUB_BIN" > "$FAKE_SWIFT/swift"; chmod +x "$FAKE_SWIFT/swift"
+stub_build() {  # stub_build <이름> → $LAB/<이름>/Nook.app
+  local exe
+  for exe in NookShell NookSecrets NookCapture NookCLI; do
+    printf 'const char *build = "%s-%s"; int main(void) { return build[0] == 0; }\n' "$1" "$exe" | cc -x c -o "$STUB_BIN/$exe" - || return 1
+  done
+  PATH="$FAKE_SWIFT:$PATH" NOOK_SIGN_ID=- NOOK_DIST="$LAB/$1" NOOK_SCRATCH="$LAB/scratch" bash "$PKG/scripts/build.sh" >>"$LAB/build.log" 2>&1
+}
+LAB_READY=0
+if (cd "$PKG" && swift build --product NookAssets) >"$LAB/build.log" 2>&1 && cp "$(cd "$PKG" && swift build --show-bin-path)/NookAssets" "$STUB_BIN/" \
+  && stub_build v1 && stub_build v2; then LAB_READY=1; fi
+
+if [ "$LAB_READY" = 0 ]; then
+  fail "모듈 설치 시험을 준비하지 못했다(대역 번들):"; tail -5 "$LAB/build.log"
+else
+  # 설치하는 사람에게 컴파일러 경고 · 서명 줄을 보이지 않고, 실패하면 이유를 보인다.
+  NOISE="$(grep -v '^build\.sh: ' "$DIST/build.log")"
+  BROKEN="$(PATH="$FAKE_SWIFT:$PATH" NOOK_SIGN_ID="없는 서명 신원" NOOK_DIST="$LAB/broken" NOOK_SCRATCH="$LAB/scratch" bash "$PKG/scripts/build.sh" 2>&1)" && BROKEN="성공했다"
+  if [ -z "$NOISE" ] && grep -q 'no identity found' <<<"$BROKEN" && grep -q '^build.sh: 실패했다' <<<"$BROKEN"; then
+    ok "빌드는 단계만 보이고, 실패하면 원인을 보인다"
+  else
+    fail "빌드 출력:"; head -5 <<<"$NOISE$BROKEN"
+  fi
+
+  BUNDLE_GAPS="$(check_bundle "$LAB/v1/Nook.app")"
+  if [ -z "$BUNDLE_GAPS" ] && [ "$(ls -A "$LAB/v1")" = "Nook.app" ]; then ok "build.sh 의 조립 · 서명 (대역 실행 파일)"; else fail "build.sh 의 조립 · 서명 (대역 실행 파일):$BUNDLE_GAPS"; fi
+
+  new_home() {  # new_home <이름> → 빈 가짜 HOME. 가짜 launchd 의 상태도 그 안에 있다
+    H="$LAB/home-$1"; NS="$H/Library/Application Support/Nook"; SHELL_AT="$H/Apps/Nook.app"; LA="$H/Library/LaunchAgents"; STATE="$H/fake-state"
+    mkdir -p "$H/Apps" "$STATE"
+  }
+  lab() {  # lab [환경 변수...] -- <스크립트> [인자...]
+    local vars=(); while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$LAB" HOME="$H" NOOK_SHELL_APP="$SHELL_AT" NOOK_TEST_BIN="$FAKE_BIN" NOOK_TEST_ADHOC=1 \
+      ${vars[@]+"${vars[@]}"} /bin/bash "$@" >"$LAB/last.log" 2>&1
+  }
+  install_nook() { lab NOOK_DIST="$LAB/$1" "${@:2}" -- "$PKG/scripts/install.sh"; }  # install_nook <번들 이름> [환경 변수...]
+  modules() { lab -- "$SHELL_AT/Contents/Resources/modules.sh" "$@"; }
+  expect() { local name="$1"; shift; "$@" || { LAB_FAILS="$LAB_FAILS $name"; tail -3 "$LAB/last.log" | sed "s/^/  [$name] /"; }; }  # expect <이름> <명령...>
+  refuse() { local name="$1"; shift; "$@" && LAB_FAILS="$LAB_FAILS $name"; return 0; }
+  code_is() { local want="$1" code=0; shift; "$@" || code=$?; [ "$code" -eq "$want" ]; }
+  put_shell() { if [ -e "$SHELL_AT" ]; then mv "$SHELL_AT" "$(mktemp -d "$LAB/old.XXXXXX")/"; fi; ditto "$LAB/$1/Nook.app" "$SHELL_AT"; }  # 설치된 셸을 새 번들로 바꾼다
+  adhoc() { codesign --force --options runtime -s - "$@" 2>/dev/null; }
+  plist() { plutil -extract "$2" raw -o - "$1" 2>/dev/null; }
+  running_app() { [ -e "$STATE/run-$1" ]; }
+  same_app() { cmp -s "$NS/$1/Contents/MacOS/$2" "$LAB/$3/Nook.app/Contents/Resources/Modules/$4.nookmodule/Contents/MacOS/$2" && codesign --verify --deep --strict "$NS/$1" 2>/dev/null; }
+  secrets_is() { same_app "Nook Secrets.app" NookSecrets "$1" secrets; }
+  capture_is() { same_app "Nook Capture.app" NookCapture "$1" capture; }
+  no_modules() { [ -z "$(find "$NS" -maxdepth 1 -name '*.app')" ]; }
+  clean_after() { [ ! -e "$NS/modules.lock" ] && [ ! -e "$NS/.modules-work" ] && [ ! -e "$NS/module-request" ]; }
+  put_request() { printf '{"action":"%s","module":"%s","request":"2027-01-15T08:00:00Z"}' "$1" "$2" > "$NS/module-request"; }
+  job_status() { [ "$(plist "$NS/module-status.json" "$1")" = "$2" ]; }
+  put_vault() { mkdir -p "$NS" "$H/Documents/Nook 백업"; echo vault > "$NS/vault.nook"; echo settings > "$NS/settings.json"; echo backup > "$H/Documents/Nook 백업/vault.nook"; }
+  vault_kept() { [ "$(cat "$NS/vault.nook" "$NS/settings.json" "$H/Documents/Nook 백업/vault.nook" | tr '\n' ,)" = vault,settings,backup, ]; }
+  link_at() { [ "$(readlink "$H/.local/bin/nook")" = "$1" ]; }
+  report() { if [ -z "$LAB_FAILS" ]; then ok "$1"; else fail "$1:$LAB_FAILS"; fi; LAB_FAILS=""; }
+  LAB_FAILS=""
+
+  # 새 설치: 모듈 0개. 셸 · 모듈 작업 · 업데이트 작업만 등록하고 안내한다. 모듈 작업은 요청 파일만 보고 스스로 시작하지 않는다.
+  new_home fresh
+  expect 설치 install_nook v1
+  expect 모듈없음 no_modules
+  expect 셸실행 running_app NookShell
+  refuse Secrets등록 test -e "$LA/io.github.idean3885.nook.plist"
+  refuse 명령줄링크 test -L "$H/.local/bin/nook"
+  refuse 이전설치표식 test -e "$NS/migrate-secrets"
+  expect 안내 grep -q '설치된 앱 없음. 상단 바의 Nook 에서 필요한 것을 설치한다' "$LAB/last.log"
+  refuse 손쉬운사용확인 grep -q 'check-accessibility' "$STATE/log"
+  for label in shell modules update; do expect "등록:$label" test -e "$STATE/reg-io.github.idean3885.nook.$label"; done
+  JOB_PLIST="$LA/io.github.idean3885.nook.modules.plist"
+  expect 작업:요청파일 test "$(plist "$JOB_PLIST" WatchPaths.0)" = "$NS/module-request"
+  expect 작업:스크립트 test "$(plist "$JOB_PLIST" ProgramArguments.1) $(plist "$JOB_PLIST" ProgramArguments.2)" = "$SHELL_AT/Contents/Resources/modules.sh job"
+  expect 작업:로그 test "$(plist "$JOB_PLIST" StandardErrorPath)" = "$H/Library/Logs/Nook/modules.log"
+  refuse 작업:스스로시작 grep -qE 'RunAtLoad|KeepAlive' "$JOB_PLIST"
+  expect 셸:로그인때실행 test "$(plist "$LA/io.github.idean3885.nook.shell.plist" RunAtLoad)" = true
+  report "새 설치는 모듈 0개이고 셸 · 모듈 작업 · 업데이트 작업만 등록한다"
+
+  # 요청 → 설치. 이어서 업데이트는 설치된 모듈만 바꾼다.
+  put_vault; put_request install secrets
+  expect 작업 modules job
+  for pair in state=succeeded request=2027-01-15T08:00:00Z action=install module=secrets; do expect "상태:$pair" job_status "${pair%%=*}" "${pair#*=}"; done
+  expect 앱 secrets_is v1
+  expect 실행 running_app NookSecrets
+  expect 서비스 grep -q '<key>io.github.idean3885.nook.agent</key>' "$LA/io.github.idean3885.nook.plist"
+  expect 링크 link_at "$NS/Nook Secrets.app/Contents/Helpers/nook"
+  expect 뒷정리 clean_after
+  BEFORE="$(cat "$NS/module-status.json")"
+  expect 요청없는작업 modules job
+  expect 요청없으면상태그대로 test "$(cat "$NS/module-status.json")" = "$BEFORE"
+  mv "$STATE/log" "$STATE/log.install"
+  expect 업데이트 install_nook v2 NOOK_UPDATE_JOB=1
+  expect 업데이트:권한확인 grep -q "open .*Nook Secrets.app --args --check-accessibility" "$STATE/log"
+  refuse 업데이트:작업등록내림 grep -qE 'launchctl bootout .*nook\.(update|modules)$' "$STATE/log"
+  expect 업데이트:셸 cmp -s "$SHELL_AT/Contents/MacOS/NookShell" "$LAB/v2/Nook.app/Contents/MacOS/NookShell"
+  expect 업데이트:Secrets secrets_is v2
+  refuse 업데이트:권한회수 test -e "$STATE/revoked"
+  refuse 업데이트:설치안한Capture test -e "$NS/Nook Capture.app"
+  expect 캡처설치 modules install capture
+  expect 캡처:앱 capture_is v2
+  expect 캡처:대기로띄움 grep -qF "open -g $NS/Nook Capture.app --args --standby" "$STATE/log"
+  expect 금고보존 vault_kept
+  report "설치 요청이 상태 파일로 끝나고, 업데이트는 설치된 모듈만 바꾸며 작업 등록을 내리지 않는다"
+
+  # 제거: 정상 종료를 먼저 요청하고, 금고 · 설정 · 백업은 남는다. 그 뒤 업데이트해도 되살아나지 않는다. 다시 설치하면 이어서 쓴다.
+  mv "$STATE/log" "$STATE/log.update"; put_request remove secrets
+  expect 작업 modules job
+  expect 상태 job_status state succeeded
+  refuse 앱 test -e "$NS/Nook Secrets.app"
+  refuse 등록 test -e "$LA/io.github.idean3885.nook.plist"
+  refuse launchd등록 test -e "$STATE/reg-io.github.idean3885.nook"
+  refuse 링크 test -L "$H/.local/bin/nook"
+  expect 종료요청 grep -q '^osascript .*io.github.idean3885.nook$' "$STATE/log"
+  refuse 강제종료 grep -q '^pkill' "$STATE/log"
+  expect 다른모듈은그대로 capture_is v2
+  expect 금고보존 vault_kept
+  expect 업데이트 install_nook v1
+  refuse 업데이트뒤되살아남 test -e "$NS/Nook Secrets.app"
+  expect 업데이트:캡처 capture_is v1
+  mv "$STATE/log" "$STATE/log.remove"; : > "$STATE/hold-NookCapture"
+  expect 끝나지않는앱제거 modules remove capture
+  expect 기다린뒤강제 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | cut -d' ' -f1 | tr '\n' ,)" = "osascript,pkill,"
+  expect 없는모듈제거 modules remove capture
+  expect 다시설치 modules install secrets
+  expect 다시설치:금고 vault_kept
+  report "제거는 정상 종료를 먼저 요청하고 금고를 남기며, 업데이트해도 되살아나지 않는다"
+
+  # 거부: 목록에 없는 id 와 서명이 맞지 않는 앱. 쓰던 앱은 그대로 돌고 있어야 한다.
+  for id in nosuch ../secrets '' 'secrets/../capture'; do expect "모르는id:$id" code_is 65 modules install "$id"; expect "모르는id제거:$id" code_is 65 modules remove "$id"; done
+  put_request install nosuch
+  expect 모르는id:작업 code_is 65 modules job
+  expect 모르는id:상태 job_status reason bad-request
+  refuse 모르는id:상태에실음 grep -q nosuch "$NS/module-status.json"
+  refused() {  # refused <이름> [환경 변수...] → bad-signature 이고 쓰던 Secrets 가 그대로면 통과
+    local name="$1"; shift; put_request install secrets
+    expect "$name:거부" code_is 1 lab "$@" -- "$SHELL_AT/Contents/Resources/modules.sh" job
+    expect "$name:사유" job_status reason bad-signature
+    expect "$name:쓰던앱" secrets_is v1; expect "$name:실행중" running_app NookSecrets; expect "$name:뒷정리" clean_after
+  }
+  # 애드혹은 인증서가 없어, 시험용 표시가 없으면 같은 인증서로 보지 않는다.
+  refused 인증서없음 NOOK_TEST_ADHOC=
+  INNER="$SHELL_AT/Contents/Resources/Modules/secrets.nookmodule"
+  cp "$STUB_BIN/NookCLI" "$INNER/Contents/MacOS/NookSecrets"; refused 안의앱이바뀜
+  adhoc "$SHELL_AT"; refused 안의앱이바뀐채셸만다시서명
+  adhoc --identifier io.example.other "$INNER"; adhoc "$SHELL_AT"; refused 다른번들ID
+  put_shell v1; adhoc --identifier io.example.shell "$SHELL_AT"; refused 다른셸
+  # 인증서가 있는 서명의 대조. macOS 에 든 앱 둘은 같은 인증서이고, 인증서가 없는 애드혹 앱과는 다르다.
+  signer() { lab -- -c '. "$1"; same_signer "$2" "$3"' bash "$PKG/scripts/modules.sh" "$@"; }
+  expect 인증서:같음 signer /System/Applications/Calculator.app /System/Applications/Chess.app
+  refuse 인증서:한쪽만 signer /System/Applications/Calculator.app "$LAB/v1/Nook.app"
+  report "목록에 없는 id 와 서명이 맞지 않는 앱은 설치하지 않고, 쓰던 앱을 그대로 둔다"
+
+  # 실패 · 중단: 바꿔치기 도중에 끊긴 앱의 복구(강제로 끝난 작업의 잠금 포함), 띄우기 · 복사 실패의 사유, 작업 중단.
+  put_shell v2
+  mkdir -p "$NS/.modules-work" "$NS/modules.lock"; echo 999999 > "$NS/modules.lock/pid"
+  mv "$NS/Nook Secrets.app" "$NS/.modules-work/Nook Secrets.app.previous"
+  expect 끊긴교체복구 modules sync
+  expect 끊긴교체복구:앱 secrets_is v2
+  : > "$STATE/fail-io.github.idean3885.nook"; put_request install secrets
+  expect 띄우기실패 code_is 1 modules job
+  expect 띄우기실패:사유 job_status reason launch-failed
+  rm "$STATE/fail-io.github.idean3885.nook"; expect 띄우기실패뒤다시 modules install secrets
+  mv "$SHELL_AT/Contents/Resources/Modules/secrets.nookmodule" "$LAB/taken-out"; adhoc "$SHELL_AT"
+  put_request install secrets
+  expect 복사실패 code_is 1 modules job
+  expect 복사실패:사유 job_status reason copy-failed
+  expect 복사실패:쓰던앱 secrets_is v2; expect 복사실패:실행중 running_app NookSecrets
+  put_shell v2; : > "$STATE/hold-NookSecrets"; : > "$STATE/hard-NookSecrets"; put_request install secrets
+  modules job & JOB_PID=$!
+  for _ in $(seq 25); do job_status state running && break; sleep 0.2; done
+  expect 중단:진행중 job_status state running
+  for _ in $(seq 50); do JOB="$(cat "$NS/modules.lock/pid" 2>/dev/null)" && [ -n "$JOB" ] && break; sleep 0.1; done
+  kill -TERM "${JOB:-$JOB_PID}"; wait "$JOB_PID" 2>/dev/null
+  expect 중단:사유 job_status reason interrupted; expect 중단:쓰던앱 secrets_is v2; expect 중단:뒷정리 clean_after
+  rm "$STATE/hold-NookSecrets" "$STATE/hard-NookSecrets" "$H/.local/bin/nook"; echo mine > "$H/.local/bin/nook"
+  expect 남의명령:설치 modules install secrets; expect 남의명령:제거 modules remove secrets
+  expect 남의명령:보존 test "$(cat "$H/.local/bin/nook")" = mine
+  report "설치가 실패하거나 끊겨도 쓰던 앱과 사유가 남고, Nook 이 만들지 않은 nook 은 건드리지 않는다"
+
+  # 이전 버전에서 올라오기. Secrets 를 이어서 설치하고, 중간에 실패해 다시 실행해도 빠지지 않는다. 있던 캡처 앱도 바꾼다.
+  old_nook() {  # old_nook <앱 자리> → 모듈 구조 이전의 Nook 이 돌고 있는 상태
+    mkdir -p "$1/Contents/MacOS" "$1/Contents/Helpers" "$LA" "$H/.local/bin"
+    cp "$STUB_BIN/NookShell" "$1/Contents/MacOS/Nook"; cp "$STUB_BIN/NookCLI" "$1/Contents/Helpers/nook"
+    printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.github.idean3885.nook</string><key>CFBundleExecutable</key><string>Nook</string></dict></plist>' > "$1/Contents/Info.plist"
+    printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>io.github.idean3885.nook</string><key>ProgramArguments</key><array><string>%s/Contents/MacOS/Nook</string></array><key>RunAtLoad</key><true/></dict></plist>' "$1" > "$LA/io.github.idean3885.nook.plist"
+    HOME="$H" "$FAKE_BIN/launchctl" bootstrap gui/0 "$LA/io.github.idean3885.nook.plist"; ln -sfn "$1/Contents/Helpers/nook" "$H/.local/bin/nook"
+    expect 이전버전실행중 running_app Nook
+  }
+  moved_up() { secrets_is "$1" && running_app NookSecrets && ! running_app Nook && link_at "$NS/Nook Secrets.app/Contents/Helpers/nook" && [ ! -e "$NS/migrate-secrets" ] && vault_kept; }
+  new_home upgrade; put_vault; old_nook "$SHELL_AT"; ditto "$LAB/v1/Nook.app/Contents/Resources/Modules/capture.nookmodule" "$NS/Nook Capture.app"
+  : > "$STATE/fail-io.github.idean3885.nook.shell"
+  refuse 셸실행에서실패 install_nook v2 NOOK_UPDATE_JOB=1
+  expect 실패뒤:셸은새것 test "$(plist "$SHELL_AT/Contents/Info.plist" CFBundleIdentifier)" = io.github.idean3885.nook.shell
+  rm "$STATE/fail-io.github.idean3885.nook.shell" "$LA/io.github.idean3885.nook.plist"
+  : > "$STATE/fail-io.github.idean3885.nook"
+  refuse Secrets실행에서실패 install_nook v2 NOOK_UPDATE_JOB=1
+  expect 모듈이실패해도셸은실행 running_app NookShell
+  rm "$STATE/fail-io.github.idean3885.nook"; mv "$STATE/log" "$STATE/log.failed"
+  expect 다시실행 install_nook v2 NOOK_UPDATE_JOB=1
+  # 셸을 먼저 띄우면 셸이 바꾸는 중인 캡처를 연다.
+  expect 다시실행:모듈뒤에셸 awk '/^open .*Nook Capture.app/ { app = NR } /^launchctl bootstrap .*nook\.shell\.plist/ { shell = NR } END { exit !(app && shell > app) }' "$STATE/log"
+  expect 다시실행:Secrets moved_up v2
+  expect 다시실행:캡처 capture_is v2
+  expect 업데이트작업안:모듈작업등록 test -e "$STATE/reg-io.github.idean3885.nook.modules"
+  expect 제거 modules remove secrets; expect 제거뒤업데이트 install_nook v1
+  expect 제거:권한회수 grep -qx io.github.idean3885.nook "$STATE/revoked"
+  refuse 제거뒤되살아남 test -e "$NS/Nook Secrets.app"
+  # 앱을 지운 직후에 멈춘 이전 버전: 이전 앱을 가리키는 LaunchAgent 만 남았다.
+  new_home upgrade-agent-only; put_vault; old_nook "$SHELL_AT"; mv "$SHELL_AT" "$H/gone"
+  expect 앱없이LaunchAgent만 install_nook v1; expect 앱없이LaunchAgent만:Secrets moved_up v1
+  # 홈 폴더 아래에 설치하던 버전(#1507 이전).
+  new_home upgrade-home-folder; put_vault; old_nook "$H/Applications/Nook.app"
+  expect 홈폴더설치본 install_nook v1; expect 홈폴더설치본:Secrets moved_up v1; refuse 홈폴더설치본:남음 test -e "$H/Applications/Nook.app"
+  # 올라오던 중에 사람이 Secrets 를 제거하면 다음 실행이 되살리지 않는다.
+  new_home upgrade-then-remove; put_vault; old_nook "$SHELL_AT"; : > "$STATE/fail-io.github.idean3885.nook"
+  refuse 올라오다실패 install_nook v1; rm "$STATE/fail-io.github.idean3885.nook"
+  expect 올라오다제거 modules remove secrets; expect 올라오다제거:다시실행 install_nook v1
+  refuse 올라오다제거:되살아남 test -e "$NS/Nook Secrets.app"
+  # 금고 파일만 남은 것은 이전 설치의 근거가 아니다.
+  new_home vault-only; put_vault; expect 금고만 install_nook v1; expect 금고만:모듈없음 no_modules
+  report "이전 버전에서 올라오면 Secrets 와 캡처를 이어서 설치하고, 실패 뒤 다시 실행해도 빠지지 않으며, 제거한 것은 되살리지 않는다"
+
+  # 지인의 흐름: 처음 설치 → 모듈 둘 → 지우기 → 다시 설치 → Secrets 를 설치하면 남은 금고를 그대로 쓴다.
+  uninstall() { lab -- "$PKG/scripts/uninstall.sh" "$@"; }
+  traces() {  # 지운 뒤 남은 파일. 금고 · 설정 · 백업 · 인증서 표식과 시험 도구의 파일은 뺀다
+    find "$H" \( -type f -o -type l -o -name '*.app' \) ! -path "$STATE/*" ! -path "$H/Documents/*" | grep -vE '/Application Support/Nook/(vault\.nook|settings\.json|password-rules\.json|remaining-originals\.json|signing-key-acl-v2)$' || true
+  }
+  new_home friend; mkdir -p "$NS"; echo 'ops-agent local code signing' > "$NS/signing-key-acl-v2"
+  expect 처음설치 install_nook v1; expect 처음설치:모듈없음 no_modules
+  expect Secrets설치 modules install secrets; expect 캡처설치 modules install capture; put_vault
+  echo '{}' > "$NS/password-rules.json"; echo '{}' > "$NS/remaining-originals.json"
+  # 앱 · 작업이 쓰면서 남기는 것
+  for file in update-status.json update-notified module-status.json usage.log; do echo x > "$NS/$file"; done
+  mkdir -p "$H/Library/Logs/Nook" "$H/Library/Caches/Nook/dist" "$H/Library/Caches/Nook/build" "$H/Library/Preferences" "$LAB/nook-run"
+  echo x > "$H/Library/Logs/Nook/modules.log"; echo x > "$H/Library/Caches/Nook/build/x"; echo key > "$LAB/nook-run/0-key"
+  for id in nook nook.shell nook.capture; do echo x > "$H/Library/Preferences/io.github.idean3885.$id.plist"; done
+  expect 지우기 uninstall
+  expect 지우기:흔적없음 test -z "$(traces)"; [ -z "$(traces)" ] || traces | sed 's/^/  남음 /'
+  expect 지우기:등록없음 test -z "$(ls "$STATE" | grep '^reg-')"
+  expect 지우기:실행없음 test -z "$(ls "$STATE" | grep '^run-')"
+  refuse 지우기:꺼낸파일키 test -e "$LAB/nook-run"
+  expect 지우기:금고보존 vault_kept
+  for file in password-rules.json remaining-originals.json signing-key-acl-v2; do expect "지우기:$file" test -f "$NS/$file"; done
+  expect 지우기:금고자리안내 grep -qF "$NS (vault.nook settings.json" "$LAB/last.log"
+  expect 지우기:백업안내 grep -qF "$H/Documents/Nook 백업" "$LAB/last.log"
+  for id in nook nook.capture nook.shell; do expect "지우기:권한회수:$id" grep -qx "io.github.idean3885.$id" "$STATE/revoked"; done
+  expect 한번더지우기 uninstall; expect 한번더지우기:금고보존 vault_kept
+  expect 다시설치 install_nook v2
+  expect 다시설치:모듈없음 no_modules
+  expect 다시설치:안내 grep -q '설치된 앱 없음' "$LAB/last.log"
+  expect 다시설치:Secrets modules install secrets
+  expect 다시설치:앱 secrets_is v2; expect 다시설치:금고그대로 vault_kept
+  # 셸이 깨지거나 없어도, 이전 버전이어도 지운다. 이름이 같은 다른 앱과 남의 nook 명령은 두고 간다.
+  mv "$SHELL_AT" "$H/fake-state/shell-gone"; expect 셸없이지우기 uninstall; expect 셸없이지우기:흔적없음 test -z "$(traces)"
+  new_home friend-old; put_vault; old_nook "$SHELL_AT"; expect 이전버전지우기 uninstall
+  expect 이전버전지우기:흔적없음 test -z "$(traces)"; refuse 이전버전지우기:실행중 running_app Nook; expect 이전버전지우기:금고보존 vault_kept
+  new_home friend-other; mkdir -p "$SHELL_AT/Contents" "$H/.local/bin"; echo mine > "$H/.local/bin/nook"
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.nook</string></dict></plist>' > "$SHELL_AT/Contents/Info.plist"
+  expect 다른앱 uninstall; expect 다른앱:보존 test -f "$SHELL_AT/Contents/Info.plist"; expect 남의명령:보존 test -f "$H/.local/bin/nook"
+  report "처음 설치 → 지우기 → 다시 설치: 금고 · 백업만 남고, 모듈은 0개에서 다시 시작하며, Secrets 는 남은 금고를 그대로 쓴다"
+
+  # 금고까지 지우기는 사람이 터미널에서 문구를 직접 넣을 때만 한다. 거부하면 아무것도 지우지 않는다. 백업은 그래도 남긴다.
+  on_terminal() {  # on_terminal <입력할 문구> → 가짜 터미널에서 --delete-vault 를 실행한다
+    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$LAB" HOME="$H" NOOK_SHELL_APP="$SHELL_AT" NOOK_TEST_BIN="$FAKE_BIN" "$(command -v python3)" -I -c '
+import os, pty, sys
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv("/bin/bash", ["/bin/bash", sys.argv[1], "--delete-vault"])
+seen = b""
+answered = False
+while True:
+    try:
+        data = os.read(terminal, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    seen += data
+    if not answered and "입력한다: ".encode() in seen:
+        os.write(terminal, (sys.argv[2] + "\n").encode())
+        answered = True
+sys.stdout.buffer.write(seen)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))' "$PKG/scripts/uninstall.sh" "$1" >"$LAB/last.log" 2>&1
+  }
+  new_home delete-vault; put_vault; expect 설치 install_nook v1; expect Secrets설치 modules install secrets; echo x > "$NS/.vault.nook.A.tmp"
+  untouched() { vault_kept && secrets_is v1 && running_app NookSecrets && running_app NookShell; }
+  expect 비대화형거부 code_is 77 uninstall --delete-vault </dev/null; expect 비대화형거부:그대로 untouched
+  expect 파이프거부 code_is 77 eval 'yes "delete vault" | uninstall --delete-vault'; expect 파이프거부:그대로 untouched
+  expect 다른문구 code_is 1 on_terminal yes; expect 다른문구:그대로 untouched
+  expect 문구입력 on_terminal 'delete vault'
+  refuse 문구입력:설정폴더 test -e "$NS"
+  expect 문구입력:백업보존 test "$(cat "$H/Documents/Nook 백업/vault.nook")" = backup
+  report "금고까지 지우기는 사람이 터미널에서 문구를 넣을 때만 하고, 백업은 남긴다"
+
+  # 설치 전 점검. 맞지 않으면 아무것도 바꾸기 전에 할 일을 알리고 멈춘다.
+  new_home preflight
+  blocked() { code_is 69 install_nook v1 && grep -q "$1" "$LAB/last.log" && [ ! -e "$SHELL_AT" ] && [ ! -e "$NS" ]; }
+  echo 12.7.6 > "$STATE/macos"; expect 낮은macOS blocked 'macOS 13 이상'; rm "$STATE/macos"
+  : > "$STATE/no-tools"; expect 명령줄도구없음 blocked 'xcode-select --install'; rm "$STATE/no-tools"
+  echo 5.8.1 > "$STATE/swift"; expect 낮은swift blocked 'Swift 5.9 이상'
+  echo 6.3.3 > "$STATE/swift"; echo 13.6 > "$STATE/macos"; expect 높은swift install_nook v1
+  expect 캡처안내 grep -q 'Capture 는 macOS 14 이상' "$LAB/last.log"
+  report "설치 전에 macOS · 명령줄 도구를 확인하고, 맞지 않으면 할 일을 알리고 멈춘다"
+
+  # 시험용 환경 변수는 실제 홈 · 실제 앱 자리와 함께 쓸 수 없다. 이 변수로 실제 설치의 같은 인증서 확인을 끄지 못하게 한다.
+  # 막지 못해도 아무것도 바뀌지 않게 목록에 없는 id 로 부른다(막으면 64, 막지 못하면 65).
+  REAL_HOME="$(eval "echo ~$(id -un)")"
+  guard() { code_is 64 lab "$@" -- "$PKG/scripts/modules.sh" remove nosuch; }
+  new_home inside; ln -s "$REAL_HOME" "$LAB/real-home"
+  expect 격리되면실행 code_is 65 lab -- "$PKG/scripts/modules.sh" remove nosuch
+  expect 실제홈 guard HOME="$REAL_HOME"
+  expect 실제홈링크 guard HOME="$LAB/real-home"
+  expect 실제앱자리 guard NOOK_SHELL_APP=/Applications/Nook.app
+  expect 실제앱자리:대소문자 guard NOOK_SHELL_APP=/applications/Nook.app
+  expect 기본앱자리 guard NOOK_SHELL_APP=
+  expect 실제명령 guard NOOK_TEST_BIN=
+  new_home outside; mkdir -p "$LAB/elsewhere"; ln -s "$LAB/elsewhere" "$H/Library"
+  expect 밖을가리키는홈 guard HOME="$H"
+  expect 설치명령도막음 code_is 64 install_nook v1
+  expect 막으면쓰지않음 test -z "$(ls -A "$LAB/elsewhere")"
+  report "시험용 환경 변수는 실제 홈 · 앱 자리 · 명령에서 켤 수 없다"
 fi
 
 echo "---"

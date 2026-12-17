@@ -68,7 +68,8 @@ subjectKeyIdentifier = hash
 CNF
 
   # 키체인 가져오기가 읽는 전통 형식(RSA PRIVATE KEY)으로 둔다.
-  openssl genrsa -traditional -out "$KEY" 2048 2>/dev/null
+  # macOS 에 든 openssl(LibreSSL)에는 -traditional 이 없고, 옵션 없이도 이 형식으로 낸다. 따로 설치한 OpenSSL 3 이상은 옵션이 있어야 한다.
+  openssl genrsa -traditional -out "$KEY" 2048 2>/dev/null || openssl genrsa -out "$KEY" 2048 2>/dev/null
   openssl req -new -x509 -key "$KEY" -out "$CERT" -days 3650 -sha256 -config "$CONF"
 
   # 개인키의 신뢰 앱 목록에는 아무 일도 하지 않는 프로그램(/usr/bin/true) 하나만 둔다. 그래서 키를 쓰는 모든 프로그램이 확인을 묻는다.
