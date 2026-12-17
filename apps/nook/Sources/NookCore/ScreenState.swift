@@ -428,7 +428,10 @@ public enum AgentNotice {
 /// Touch ID 확인 대화상자의 이유 문구로 쓴다. 에이전트가 제안한 것과 편집 화면에서 고친 것이 같은 문구다.
 public enum AuthSchemePrompt {
     public static func reason(item: String, scheme: AuthScheme) -> String {
-        let places = scheme.placements.map { "\($0.purpose.label) → \(locationLabel($0.location)) \($0.name)" }.joined(separator: ", ")
+        let places = scheme.placements.map { place in
+            if let password = place.basicPassword { return "\(place.purpose.label) · \(password.label) → Basic 인증" }
+            return "\(place.purpose.label) → \(locationLabel(place.location)) \(place.name)"
+        }.joined(separator: ", ")
         return "이 인증 방식을 저장할까요: \(item) · \(scheme.baseURL) · \(places)"
     }
 

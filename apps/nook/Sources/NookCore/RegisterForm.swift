@@ -574,11 +574,55 @@ public struct AuthSchemeDraft: Equatable {
     /// 앞뒤 공백을 걷고, 헤더가 아닌 자리 · 빈 접두는 접두 없음으로 둔다. 검사는 저장할 때 항목 검사가 한다.
     public var scheme: AuthScheme {
         AuthScheme(baseURL: baseURL.trimmingCharacters(in: .whitespaces), placements: placements.map { placement in
+            if let password = placement.basicPassword { return .basic(account: placement.purpose, password: password) }
             let prefix = placement.prefix ?? ""
             return AuthScheme.Placement(purpose: placement.purpose, location: placement.location,
                                         name: placement.name.trimmingCharacters(in: .whitespaces),
                                         prefix: placement.location == .header && !prefix.isEmpty ? prefix : nil)
         })
+    }
+}
+
+/// 편집 화면에서 자리 한 줄의 종류. Basic 은 헤더의 한 모양이지만 사람은 따로 고른다 (#1529).
+public enum PlacementKind: String, CaseIterable {
+    case header
+    case path
+    case query
+    case basic
+
+    public var label: String {
+        switch self {
+        case .header: return AuthSchemePrompt.locationLabel(.header)
+        case .path: return AuthSchemePrompt.locationLabel(.path)
+        case .query: return AuthSchemePrompt.locationLabel(.query)
+        case .basic: return "Basic"
+        }
+    }
+}
+
+extension AuthScheme.Placement {
+    public var kind: PlacementKind {
+        guard basicPassword == nil else { return .basic }
+        switch location {
+        case .header: return .header
+        case .path: return .path
+        case .query: return .query
+        }
+    }
+
+    /// 종류를 바꾼다. Basic 이면 이름은 정해져 있고 계정 · 암호 쪽 용도를 항목의 필드에서 고른다. 다른 종류로 돌아오면 Basic 에서 쓰던 이름은 비운다.
+    public mutating func change(to kind: PlacementKind, purposes: [Purpose]) {
+        guard kind != self.kind else { return }
+        if kind == .basic {
+            let account = purposes.contains(.account) ? Purpose.account : purpose
+            let password = [Purpose.secret, .password, .appKey].first { purposes.contains($0) && $0 != account }
+            self = .basic(account: account, password: password ?? (account == .secret ? .password : .secret))
+            return
+        }
+        if basicPassword != nil { name = "" }
+        basicPassword = nil
+        prefix = nil
+        location = kind == .path ? .path : kind == .query ? .query : .header
     }
 }
 

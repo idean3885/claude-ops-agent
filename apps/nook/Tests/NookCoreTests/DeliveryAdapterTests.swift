@@ -42,6 +42,55 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertThrowsError(try CurlConfig.render(request, body: Data([0xFF, 0xFE])))
     }
 
+    // MARK: Basic 인증 (#1529)
+
+    private func basicRequest(_ account: String, _ password: String) throws -> BuiltAPIRequest {
+        try APIRequest.build(AuthScheme(baseURL: "https://ci.example.com", placements: [.basic(account: .account, password: .secret)]),
+                             method: "GET", path: "/job/x/api/json", fields: [field(.account, account), field(.secret, password)])
+    }
+
+    // 상황: 계정과 토큰으로 Basic 인증 헤더를 만든다.
+    // 기대: RFC 7617 의 예와 같다(§2, §2.1 UTF-8). 다르면 대상이 401 을 준다.
+    func test_Basic_헤더는_RFC_7617_의_예와_같다() throws {
+        XCTAssertEqual(try basicRequest("Aladdin", "open sesame").headers.map(\.value), ["Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="])
+        XCTAssertEqual(try basicRequest("test", "123\u{A3}").headers.map(\.value), ["Basic dGVzdDoxMjPCow=="])
+        XCTAssertEqual(try basicRequest("a", "b:c").headers.map(\.name), ["Authorization"], "암호의 : 은 쓸 수 있다")
+    }
+
+    // 계정에 : 이 있으면 대상이 다른 계정 · 암호로 나눠 읽는다. 줄바꿈 · 제어 문자는 RFC 7617 이 금한다.
+    func test_Basic_에_쓸_수_없는_값은_보내지_않는다() {
+        for (account, password, purpose) in [("a:b", "x", Purpose.account), ("", "x", .account), ("a\n", "x", .account), ("a\u{07}", "x", .account), ("a", "x\r\ny", .secret), ("a", "x\u{01}", .secret)] {
+            XCTAssertThrowsError(try basicRequest(account, password)) { XCTAssertEqual($0 as? AdapterRejection, .unsafeValue(purpose)) }
+        }
+    }
+
+    // 상황: 대상이 받은 헤더를 응답에 그대로 돌려준다.
+    // 기대: 합쳐 인코딩한 값도 가린다. 금고의 값과 바이트가 달라 따로 알려 주지 않으면 에이전트가 그것으로 계정과 토큰을 되살린다.
+    func test_합친_값도_출력에서_가린다() throws {
+        final class Capture: CommandRunning {
+            var launch: CommandLaunch?
+            final class Handle: CommandHandle { func terminate() {} }
+            func start(_ launch: CommandLaunch, output: @escaping (AgentOutputStream, Data) -> Void,
+                       completion: @escaping (Int32) -> Void) throws -> CommandHandle {
+                self.launch = launch
+                return Handle()
+            }
+        }
+        let runner = Capture()
+        let item = VaultItem(environment: "dev", name: "ci", destination: .none, fields: [], inputOrder: [],
+                             authScheme: AuthScheme(baseURL: "https://ci.example.com", placements: [.basic(account: .account, password: .secret)]))
+        let fields = [field(.account, "Aladdin"), field(.secret, "open sesame")]
+        _ = try APIAdapter(runner: runner).deliver(DeliveryRequest(item: item, adapter: .api, action: "GET", arguments: ["/"]),
+                                                   context: DeliveryContext(fields: fields), output: { _, _ in }, completion: { _ in })
+        let launch = try XCTUnwrap(runner.launch)
+        var masker = OutputMasker(secretBytes: launch.secrets)
+        let echoed = masker.feed(Data("{\"Authorization\": \"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==\"} open sesame".utf8)) + masker.finish()
+        XCTAssertEqual(String(decoding: echoed, as: UTF8.self), "{\"Authorization\": \"Basic ***\"} ***")
+        XCTAssertFalse(launch.arguments.joined().contains("QWxhZGRpbj"), "명령 인자에는 값이 없다")
+        XCTAssertTrue(String(decoding: try XCTUnwrap(launch.standardInput), as: UTF8.self).contains("header = \"Authorization: Basic QWxh"))
+        XCTAssertFalse("\(try basicRequest("Aladdin", "open sesame"))".contains("QWxh"), "문자열 출력에도 없다")
+    }
+
     // MARK: 요청 주소
 
     // 상황: 인증 방식이 경로 자리 · 질의 · 헤더에 값을 넣는다.

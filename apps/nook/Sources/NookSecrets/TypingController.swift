@@ -56,7 +56,7 @@ final class TypingController {
         guard let prepared = prepare(itemID) else { return }
         NSApp.hide(nil)
         target.activate(options: [])
-        waitUntilFront(target, prepared, attemptsLeft: Self.frontWaitAttempts)
+        waitUntilReady(target, prepared, FrontSettle(target: target.processIdentifier, now: ProcessInfo.processInfo.systemUptime))
     }
 
     private struct Prepared {
@@ -88,15 +88,24 @@ final class TypingController {
         }
     }
 
-    /// 기억한 앱이 다시 앞에 오기를 짧게 기다린 뒤 대조한다. 끝내 다르면 아무것도 입력하지 않고 알린다.
-    private func waitUntilFront(_ target: NSRunningApplication, _ prepared: Prepared, attemptsLeft: Int) {
-        let current = NSWorkspace.shared.frontmostApplication
-        if current?.processIdentifier != target.processIdentifier, attemptsLeft > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.frontWaitInterval) {
-                self.waitUntilFront(target, prepared, attemptsLeft: attemptsLeft - 1)
+    /// 기억한 앱이 다시 앞에 와서 키를 받을 준비가 되기를 짧게 기다린 뒤(FrontSettle) 대조한다. 끝내 다르면 아무것도 입력하지 않고 알린다.
+    private func waitUntilReady(_ target: NSRunningApplication, _ prepared: Prepared, _ settle: FrontSettle) {
+        var settle = settle
+        let step = settle.step(front: NSWorkspace.shared.frontmostApplication?.processIdentifier, now: ProcessInfo.processInfo.systemUptime) {
+            KeyTyper.isReady(target.processIdentifier)
+        }
+        guard case .done = step else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + FrontSettle.pollInterval) {
+                self.waitUntilReady(target, prepared, settle)
             }
             return
         }
+        // 준비를 묻는 동안 앞 앱이 바뀌었을 수 있다. 앞 앱 정보는 메인 런루프가 돌아야 새로 고쳐지므로 다음 차례에 다시 읽어 대조한다.
+        DispatchQueue.main.async { self.deliverIfFront(target, prepared) }
+    }
+
+    private func deliverIfFront(_ target: NSRunningApplication, _ prepared: Prepared) {
+        let current = NSWorkspace.shared.frontmostApplication
         let decision = InputDecision.decide(remembered: Self.identity(target), current: current.map(Self.identity),
                                             own: Self.identity(NSRunningApplication.current))
         let host = prepared.host
@@ -126,7 +135,4 @@ final class TypingController {
     private static func identity(_ app: NSRunningApplication) -> AppIdentity {
         AppIdentity(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
     }
-
-    private static let frontWaitAttempts = 20
-    private static let frontWaitInterval: TimeInterval = 0.05
 }

@@ -68,7 +68,7 @@ nook run <환경/이름> -- <명령> [인자...]           # 마지막 수단. �
 
 - 항목 이름을 사람에게 묻기 전에 `nook list` 를 보고, 쓰기 전에 `nook show` 로 용도 · 위임 · 인증 방식을 본다.
 - 어느 어댑터를 쓸지는 항목이 정한다. 에이전트는 ssh · curl 을 직접 부르지 않고, 환경 변수 이름 · 헤더를 조립하지 않는다.
-- 인증 방식이 없는 API 항목은 첫 요청에 제안을 붙인다: `nook connect <항목> GET /path --auth-scheme '{"baseURL":"https://api.example.com","placements":[{"purpose":"secret","location":"header","name":"Authorization","prefix":"Bearer "}]}'`. 자리의 `location` 은 `header` · `query` · `path`(경로의 `{이름}` 을 값으로 바꾼다)다. 호출이 2xx 로 성공하면 앱이 사람에게 저장을 묻는다(Touch ID). 저장된 뒤에는 제안을 붙이지 않는다(붙이면 거부).
+- 인증 방식이 없는 API 항목은 첫 요청에 제안을 붙인다: `nook connect <항목> GET /path --auth-scheme '{"baseURL":"https://api.example.com","placements":[{"purpose":"secret","location":"header","name":"Authorization","prefix":"Bearer "}]}'`. 자리의 `location` 은 `header` · `query` · `path`(경로의 `{이름}` 을 값으로 바꾼다)다. 계정과 토큰을 함께 받는 Basic 인증(Jenkins 등)은 자리를 `{"purpose":"account","location":"header","name":"Authorization","basicPassword":"secret"}` 로 적는다. 호출이 2xx 로 성공하면 앱이 사람에게 저장을 묻는다(Touch ID). 저장된 뒤에는 제안을 붙이지 않는다(붙이면 거부).
 - 경로는 `/` 로 시작한다. 절대 URL · `//` 로 다른 호스트를 가리키면 거부한다. 터널 너머 API 는 앱이 터널을 열고 닫는다.
 - 쓰기(API 의 GET · HEAD 밖 메서드, SSH `exec-write`)는 사람이 「AI 위임」의 쓰기를 켠 30분 동안만이고 실행마다 Touch ID 를 받는다. 위임이 꺼져 있으면 거부(77)다. 같은 요청을 되풀이해 Touch ID 대화상자를 반복해 띄우지 않고, 무엇을 · 왜 쓰는지 한 줄과 함께 사람에게 체크를 요청한다.
 - SSH 원격 명령의 내용은 앱이 판정하지 못한다(원격 셸이 다시 푼다). 읽기 위임으로 쓰기 명령(재시작 · 파일 수정 · 패키지 설치 · `sudo` 쓰기)을 보내지 않는다. 지키는 쪽은 에이전트다. 원격 명령은 `--` 뒤에 작은따옴표 한 덩어리로 넣는다.

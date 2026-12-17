@@ -20,6 +20,8 @@ const ORDER_RE = new RegExp('이슈[^.!?\\n]{0,20}?(?:'
   + '|만드(?:세요|십시오|시죠)|(?:생성|등록)하(?:세요|십시오|시죠|자)|올리(?:세요|십시오|시죠|자)|만들자'
   + '|만듭니다|(?:생성|등록)합니다|올립니다'
   + ')|이슈\\s?업\\s*(?:하고|합니다|하세요|하자|해(?:서|\\s*(?:줘|주세요|주십시오))?)(?=$|[\\s.,!~])');
+// 명사로 끝나는 지시: 「이슈 생성」 · 「이슈 2건 생성.」 · 「이슈업」. 문장이 거기서 끝날 때만 지시다. 「이슈 생성 규칙」 · 「이슈 생성 여부」 는 아니다
+const NOUN_ORDER_RE = /이슈(?:(?:를|로)?\s*(?:(?:\d{1,2}\s*(?:건|개)|하나)(?:를|을|로)?\s*)?(?:더|새로|추가로|모두)?\s*(?:생성|등록)|\s?업)\s*[.!~]*\s*$/;
 // 「해 둔」 · 「해 놓은」 처럼 이미 한 일을 꾸미는 말
 const DONE_RE = /(?:만들어|생성해|등록해|올려)\s*(?:둔|둘|놓은|놓을|준|줬|뒀|놨|본|진|졌)/;
 // 같은 문장에 있으면 지시로 보지 않는다: 부정 · 질문 · 조건 · 인용
@@ -45,7 +47,7 @@ function ownWords(text) {
 /** 요청한 건수를 돌려준다. 요청이 아니면 0. 건수를 말하지 않았으면 1 */
 export function requestedIssueCount(text) {
   for (const sentence of ownWords(text).split(/(?<=[.!?])\s+|\n+/)) {
-    if (!ORDER_RE.test(sentence) || DONE_RE.test(sentence) || NOT_ORDER_RE.test(sentence)) continue;
+    if (!(ORDER_RE.test(sentence) || NOUN_ORDER_RE.test(sentence)) || DONE_RE.test(sentence) || NOT_ORDER_RE.test(sentence)) continue;
     const n = sentence.match(COUNT_RE);
     return n ? Math.max(1, Number(n[1])) : 1;
   }

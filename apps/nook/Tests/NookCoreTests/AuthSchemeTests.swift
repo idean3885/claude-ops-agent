@@ -84,4 +84,82 @@ final class AuthSchemeTests: XCTestCase {
         XCTAssertEqual(saved.delegations, [.api: api])
         XCTAssertEqual(saved.fields.map(\.purpose), [.appKey, .secret])
     }
+
+    // MARK: Basic 인증 (#1529)
+
+    private let basic = AuthScheme(baseURL: "https://ci.example.com", placements: [.basic(account: .account, password: .secret)])
+
+    private func ciItem(_ scheme: AuthScheme?) -> ItemDraft {
+        var draft = ItemDraft(item: VaultItem(environment: "dev", name: "ci", destination: .none, fields: [], inputOrder: [], authScheme: scheme))
+        draft.addText("계정", "ci-user", isSecret: false, purpose: .account)
+        draft.addText("토큰", fixtureValue(4), purpose: .secret)
+        return draft
+    }
+
+    // 상황: 계정과 토큰이 따로 있는 항목에 Basic 인증을 저장하고 다시 연다.
+    // 기대: 합친 값 없이 두 용도만 남는다. 편집 화면으로 열어 저장해도 그대로다.
+    func test_Basic_은_두_용도만_저장하고_합친_값을_두지_않는다() throws {
+        let draft = ciItem(basic)
+        let contents = try vaultContents(draft)
+        let stored = try JSONEncoder().encode(contents)
+        XCTAssertEqual(try JSONDecoder().decode(VaultContents.self, from: stored).item(id: draft.item.id)?.authScheme, basic)
+        XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains(Data("ci-user:\(fixtureValue(4))".utf8).base64EncodedString()))
+        XCTAssertEqual(try RegisterForm.replacing(draft.item, in: contents).build().item.authScheme, basic)
+        XCTAssertEqual(draft.item.credentialKind, .api, "에이전트 요청이 API 통신 어댑터로 간다")
+    }
+
+    // 상황: 이전 버전의 Nook 이 이 금고를 연다(롤백 · 다른 맥의 백업 복구).
+    // 기대: 자리의 종류는 이전 버전이 아는 header 그대로다. 모르는 종류면 항목 하나 때문에 금고 전체를 읽지 못한다.
+    func test_이전_버전이_아는_자리_종류로_저장한다() throws {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(basic)) as? [String: Any])
+        let place = try XCTUnwrap((json["placements"] as? [[String: Any]])?.first)
+        XCTAssertEqual(place["location"] as? String, "header")
+        XCTAssertEqual(place["name"] as? String, "Authorization")
+        XCTAssertEqual(place["purpose"] as? String, "account")
+        XCTAssertEqual(place["basicPassword"] as? String, "secret")
+        let plain = try JSONEncoder().encode(valid)
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("basicPassword"), "쓰지 않으면 키가 없다")
+    }
+
+    // 정해지지 않거나 엉뚱한 자리의 Basic 은 저장하지 않는다.
+    func test_잘못된_Basic_은_저장하지_않는다() throws {
+        func rejection(_ placement: AuthScheme.Placement) -> AuthScheme.Rejection? {
+            do {
+                try AuthScheme(baseURL: "https://ci.example.com", placements: [placement]).validate(purposes: [.account, .secret])
+                return nil
+            } catch { return error as? AuthScheme.Rejection }
+        }
+        XCTAssertNil(rejection(.basic(account: .account, password: .secret)))
+        XCTAssertEqual(rejection(.basic(account: .account, password: .account)), .invalidBasic)
+        XCTAssertEqual(rejection(.basic(account: .account, password: .password)), .unknownPurpose)
+        XCTAssertEqual(rejection(.init(purpose: .account, location: .query, name: "Authorization", basicPassword: .secret)), .invalidBasic)
+        XCTAssertEqual(rejection(.init(purpose: .account, location: .header, name: "X-Auth", basicPassword: .secret)), .invalidBasic)
+        XCTAssertEqual(rejection(.init(purpose: .account, location: .header, name: "Authorization", prefix: "Basic ", basicPassword: .secret)), .invalidBasic)
+    }
+
+    // 편집 화면에서 종류를 Basic 으로 바꾸면 이름을 묻지 않고 두 용도를 채우고, 돌아오면 Basic 의 흔적이 남지 않는다.
+    func test_편집_화면에서_종류를_바꾼다() {
+        var place = AuthScheme.Placement(purpose: .secret, location: .header, name: "X-Key", prefix: "Bearer ")
+        place.change(to: .basic, purposes: [.account, .secret])
+        XCTAssertEqual(place, .basic(account: .account, password: .secret))
+        XCTAssertEqual(place.kind, .basic)
+        place.change(to: .query, purposes: [.account, .secret])
+        XCTAssertEqual(place, .init(purpose: .account, location: .query, name: ""))
+        place.name = "key"
+        place.change(to: .header, purposes: [.account, .secret])
+        XCTAssertEqual(place.name, "key", "Basic 이 아니던 이름은 지킨다")
+    }
+
+    // 확인 문구에는 어떤 값이 어떻게 쓰이는지만 있다.
+    func test_Basic_저장_확인_문구() {
+        XCTAssertEqual(AuthSchemePrompt.reason(item: "dev/ci", scheme: basic),
+                       "이 인증 방식을 저장할까요: dev/ci · https://ci.example.com · 계정 · 시크릿 → Basic 인증")
+    }
+
+    // 에이전트가 예시를 그대로 옮겨 쓰므로, 예시의 Basic 자리는 앱이 받아들이는 모양이어야 한다.
+    func test_에이전트_예시의_Basic_자리를_앱이_받는다() throws {
+        let line = try XCTUnwrap(AgentCommandLine.authSchemeExample.split(separator: "\n").first { $0.contains("Basic") })
+        let json = String(line[try XCTUnwrap(line.firstIndex(of: "{"))...])
+        XCTAssertEqual(try JSONDecoder().decode(AuthScheme.Placement.self, from: Data(json.utf8)), .basic(account: .account, password: .secret))
+    }
 }
