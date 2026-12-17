@@ -18,7 +18,8 @@ final class UpdateFlow {
     private var releaseTimer: Timer?
     private var isFetching = false
     private var justUpdated = false
-    private static let releaseInterval: TimeInterval = 60 * 60
+    private var wakeObserver: NSObjectProtocol?
+    private static let wakeDelay: TimeInterval = 10
     private enum Key {
         static let checkedAt = "updateCheckedAt"
         static let latest = "updateLatest"
@@ -27,15 +28,23 @@ final class UpdateFlow {
 
     init(model: ShellModel) { self.model = model }
 
-    /// 공개된 최신 버전을 하루에 한 번 본다. 앱은 오래 켜져 있으므로 한 시간마다 때가 됐는지 확인한다. 실패하면 다음 시간에 다시 본다.
+    /// 공개된 최신 버전을 켤 때 바로, 켜져 있는 동안 한 시간마다 본다. 잠자는 동안 타이머는 멈추므로 깨어날 때도 본다. 실패하면 다음 차례에 다시 본다.
     func watchReleases() {
-        releaseTimer = Timer.scheduledTimer(withTimeInterval: Self.releaseInterval, repeats: true) { [weak self] _ in self?.fetchIfDue() }
-        fetchIfDue()
+        releaseTimer = Timer.scheduledTimer(withTimeInterval: ReleaseCheck.tick, repeats: true) { [weak self] _ in
+            self?.fetch(ifOlderThan: ReleaseCheck.interval)
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            // 깨어난 직후에는 네트워크가 아직 붙지 않는다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeDelay) { self?.fetch(ifOlderThan: ReleaseCheck.interval) }
+        }
+        fetch(ifOlderThan: 0)
     }
 
-    private func fetchIfDue() {
+    private func fetch(ifOlderThan interval: TimeInterval) {
         let defaults = UserDefaults.standard
-        guard !isFetching, ReleaseCheck.isDue(last: defaults.object(forKey: Key.checkedAt) as? Date, now: Date()) else { return }
+        guard !isFetching, ReleaseCheck.isDue(last: defaults.object(forKey: Key.checkedAt) as? Date, now: Date(), after: interval) else { return }
         isFetching = true
         AppUpdater.fetchLatest { [weak self] release in
             guard let self else { return }
@@ -62,7 +71,7 @@ final class UpdateFlow {
     /// 팝오버를 열 때마다 본다.
     func check() {
         offer()
-        fetchIfDue()
+        fetch(ifOlderThan: ReleaseCheck.intervalOnOpen)
     }
 
     private func offer() { model.available = state == .idle ? newer : nil }

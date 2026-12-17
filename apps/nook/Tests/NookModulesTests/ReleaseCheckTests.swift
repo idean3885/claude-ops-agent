@@ -6,12 +6,16 @@ final class ReleaseCheckTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     // 상황: 앱이 며칠씩 켜져 있다.
-    // 기대: 하루에 한 번만 받는다. 시계가 바뀌어 마지막 확인이 미래여도 영영 멈추지 않는다.
-    func test_하루에_한_번만_받는다() {
+    // 기대: 한 시간마다 받고, 홈을 열면 10분만 지났어도 받는다. 시계가 바뀌어 마지막 확인이 미래여도 영영 멈추지 않는다.
+    func test_한_시간마다_받고_홈을_열면_더_일찍_받는다() {
         XCTAssertTrue(ReleaseCheck.isDue(last: nil, now: now))
-        XCTAssertFalse(ReleaseCheck.isDue(last: now.addingTimeInterval(-86_399), now: now))
-        XCTAssertTrue(ReleaseCheck.isDue(last: now.addingTimeInterval(-86_400), now: now))
+        XCTAssertFalse(ReleaseCheck.isDue(last: now.addingTimeInterval(-3_599), now: now))
+        XCTAssertTrue(ReleaseCheck.isDue(last: now.addingTimeInterval(-3_600), now: now))
         XCTAssertTrue(ReleaseCheck.isDue(last: now.addingTimeInterval(60), now: now))
+        XCTAssertFalse(ReleaseCheck.isDue(last: now.addingTimeInterval(-599), now: now, after: ReleaseCheck.intervalOnOpen))
+        XCTAssertTrue(ReleaseCheck.isDue(last: now.addingTimeInterval(-600), now: now, after: ReleaseCheck.intervalOnOpen))
+        XCTAssertTrue(ReleaseCheck.isDue(last: now, now: now, after: 0), "켤 때는 바로 본다")
+        XCTAssertLessThan(ReleaseCheck.tick, ReleaseCheck.intervalOnOpen)
     }
 
     // 상황: 버전 파일 대신 로그인 안내 같은 다른 내용이 온다(공용 와이파이).
