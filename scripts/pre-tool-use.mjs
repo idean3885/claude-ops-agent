@@ -80,6 +80,7 @@ import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
+import { remainingIssueRequests } from './issue-request-rules.mjs';
 import {
   ALLOWLIST_FILE_RE, DENY_HEADER as ALLOWLIST_DENY_HEADER, registerHint, checkRepoAllowlist, loadAllowlist, runsRegisterScript,
 } from './repo-allowlist-rules.mjs';
@@ -376,6 +377,8 @@ const VALUE_FLAGS = new Set([
 let truncationNotice = '';
 // 통과하는 호출에 붙이는 조치 한 줄 (도구 경계 로드, docs/hooks-config.md 「도구 경계에서 로드한다」).
 let passNotice = '';
+// 막지 않고 하네스 승인 화면으로 넘길 사유. 남은 가드가 모두 통과했을 때만 낸다 (#1516)
+let askReason = '';
 const ROADMAP_NOTICE = '[ops-agent 이슈 생성 · 알림] 진행 중인 로드맵 이슈에 담을 일이면 새 이슈가 아니라 그 이슈의 항목(체크박스)으로 더한다. 원칙: docs/working-principles.md 「이슈는 그 이슈만으로 착수된다」';
 const ISSUE_ADAPTER_CREATE_RE = /\bgh-issue\.sh\s+create\b/;
 
@@ -483,7 +486,24 @@ if (!GATE_WAIT_DISABLE) {
 // 대화 기록 끝에서 거꾸로 읽어, 마지막 사람 입력 뒤의 어시스턴트 본문에 개방 명령이 있는지 본다.
 // 사람 입력은 도구 결과만 담지 않은 user 줄이다(메타 줄 제외). `!` 로 실행한 개방도 사람 입력 줄로 남는다.
 function gateRequestPending(transcriptPath) {
-  if (!existsSync(transcriptPath)) return false;
+  const rows = transcriptTail(transcriptPath);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    const content = row && row.message && row.message.content;
+    if (row.type === 'user' && !row.isMeta) {
+      const human = typeof content === 'string'
+        || (Array.isArray(content) && content.some(b => b && b.type !== 'tool_result'));
+      if (human) return false;
+    } else if (row.type === 'assistant' && Array.isArray(content)) {
+      if (content.some(b => b && b.type === 'text' && GATE_OPEN_TEXT_RE.test(String(b.text || '')))) return true;
+    }
+  }
+  return false;
+}
+
+// 대화 기록의 끝부분을 줄 단위로 읽는다. 앞이 잘린 첫 줄과 깨진 줄은 버린다.
+function transcriptTail(transcriptPath) {
+  if (!transcriptPath || !existsSync(transcriptPath)) return [];
   const size = statSync(transcriptPath).size;
   const start = Math.max(0, size - GATE_WAIT_TAIL_BYTES);
   const fd = openSync(transcriptPath, 'r');
@@ -495,20 +515,11 @@ function gateRequestPending(transcriptPath) {
   } finally {
     closeSync(fd);
   }
-  const lines = text.split('\n');
-  for (let i = lines.length - 1; i >= (start > 0 ? 1 : 0); i--) {
-    let row;
-    try { row = JSON.parse(lines[i]); } catch { continue; }
-    const content = row && row.message && row.message.content;
-    if (row.type === 'user' && !row.isMeta) {
-      const human = typeof content === 'string'
-        || (Array.isArray(content) && content.some(b => b && b.type !== 'tool_result'));
-      if (human) return false;
-    } else if (row.type === 'assistant' && Array.isArray(content)) {
-      if (content.some(b => b && b.type === 'text' && GATE_OPEN_TEXT_RE.test(String(b.text || '')))) return true;
-    }
+  const rows = [];
+  for (const line of text.split('\n').slice(start > 0 ? 1 : 0)) {
+    try { const row = JSON.parse(line); if (row) rows.push(row); } catch { /* 깨진 줄 */ }
   }
-  return false;
+  return rows;
 }
 
 // ─── 레포 허용 목록 (#969) ───
@@ -840,7 +851,7 @@ if (!DISABLE) {
             process.exit(0);
           }
         }
-        const gateResult = runActionGate(command, hookInput.session_id, hookInput.cwd);
+        const gateResult = issueCreateByRequest(runActionGate(command, hookInput.session_id, hookInput.cwd), hookInput, command);
         if (gateResult.blocked) {
           const header = GATE_DRYRUN
             ? '[ops-agent 한시 권한 · 드라이런]'
@@ -1053,6 +1064,13 @@ function respondContinue() {
   const routeDeny = recordExpertRoute();
   if (routeDeny) {
     const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: routeDeny } };
+    if (truncationNotice) out.systemMessage = truncationNotice;
+    process.stdout.write(JSON.stringify(out));
+    return;
+  }
+  if (askReason) {
+    const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: askReason } };
+    if (passNotice) out.hookSpecificOutput.additionalContext = passNotice;
     if (truncationNotice) out.systemMessage = truncationNotice;
     process.stdout.write(JSON.stringify(out));
     return;
@@ -1844,6 +1862,23 @@ function runActionGate(command, sessionId, hookCwd) {
   return { blocked: outside.length > 0, ops: outside, detected: ops, allowed: [...allowed] };
 }
 
+// 이슈 생성만 막혔으면 차단하지 않는다 (#1516). 사용자가 직접 요청한 건수 안이면 통과시키고, 나머지는 하네스 승인
+// 화면으로 보낸다. 승인 화면은 사람이 누르므로 대화 속 승인 문장으로 열리지 않는다는 #1510 의 결정은 그대로다.
+// 서브에이전트 호출은 사용자의 요청을 직접 받은 자리가 아니라 항상 승인 화면으로 보낸다.
+function issueCreateByRequest(gateResult, hookInput, command) {
+  if (!gateResult.blocked || gateResult.ops.some(o => o.scope !== 'issue-create')) return gateResult;
+  let left = 0;
+  if (!hookInput.agent_id) {
+    try { left = remainingIssueRequests(transcriptTail(hookInput.transcript_path), hookInput.tool_use_id); } catch { /* 읽지 못하면 승인 화면 */ }
+  }
+  if (gateResult.ops.length > left) {
+    const title = command.match(/--title[=\s]+(?:"([^"]*)"|'([^']*)'|(\S+))/);
+    askReason = `[ops-agent 이슈 생성 · 승인 요청] 직접 요청받지 않은 이슈를 만들려고 합니다.${title ? `\n제목: ${title[1] || title[2] || title[3]}` : ''}\n`
+      + '승인하면 이 한 건만 만들어지고, 거절하면 만들지 않습니다.';
+  }
+  return { ...gateResult, blocked: false };
+}
+
 // 게이트 대상 행위 앞에 **출력을 읽어야 하는 명령**이 같은 블록에 있으면 차단한다.
 //
 // 게이트가 판정을 정확히 내려도 같은 명령 블록의 다음 줄이 그대로 실행되면 판정이 아무것도
@@ -2098,7 +2133,8 @@ function detectRepoActions(command) {
     } else if ((m = seg.match(/^(?:\S*\/)?gh\s+repo\s+(delete|archive)\b/))) {
       ops.push({ category: 'repo', scope: 'repo-delete', tool: 'gh repo', verb: m[1] });
     } else if ((m = seg.match(/^(?:(?:ba)?sh\s+)?(?:\S*\/)?(gh-issue\.sh\s+create|issue-create\.sh)\b/))) {
-      // 이슈 생성은 트래커에서 지우는 일이 사람 몫이라 복구 비용이 크다. 문장 승인으로 열지 않고 사람이 연 갈래로만 통과시킨다 (#1510)
+      // 이슈 생성은 트래커에서 지우는 일이 사람 몫이라 복구 비용이 크다. 문장 승인으로 열지 않는다 (#1510).
+      // 직접 요청 · 승인 화면 분기는 issueCreateByRequest 가 맡는다 (#1516)
       ops.push({ category: 'repo', scope: 'issue-create', tool: m[1].split(/\s+/)[0], verb: 'create' });
     } else if (/^(?:\S*\/)?git\s+push\b/.test(seg)) {
       // `+<refspec>` 도 강제 push 다. 옵션이 아닌 낱말이 `+` 로 시작하는지 본다 (#1133).

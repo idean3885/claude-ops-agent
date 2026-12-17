@@ -28,7 +28,7 @@
 #   git-force             force push · 원격 브랜치 삭제
 #   git-default-push      기본 브랜치 직접 push
 #   worktree-destructive  git reset --hard · clean · branch -D · restore
-#   issue-create          이슈 생성 (gh-issue.sh create · issue-create.sh). all 에 포함되지 않음
+#   issue-create          이슈 생성 (gh-issue.sh create · issue-create.sh). all 에 포함되지 않음. 열지 않아도 직접 요청은 통과, 나머지는 승인 화면
 #   access-emergency      접근 대상 허용 목록의 미등록 · 범위 밖 조회 (all 에 포함되지 않음, 이 갈래만 열면 기본 15분)
 #   emergency             긴급 모드: 전문가 경유 게이트와 최종 점검의 필수 주장 검증을 건너뜀 (all 에 포함되지 않음, 대외비 · 인증 · 위 갈래는 그대로)
 #   all                   전부 (access-emergency · emergency · issue-create 제외)

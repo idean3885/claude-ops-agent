@@ -68,9 +68,10 @@ const CASES = [
 let failed = 0;
 
 // 이슈 생성 알림과 함께 나와도 둘 다 남는다 (앞선 안내를 덮어쓰지 않는다).
+// 생성 앞에 다른 명령이 있으면 한 블록 규칙이 먼저 막으므로 생성을 앞에 둔다 (#1516)
 {
   const res = spawnSync('node', [hook], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'mysql -h h -e 1; bash ~/x/gh-issue.sh create --title t --body-file b.md --type feat --no-start r' }, cwd: work, session_id: 'selftest' }),
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'bash ~/x/gh-issue.sh create --title t --body-file b.md --type feat --no-start r; mysql -h h -e 1' }, cwd: work, session_id: 'selftest' }),
     env: { ...process.env, OPS_AGENT_DB_CLIENT_NOTICE_DISABLE: '', OPS_AGENT_DB_CLIENT_NOTES: notes },
     encoding: 'utf8',
   });
