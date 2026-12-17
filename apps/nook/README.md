@@ -55,7 +55,7 @@ bash claude-ops-agent/apps/nook/scripts/install.sh
 
 아래 명령은 설치할 때 `git clone` 을 실행한 폴더에서 실행하세요.
 
-- 업데이트: 새 버전이 나오면 알림이 한 번 표시되고, Nook 의 「홈」에 「업데이트 명령 복사」 버튼이 생깁니다. 누른 뒤 터미널에 붙여 넣어 실행하세요. 직접 하려면 `git -C claude-ops-agent pull` 뒤에 `bash claude-ops-agent/apps/nook/scripts/install.sh` 를 실행하면 됩니다. 서명 키를 묻는 화면이 표시되면 설치할 때처럼 「허용」을 누르세요. ops-agent 플러그인으로 설치했으면 명령 없이 바로 업데이트하는 버튼이 표시됩니다.
+- 업데이트: 새 버전이 나오면 알림이 한 번 표시되고, Nook 의 「홈」에 「업데이트」 버튼이 생깁니다. 누르면 새 버전을 받아 설치하고 다시 시작합니다. 1~2분 걸리고, 지금 하는 일이 홈에 보입니다. 서명 키를 묻는 화면이 표시되면 설치할 때처럼 맥 암호를 넣고 「허용」을 누르세요. 설치할 때 받은 폴더는 지워도 됩니다. 0.28.0 까지의 버전에서는 `git -C claude-ops-agent pull` 뒤에 `bash claude-ops-agent/apps/nook/scripts/install.sh` 를 한 번 실행하세요.
 - 새 버전 확인: Nook 이 하루에 한 번 GitHub 에서 버전 번호만 받습니다. 금고나 사용 정보는 보내지 않습니다.
 - 삭제: `bash claude-ops-agent/apps/nook/scripts/uninstall.sh` 를 실행하세요. 앱과 켜 준 권한은 모두 지우고 금고와 백업은 남깁니다. 금고까지 지우는 방법은 실행이 끝날 때 알려 줍니다.
 

@@ -1,17 +1,17 @@
 import Foundation
 
 /// 업데이트 작업 요청 (ADR-0053 「업데이트는 launchd 작업으로 실행한다」, #1470).
-/// 앱은 원본 대조를 통과한 뒤 이 요청을 트리거 파일에 쓰기만 한다. launchd 가 그 파일의 변경을 보고 업데이트 작업을 띄운다.
-/// 요청 시각 · 대상 소스 경로 · 버전만 담고 값은 담지 않는다. 요청 시각이 그 요청의 결과를 가리키는 이름이다.
+/// 앱은 이 요청을 트리거 파일에 쓰기만 한다. launchd 가 그 파일의 변경을 보고 업데이트 작업을 띄운다.
+/// 요청 시각 · 릴리즈 태그 · 버전만 담는다. 받을 곳은 작업에 고정되어 있어, 요청을 바꿔 써도 공개된 릴리즈만 설치된다.
 public struct UpdateRequest: Equatable, Codable {
     public let requestedAt: Date
-    public let source: String
+    public let tag: String
     public let version: String
 
-    public init(requestedAt: Date, source: String, version: AppVersion) {
+    public init(requestedAt: Date, release: PublishedRelease) {
         self.requestedAt = requestedAt
-        self.source = source
-        self.version = version.description
+        tag = release.tag
+        version = release.version.description
     }
 
     /// 상태 파일의 request 와 같은 모양(초 단위 UTC)이다. 업데이트 스크립트가 이 문자열을 그대로 옮긴다.
@@ -28,25 +28,19 @@ public struct UpdateRequest: Equatable, Codable {
     }
 }
 
-/// 업데이트 작업이 보는 트리거 파일. 원본 대조가 matches 일 때만 요청을 쓴다.
+/// 업데이트 작업이 보는 트리거 파일.
 public struct UpdateTrigger {
-    public enum Submission: Equatable {
-        case requested(UpdateRequest)
-        case sourceDiffers(SourceComparison)
-    }
-
     public let url: URL
 
     public init(url: URL = UpdateJobFiles.supportFolder.appendingPathComponent("update-request")) {
         self.url = url
     }
 
-    /// 대조가 맞지 않으면 파일을 건드리지 않는다. 맞으면 임시 파일에 쓰고 이름을 바꿔(원자적) 작업을 깨운다.
-    public func submit(comparison: SourceComparison, source: String, version: AppVersion, now: Date) throws -> Submission {
-        guard comparison == .matches else { return .sourceDiffers(comparison) }
-        let request = UpdateRequest(requestedAt: now, source: source, version: version)
+    /// 임시 파일에 쓰고 이름을 바꿔(원자적) 작업을 깨운다.
+    public func submit(_ release: PublishedRelease, now: Date) throws -> UpdateRequest {
+        let request = UpdateRequest(requestedAt: now, release: release)
         try AtomicFile.write(try request.encoded(), to: url)
-        return .requested(request)
+        return request
     }
 }
 
@@ -66,8 +60,19 @@ public struct UpdateStatus: Equatable, Codable {
     public let log: String
     public let version: String?
     public let exitCode: Int?
-    /// 실패 사유 코드(bad-request · outside-plugin-cache · install-failed · interrupted).
+    /// 실패 사유 코드(bad-request · download-failed · version-mismatch · not-newer · install-failed · interrupted).
     public let reason: String?
+
+    /// 사람에게 보일 실패 사유. 어느 경우든 쓰던 앱은 그대로다.
+    public var reasonText: String {
+        switch reason {
+        case "download-failed": return "새 버전을 받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 누르세요"
+        case "not-newer": return "이미 최신 버전입니다"
+        case "install-failed": return "설치하지 못했습니다. 서명 확인에서 「허용」을 누르지 않았으면 다시 누르세요"
+        case "interrupted": return "중간에 끊겼습니다. 다시 누르세요"
+        default: return "새 버전을 확인하지 못했습니다. 다시 누르세요"
+        }
+    }
 
     public init(state: State, request: String, at: String, log: String, version: String? = nil,
                 exitCode: Int? = nil, reason: String? = nil) {
@@ -87,6 +92,34 @@ public struct UpdateStatus: Equatable, Codable {
     }
 }
 
+/// 업데이트 작업이 지금 하는 일. 1분 안팎이 걸려, 바뀌는 것이 보이지 않으면 멈춘 것으로 보인다.
+public enum UpdateStage: String, CaseIterable {
+    case downloading
+    case building
+    case signing
+    case installing
+
+    public var text: String {
+        switch self {
+        case .downloading: return "새 버전을 받는 중"
+        case .building: return "설치 준비 중(1~2분)"
+        case .signing: return "서명 확인이 뜨면 맥 암호를 넣고 「허용」을 누르세요"
+        case .installing: return "설치하고 다시 시작하는 중"
+        }
+    }
+}
+
+/// 진행 중임을 보이는 점. 1개부터 5개까지 늘었다가 다시 1개가 된다.
+public enum ProgressDots {
+    public static let longest = 5
+    public static let interval: TimeInterval = 0.4
+
+    public static func text(at time: Date) -> String {
+        let step = Int((time.timeIntervalSinceReferenceDate / interval).rounded(.down))
+        return String(repeating: ".", count: (step % longest + longest) % longest + 1)
+    }
+}
+
 /// 팝오버에 보일 업데이트 진행과, 시스템 알림으로 보낼 결과. 한 결과는 앱을 다시 띄워도 한 번만 알린다.
 public final class UpdateWatch {
     public enum Progress: Equatable {
@@ -98,17 +131,30 @@ public final class UpdateWatch {
     public let statusURL: URL
     /// 마지막으로 알린 결과의 요청 시각. 앱이 다시 떠도 같은 결과를 다시 알리지 않게 파일에 둔다.
     public let notifiedURL: URL
+    private let stageURL: URL
+    /// 맥이 꺼져 작업이 끝을 적지 못하면 running 이 남는다. 이보다 오래된 것은 없던 일로 본다. 그대로 믿으면 업데이트 버튼이 다시 나오지 않는다.
+    static let longestRun: TimeInterval = 30 * 60
 
     public init(statusURL: URL = UpdateJobFiles.supportFolder.appendingPathComponent("update-status.json"),
-                notifiedURL: URL = UpdateJobFiles.supportFolder.appendingPathComponent("update-notified")) {
+                notifiedURL: URL = UpdateJobFiles.supportFolder.appendingPathComponent("update-notified"),
+                stageURL: URL = UpdateJobFiles.supportFolder.appendingPathComponent("update-stage")) {
         self.statusURL = statusURL
         self.notifiedURL = notifiedURL
+        self.stageURL = stageURL
+    }
+
+    /// 지금 하는 일. 작업이 막 떴거나 모르는 값이면 nil 이다.
+    public var stage: UpdateStage? {
+        (try? String(contentsOf: stageURL, encoding: .utf8)).flatMap { UpdateStage(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     /// 상태를 읽는다. 끝난 결과가 아직 알리지 않은 것이면 알린 표시를 먼저 남기고 toNotify 로 돌려준다.
-    public func poll() -> (progress: Progress, toNotify: UpdateStatus?) {
+    public func poll(now: Date = Date()) -> (progress: Progress, toNotify: UpdateStatus?) {
         guard let status = UpdateStatus.load(from: statusURL) else { return (.none, nil) }
-        guard status.state != .running else { return (.running(status), nil) }
+        if status.state == .running {
+            guard let began = ISO8601DateFormatter().date(from: status.at), now.timeIntervalSince(began) < Self.longestRun else { return (.none, nil) }
+            return (.running(status), nil)
+        }
         let mark = Data((status.request + "\n").utf8)
         guard (try? Data(contentsOf: notifiedURL)) != mark else { return (.finished(status), nil) }
         do {

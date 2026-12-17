@@ -35,7 +35,14 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             if !module.launchedByAgent { ModuleLauncher.standby(module) }
             ModuleSignal.report.post(module)
         }
-        updates.poll()
+        // 업데이트로 다시 시작했으면 홈을 열어 끝난 것을 보인다. 아이콘이 상단 바에 자리를 잡은 뒤에 띄운다.
+        if updates.resume() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.anchor = self.iconAnchor()
+                self.open(.home)
+            }
+        }
         updates.watchReleases()
     }
 
@@ -109,7 +116,6 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 self?.installer.submit(.remove, $0)
             },
             update: { [weak self] in self?.updates.start() },
-            copyUpdateCommand: { [weak self] in self?.updates.copyCommand() },
             quit: { NSApp.terminate(nil) }
         )
         let panel = StatusPanel(rootView: ShellPanelView(model: model, actions: actions))

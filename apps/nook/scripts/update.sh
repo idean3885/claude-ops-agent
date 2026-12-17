@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# 업데이트 작업 (ADR-0053 「업데이트는 launchd 작업으로 실행한다」, #1470).
+# 업데이트 작업 (ADR-0053 「업데이트는 launchd 작업으로 실행한다」, #1470, #1525).
 # install.sh 가 이 파일을 ~/Library/Application Support/Nook/update.sh 로 복사하고 launchd 작업으로 등록한다.
-# 앱은 원본 대조를 통과한 뒤 트리거 파일(update-request)에 요청을 쓰기만 하고, launchd 가 그 변경을 보고 이것을 띄운다.
-# 그래서 앱의 자식이 아니고 앱의 손쉬운 사용 권한을 물려받지 않는다. 터미널 창도 없다. 출력은 launchd 가 로그 파일로 보낸다.
-#   잠금 → 트리거를 읽고 지움 → 상태 running → 소스 경로 검사 → install.sh → 상태 succeeded · failed → 끝남
-#   NOOK_UPDATE_INSTALL=<명령>  install.sh 대신 실행할 명령(셀프테스트용). 소스 경로를 첫 인자로 받는다.
+# 앱은 트리거 파일(update-request)에 릴리즈 번호를 쓰기만 하고, launchd 가 그 변경을 보고 이것을 띄운다.
+# 그래서 앱의 자식이 아니고 앱의 손쉬운 사용 권한을 물려받지 않는다. 터미널도 없다. 출력은 launchd 가 로그 파일로 보낸다.
+#   잠금 → 트리거를 읽고 지움 → 상태 running → 릴리즈 소스를 임시 폴더에 받음 → 버전 확인 → install.sh → 상태 succeeded · failed → 받은 것을 지움
+# 받을 곳은 여기에 고정한다. 같은 사용자의 다른 프로그램이 트리거를 바꿔 써도 공개된 릴리즈만, 지금보다 높은 버전만 설치된다.
+# 사람이 받아 둔 레포와 플러그인 설치본은 읽지도 고치지도 않는다. 다른 프로그램이 미리 고쳐 둔 소스에 서명하지 않기 위해서다.
+#   셀프테스트용: NOOK_UPDATE_REPOSITORY=<레포>  NOOK_UPDATE_APP=<설치된 앱>  NOOK_UPDATE_INSTALL=<install.sh 대신 실행할 명령. 소스 경로를 첫 인자로 받는다>
 set -uo pipefail
 umask 077
 
@@ -14,7 +16,11 @@ WORK="$SUPPORT/.update-request.processing"
 STATUS="$SUPPORT/update-status.json"
 LOCK="$SUPPORT/update.lock"
 LOG="$HOME/Library/Logs/Nook/update.log"
-CACHE="$HOME/.claude/plugins/cache"
+REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent.git}"
+INSTALLED_APP="${NOOK_UPDATE_APP:-/Applications/Nook.app}"
+FETCHED=""
+# 지금 하는 일(downloading · building · signing · installing). 앱이 읽어 보인다. 뒤의 둘은 받은 릴리즈의 build.sh · install.sh 가 쓴다.
+export NOOK_UPDATE_STAGE="$SUPPORT/update-stage"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 say() { echo "update.sh $(now): $*"; }
@@ -41,13 +47,14 @@ if ! mv -f "$TRIGGER" "$WORK" 2>/dev/null; then
 fi
 field() { plutil -extract "$1" raw -o - "$WORK" 2>/dev/null; }
 REQUEST="$(field requestedAt)"
-SOURCE="$(field source)"
+TAG="$(field tag)"
 VERSION="$(field version)"
 rm -f "$WORK"
 
 # 상태 파일에 그대로 옮기는 값은 모양을 확인한 것만 쓴다.
 [[ "$REQUEST" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || REQUEST=""
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || VERSION=""
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || TAG=""
 LOG_JSON="${LOG//\\/\\\\}"; LOG_JSON="${LOG_JSON//\"/\\\"}"
 FINISHED=0
 
@@ -67,47 +74,62 @@ finish() {  # finish <종료 코드> [사유]
 }
 on_exit() {
   [ "$FINISHED" = 1 ] || write_status failed "" interrupted
+  [ -z "$FETCHED" ] || rm -rf "${FETCHED:?}"
+  rm -f "$NOOK_UPDATE_STAGE"
   rm -rf "$LOCK"
 }
 trap on_exit EXIT
 trap 'exit 143' TERM INT HUP
 
 write_status running
-say "업데이트를 시작한다: 요청 ${REQUEST:-unknown} · 버전 ${VERSION:--} · 소스 $SOURCE"
+say "업데이트를 시작한다: 요청 ${REQUEST:-unknown} · 버전 ${VERSION:--} · 릴리즈 ${TAG:--}"
 
-if [ -z "$REQUEST" ] || [ -z "$VERSION" ] || [ -z "$SOURCE" ]; then
+if [ -z "$REQUEST" ] || [ -z "$VERSION" ] || [ -z "$TAG" ]; then
   say "요청의 모양이 다르다. 실행하지 않는다."
   finish 65 bad-request
   exit 65
 fi
 
-# 3. 소스 경로 검사. 앱의 PluginSource.isInside 와 같은 규칙이다: 심볼릭 링크를 푼 경로가 플러그인 캐시 아래여야 한다.
-#    앱이 쓴 경로는 이미 푼 경로라 다시 풀어도 같아야 한다. 다르면 그 사이에 링크가 끼어든 것이다.
-normalize() { local p; p="$(printf '%s' "$1" | tr -s /)"; printf '%s' "${p%/}"; }
-inside_cache() {  # inside_cache <푼 경로> <푼 캐시> → 캐시 아래면 0
-  local path root
-  path="$(normalize "$1")"; root="$(normalize "$2")"
-  case "$path" in /*) ;; *) return 1 ;; esac
-  [ -n "$root" ] || return 1
-  case "$root" in /*) ;; *) return 1 ;; esac
-  case "$path/" in */./*|*/../*) return 1 ;; esac
-  case "$path" in "$root"/?*) return 0 ;; *) return 1 ;; esac
+# 3. 릴리즈 소스를 받는다. 태그만 가리키고(같은 이름의 브랜치가 아님), 사람의 git 설정 · 훅 · 템플릿은 쓰지 않는다.
+#    git 이 받은 내용을 커밋 해시와 대조한다. 1분 동안 거의 오지 않으면 멈춘다.
+FETCHED="$(mktemp -d "${TMPDIR:-/tmp}/nook-update.XXXXXX")" || { finish 73 download-failed; exit 73; }
+fetch_release() {
+  local git=(env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+    git -C "$FETCHED/source" -c core.hooksPath=/dev/null -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+  mkdir "$FETCHED/source" && "${git[@]}" init --quiet --template= \
+    && "${git[@]}" fetch --quiet --depth 1 --no-tags "$REPOSITORY" "refs/tags/$TAG" \
+    && "${git[@]}" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
 }
-SOURCE_REAL="$(cd "$SOURCE" 2>/dev/null && pwd -P)"
-CACHE_REAL="$(cd "$CACHE" 2>/dev/null && pwd -P)"
-if [ -z "$SOURCE_REAL" ] || [ -z "$CACHE_REAL" ] || [ "$SOURCE_REAL" != "$(normalize "$SOURCE")" ] \
-  || ! inside_cache "$SOURCE_REAL" "$CACHE_REAL"; then
-  say "소스가 플러그인 캐시 아래가 아니다. 실행하지 않는다: $SOURCE"
-  finish 77 outside-plugin-cache
+echo downloading > "$NOOK_UPDATE_STAGE"
+if ! fetch_release; then
+  say "릴리즈를 받지 못했다: $TAG"
+  finish 69 download-failed
+  exit 69
+fi
+SOURCE="$FETCHED/source/apps/nook"
+
+# 4. 받은 소스의 버전이 요청과 같고 설치된 앱보다 높을 때만 설치한다. 낮은 릴리즈로 내려가 고친 결함이 되살아나지 않게 한다.
+higher() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0); exit 1 }'; }
+if [ "$(tr -d '[:space:]' < "$SOURCE/VERSION" 2>/dev/null)" != "$VERSION" ] || [ ! -f "$SOURCE/scripts/install.sh" ]; then
+  say "받은 릴리즈의 버전이 요청과 다르다. 설치하지 않는다: $TAG"
+  finish 65 version-mismatch
+  exit 65
+fi
+INSTALLED="$(plutil -extract CFBundleShortVersionString raw -o - "$INSTALLED_APP/Contents/Info.plist" 2>/dev/null)"
+if ! higher "$VERSION" "$INSTALLED"; then
+  say "설치된 버전(${INSTALLED:--})보다 높지 않다. 설치하지 않는다: $VERSION"
+  finish 77 not-newer
   exit 77
 fi
 
-# 4. 설치 명령. install.sh 는 이 작업 안이면(NOOK_UPDATE_JOB=1) 이 작업의 등록을 내리지 않는다.
-export NOOK_UPDATE_JOB=1
+# 5. 설치 명령. install.sh 는 빌드와 서명이 끝난 뒤에만 앱을 바꾸므로, 그 전에 실패하면 쓰던 앱이 그대로다.
+#    install.sh 는 이 작업 안이면(NOOK_UPDATE_JOB=1) 이 작업의 등록을 내리지 않는다. 컴파일 캐시도 받은 폴더 안에 새로 만든다.
+echo building > "$NOOK_UPDATE_STAGE"
+export NOOK_UPDATE_JOB=1 NOOK_SCRATCH="$FETCHED/build"
 if [ -n "${NOOK_UPDATE_INSTALL:-}" ]; then
-  "$NOOK_UPDATE_INSTALL" "$SOURCE_REAL"
+  "$NOOK_UPDATE_INSTALL" "$SOURCE"
 else
-  bash "$SOURCE_REAL/scripts/install.sh"
+  bash "$SOURCE/scripts/install.sh"
 fi
 code=$?
 finish "$code"

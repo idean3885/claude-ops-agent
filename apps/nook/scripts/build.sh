@@ -78,6 +78,7 @@ sign() {  # sign <앱 또는 실행 파일> [codesign 인자...]
   fi
 }
 
+report_stage signing
 # 3. 모듈. 안쪽 코드부터 서명하고, 서명을 마친 앱을 셸의 Resources 에 넣는다. 셸 서명이 그것까지 봉인한다.
 #    셸 안에서는 .app 이 아닌 이름으로 둔다. .app 이면 LaunchServices 가 설치하지 않은 모듈을 앱으로 등록한다.
 #    설치 자리는 Nook 번들 밖이다(modules.sh). 안에 둔 채 띄우면 화면 녹화 권한이 「Nook」으로 올라간다(실측 2026-12-16, macOS 26.5.1).

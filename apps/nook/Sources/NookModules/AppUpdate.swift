@@ -31,7 +31,7 @@ public struct AppVersion: Comparable, CustomStringConvertible {
     }
 }
 
-/// 팝오버 버전 줄이 업데이트 버튼이 되는 조건. 플러그인 설치본의 버전이 설치된 앱보다 높을 때만 있다.
+/// 홈에 업데이트 버튼이 보이는 조건. 공개된 최신 버전이 설치된 앱보다 높을 때만 있다.
 public struct AppUpdate: Equatable {
     public let installed: AppVersion
     public let available: AppVersion
@@ -41,20 +41,5 @@ public struct AppUpdate: Equatable {
               let available = available.flatMap(AppVersion.init),
               installed < available else { return nil }
         return AppUpdate(installed: installed, available: available)
-    }
-}
-
-/// 업데이트 명령을 실행해도 되는 앱 소스 자리. 심볼릭 링크를 푼 경로가 플러그인 캐시 아래여야 한다.
-public enum PluginSource {
-    public static func isInside(resolvedPath: String, cacheRoot: String) -> Bool {
-        let path = components(resolvedPath)
-        let root = components(cacheRoot)
-        guard resolvedPath.hasPrefix("/"), cacheRoot.hasPrefix("/"), !root.isEmpty,
-              !path.contains(".."), !path.contains(".") else { return false }
-        return path.count > root.count && Array(path.prefix(root.count)) == root
-    }
-
-    private static func components(_ path: String) -> [Substring] {
-        path.split(separator: "/")
     }
 }

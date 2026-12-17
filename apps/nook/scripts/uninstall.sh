@@ -31,7 +31,7 @@ is_nook() {
 OLD_HOME_APP="$HOME/Applications/Nook.app"
 VAULT_FILES=(vault.nook settings.json password-rules.json remaining-originals.json)
 # 앱 · 작업이 쓰는 파일. usage.log 는 이전 버전이 남긴 것이다.
-WORK_FILES=(source-path update.sh update.sh.new update-request .update-request.processing update-status.json update-notified
+WORK_FILES=(source-path update-stage update.sh update.sh.new update-request .update-request.processing update-status.json update-notified
   module-request .module-request.processing module-status.json migrate-secrets usage.log)
 BACKUP_FOLDER="$(plutil -extract backupFolderPath raw -o - "$SUPPORT/settings.json" 2>/dev/null || true)"
 [ -n "$BACKUP_FOLDER" ] || BACKUP_FOLDER="$HOME/Documents/Nook 백업"

@@ -2,12 +2,12 @@ import AppKit
 import NookModules
 import UserNotifications
 
-/// 업데이트 버튼의 진행 (#1470). 출처 대조 → 작업을 깨움 → 상태 파일을 읽음 → 결과를 한 번 알림. 화면에 보일 문구는 ShellModel 에 둔다.
-/// 앱은 설치 명령을 띄우지 않는다. launchd 가 띄운 작업이 설치 명령을 실행하고 이 앱을 새 앱으로 바꾼다.
+/// 업데이트 버튼의 진행 (#1470, #1525). 최신 릴리즈 확인 → 작업을 깨움 → 상태 파일을 읽음 → 결과를 한 번 알림. 화면에 보일 문구는 ShellModel 에 둔다.
+/// 앱은 설치 명령을 띄우지 않는다. launchd 가 띄운 작업이 받아서 설치하고 이 앱을 새 앱으로 바꾼다.
 final class UpdateFlow {
-    /// 대조 중 · 요청 뒤 결과가 나기 전에는 버튼을 다시 내지 않는다.
-    private enum State { case idle, verifying, requested }
-    private static let pollInterval: TimeInterval = 2
+    /// 확인 중 · 요청 뒤 결과가 나기 전에는 버튼을 다시 내지 않는다.
+    private enum State { case idle, checking, requested }
+    private static let pollInterval: TimeInterval = 1
 
     private let model: ShellModel
     private let watch = UpdateWatch()
@@ -17,8 +17,7 @@ final class UpdateFlow {
     private var timer: Timer?
     private var releaseTimer: Timer?
     private var isFetching = false
-    /// 명령을 복사했다는 문구는 팝오버를 다시 열면 지운다.
-    private var showsCopied = false
+    private var justUpdated = false
     private static let releaseInterval: TimeInterval = 60 * 60
     private enum Key {
         static let checkedAt = "updateCheckedAt"
@@ -38,12 +37,12 @@ final class UpdateFlow {
         let defaults = UserDefaults.standard
         guard !isFetching, ReleaseCheck.isDue(last: defaults.object(forKey: Key.checkedAt) as? Date, now: Date()) else { return }
         isFetching = true
-        AppUpdater.fetchLatest { [weak self] version in
+        AppUpdater.fetchLatest { [weak self] release in
             guard let self else { return }
             self.isFetching = false
-            guard let version else { return }
+            guard let release else { return }
             defaults.set(Date(), forKey: Key.checkedAt)
-            defaults.set(version.description, forKey: Key.latest)
+            defaults.set(release.version.description, forKey: Key.latest)
             self.offer()
             self.tellOnce()
         }
@@ -62,54 +61,51 @@ final class UpdateFlow {
 
     /// 팝오버를 열 때마다 본다.
     func check() {
-        if showsCopied {
-            showsCopied = false
-            model.updateNotice = nil
-        }
         offer()
         fetchIfDue()
     }
 
-    /// 플러그인 설치본이 더 높으면 바로 업데이트하는 버튼, 아니면 공개된 새 버전을 안내한다.
-    private func offer() {
-        model.available = state == .idle ? AppUpdater.check() : nil
-        model.newer = state == .idle && model.available == nil ? newer : nil
-        model.waitsForPlugin = AppUpdater.usesPlugin
-    }
-
-    /// 업데이트 명령을 복사한다. 붙여 넣어 실행하는 것은 사람이 한다.
-    func copyCommand() {
-        CommandClipboard.copyUpdateCommand(repository: AppUpdater.repository)
-        showsCopied = true
-        model.updateNotice = "명령을 복사했습니다. 터미널에 붙여 넣어 실행하세요"
-        ShellLog.result("update-command", code: "copied")
-    }
+    private func offer() { model.available = state == .idle ? newer : nil }
 
     func start() {
         guard state == .idle else { return }
-        state = .verifying
+        state = .checking
         model.available = nil
-        model.newer = nil
-        model.updateNotice = "릴리스와 출처를 대조하는 중"
-        AppUpdater.verifyAndRequest { [weak self] outcome in self?.finish(outcome) }
+        model.updateProgress = "새 버전을 확인하는 중"
+        model.updateNotice = nil
+        AppUpdater.request { [weak self] outcome in self?.finish(outcome) }
     }
 
     private func finish(_ outcome: AppUpdater.Outcome) {
         state = .idle
+        model.updateProgress = nil
         switch outcome {
         case .started(let request):
             state = .requested
             pendingRequest = request.id
-            model.updateNotice = "업데이트 요청함 \(Self.clockFormatter.string(from: request.requestedAt)) · 서명 확인이 한 번 뜹니다"
+            showProgress()
             startTimer()
-        case .sourceDiffers:
-            model.updateNotice = "출처가 릴리스와 달라 업데이트하지 않았습니다"
-        case .releaseUnverified:
-            model.updateNotice = "릴리스를 확인하지 못해 업데이트하지 않았습니다"
+        case .upToDate:
+            UserDefaults.standard.removeObject(forKey: Key.latest)
+            model.updateNotice = nil
+        case .releaseUnknown:
+            model.updateNotice = "새 버전을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 누르세요"
         case .requestFailed:
-            model.updateNotice = "요청을 쓰지 못해 업데이트하지 않았습니다"
+            model.updateNotice = "업데이트를 시작하지 못했습니다. 다시 누르세요"
         }
-        check()
+        offer()
+    }
+
+    /// 지금 하는 일을 보인다. 작업이 아직 적지 않았으면 첫 단계다.
+    private func showProgress() {
+        model.updateProgress = (watch.stage ?? .downloading).text
+        model.updateNotice = nil
+    }
+
+    /// 앱이 시작할 때 부른다. 방금 누른 업데이트로 다시 시작한 것이면 true 다. 부른 쪽이 홈을 열어 끝난 것을 보인다.
+    func resume() -> Bool {
+        poll()
+        return state == .requested || justUpdated
     }
 
     /// 시작할 때 한 번 읽고, 요청했거나 진행 중인 동안만 주기적으로 읽는다. 성공하면 설치 명령이 이 앱을 내리고 새 앱이 이어서 읽는다.
@@ -120,9 +116,8 @@ final class UpdateFlow {
             break
         case .running:
             state = .requested
-            model.updateNotice = "업데이트 중 · 서명 확인이 한 번 뜹니다"
+            showProgress()
             model.available = nil
-            model.newer = nil
             startTimer()
         case .finished(let status):
             if let pendingRequest, status.request != pendingRequest { break }
@@ -131,7 +126,8 @@ final class UpdateFlow {
                 pendingRequest = nil
                 timer?.invalidate()
                 timer = nil
-                check()
+                model.updateProgress = nil
+                offer()
             }
             if let toNotify { announce(toNotify) }
         }
@@ -141,13 +137,13 @@ final class UpdateFlow {
         let log = (status.log as NSString).abbreviatingWithTildeInPath
         if status.state == .succeeded {
             let version = "버전 \(status.version ?? AppUpdater.installedVersion ?? "-")"
+            justUpdated = true
             model.updateNotice = "업데이트를 마쳤습니다 · \(version)"
             notify(title: "Nook 업데이트를 마쳤습니다", body: version)
             ShellLog.result("update-result", code: "succeeded")
         } else {
-            let exitCode = status.exitCode.map { " · 종료 \($0)" } ?? ""
-            model.updateNotice = "업데이트하지 못했습니다 · 로그 \(log)"
-            notify(title: "Nook 업데이트 실패", body: "\(status.reason ?? "-")\(exitCode) · 로그 \(log)")
+            model.updateNotice = status.reasonText
+            notify(title: "Nook 을 업데이트하지 못했습니다", body: "\(status.reasonText) · 기록 \(log)")
             ShellLog.result("update-result", code: "failed")
         }
     }
@@ -168,10 +164,4 @@ final class UpdateFlow {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in self?.poll() }
     }
-
-    private static let clockFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
 }

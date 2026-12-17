@@ -112,11 +112,7 @@ fi
 #    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
 CLIP="$SOURCES/NookSecrets/SecretClipboard.swift"
 #    화면 캡처는 이미지만 쓴다(NookCaptureKit/CaptureOutput.swift 한 자리, setData 하나 · 읽기 없음, #1488). 금고를 쓰는 코드와 프로세스가 달라 비밀 값에 닿지 않는다.
-PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$|/NookShell/CommandClipboard.swift$' || true)"
-#    셸은 업데이트 명령만 쓴다(NookShell/CommandClipboard.swift 한 자리, 읽기 없음). 셸은 금고 코드를 싣지 않는다.
-SHELL_CLIP="$SOURCES/NookShell/CommandClipboard.swift"
-SHELL_CLIP_USES="$(grep -oE 'NSPasteboard\.general\.[A-Za-z]+\([^)]*\)?' "$SHELL_CLIP" 2>/dev/null | tr '\n' '|')"
-SHELL_CLIP_EXPECTED='NSPasteboard.general.clearContents()|NSPasteboard.general.setString(UpdateCommand.text(repository: repository)|'
+PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$' || true)"
 CAPTURE_CLIP="$SOURCES/NookCaptureKit/CaptureOutput.swift"
 CAPTURE_WRITES="$(grep -cE 'setData\(png, forType: \.png\)' "$CAPTURE_CLIP" 2>/dev/null || true)"
 CAPTURE_OTHER="$(grep -nE 'setString|writeObjects|string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CAPTURE_CLIP" 2>/dev/null || true)"
@@ -129,11 +125,10 @@ CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 
 EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|'
 if [ -z "$PASTEBOARD$CAPTURE_OTHER$CAPTURE_IMPORTS" ] && [ "$CAPTURE_WRITES" = "1" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
-  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ] \
-  && [ "$SHELL_CLIP_USES" = "$SHELL_CLIP_EXPECTED" ] && [ "$(grep -c NSPasteboard "$SHELL_CLIP")" = 2 ]; then
-  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 · 셸은 업데이트 명령만 쓰고 금고 코드와 떨어져 있음"
+  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
+  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 쓰고 금고 코드와 떨어져 있음"
 else
-  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES 셸=$SHELL_CLIP_USES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
+  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
 fi
 
 # 6. 버전 원천은 VERSION 하나다. X.Y.Z 형식이고, CHANGELOG 맨 위 항목과 빌드한 번들의 버전이 같다.
@@ -198,14 +193,12 @@ fi
 #     업데이트 실행기는 UpdateTrigger 로 요청을 쓴다. 프로세스 생성은 8 이 따로 본다.
 LAUNCH_PATTERN='withApplicationAt|openApplication|com\.apple\.Terminal|NSAppleScript|OSAScript|launchctl|open\(URL\(fileURLWithPath|(install|modules)\.sh|update\.(sh|command)|/scripts/'
 #     예외는 설치된 모듈을 여는 ModuleLauncher.swift 의 호출 한 줄이고 11b 가 본다. 모듈 설치 · 제거도 ModuleRequest 로 요청만 쓴다 (#1488).
-LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '/NookShell/ModuleLauncher\.swift:[0-9]+:.*openApplication\(at: NookPaths\.app\(module\)' | grep -vE '/NookModules/ReleaseCheck\.swift:[0-9]+:[[:space:]]*return "' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-#     업데이트 명령 문구(UpdateCommand)는 사람이 터미널에 붙여 넣는 글이다. 클립보드에 넣는 한 자리에서만 쓰는지 본다.
-COMMAND_USES="$(grep -rnE --include='*.swift' 'UpdateCommand\.text' "$SOURCES" | grep -vE '/NookShell/CommandClipboard\.swift:[0-9]+:[[:space:]]*NSPasteboard\.general\.setString\(' || true)"
-if [ -z "$LAUNCHES$COMMAND_USES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/NookShell/AppUpdater.swift" 2>/dev/null \
+LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '/NookShell/ModuleLauncher\.swift:[0-9]+:.*openApplication\(at: NookPaths\.app\(module\)' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+if [ -z "$LAUNCHES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/NookShell/AppUpdater.swift" 2>/dev/null \
   && grep -rqE --include='*.swift' '(^|[^A-Za-z])ModuleRequest\(' "$SOURCES/NookShell"; then
   ok "앱은 설치 명령 · 터미널을 띄우지 않고 업데이트 · 모듈 작업을 깨우기만 함"
 else
-  fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES$COMMAND_USES"
+  fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES"
 fi
 
 # 11b. 모듈은 각자 별도 앱이고 셸이 연다 (#1488). 번들 ID 가 다르고 Nook 번들 밖에서 떠야 화면 녹화 권한이 셸 · 금고 앱에 붙지 않는다.
@@ -231,51 +224,72 @@ else
   fail "모듈 앱 분리 · 여는 자리 · 신호 이름 · 앱 아이콘이 어긋난다: id=$CAPTURE_ID 아이콘 없음:${NO_ICON:- 없음}"; echo "$CAPTURE_API$NESTED_APPS$RAW_SIGNALS"
 fi
 
-# 12. 업데이트 작업 (#1470). install.sh 대신 가짜 명령(NOOK_UPDATE_INSTALL)으로 업데이트 스크립트를 실제로 돌린다.
-#     HOME 을 임시 폴더로 바꿔 실제 설정 폴더 · 플러그인 캐시를 건드리지 않는다.
-#     - 성공: 트리거를 지우고, 설치 명령이 도는 동안 상태가 running, 끝나면 succeeded 이고 소스 경로 · 작업 표시가 넘어간다
+# 12. 업데이트 작업 (#1470, #1525). 로컬에 만든 가짜 릴리즈 레포와 가짜 설치 명령으로 업데이트 스크립트를 실제로 돌린다.
+#     HOME 을 임시 폴더로 바꿔 실제 설정 폴더 · 설치된 앱을 건드리지 않는다.
+#     - 성공: 트리거를 지우고, 태그의 소스(같은 이름의 브랜치가 아님)로 설치하고, 도는 동안 running · 끝나면 succeeded, 받은 것을 지운다
 #     - 실패: 설치 명령의 종료 코드로 failed
-#     - 캐시 밖 경로: 설치 명령을 실행하지 않고 failed(outside-plugin-cache)
+#     - 설치하지 않음: 없는 태그(download-failed) · 요청과 다른 버전(version-mismatch) · 설치된 것보다 높지 않은 버전(not-newer) · 모양이 다른 태그(bad-request)
+#     - 사람의 git 설정(주소 바꾸기)을 쓰지 않는다
 #     - 트리거 없음(지운 변경으로 다시 뜸): 상태를 건드리지 않는다
-#     install.sh 의 작업 등록은 트리거를 보고(WatchPaths) 로그로 내보내며 RunAtLoad · KeepAlive 가 없고, 작업 안에서는 자기 등록을 내리지 않는다.
+#     받을 곳은 스크립트에 고정되어 있고, install.sh 의 작업 등록은 트리거를 보고(WatchPaths) 로그로 내보내며 RunAtLoad · KeepAlive 가 없고, 작업 안에서는 자기 등록을 내리지 않는다.
 UPDATE_SH="$PKG/scripts/update.sh"
 FAKE_HOME="$(cd "$DIST" && pwd -P)/home"
 SUPPORT_DIR="$FAKE_HOME/Library/Application Support/Nook"
-FAKE_SOURCE="$FAKE_HOME/.claude/plugins/cache/ops-agent/ops-agent/10.12.0/apps/nook"
-OUTSIDE_SOURCE="$FAKE_HOME/git-project/ops-agent/apps/nook"
-mkdir -p "$SUPPORT_DIR" "$FAKE_SOURCE/scripts" "$OUTSIDE_SOURCE/scripts"
+RELEASES="$FAKE_HOME/releases"; FAKE_APP="$FAKE_HOME/Nook.app"; FAKE_TMP="$FAKE_HOME/tmp"
+mkdir -p "$SUPPORT_DIR" "$RELEASES/apps/nook/scripts" "$FAKE_APP/Contents" "$FAKE_TMP"
+release_git() { env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$RELEASES" -c user.name=t -c user.email=t@example.com "$@"; }
+publish() {  # publish <앱 버전> <표시>
+  printf '%s\n' "$1" > "$RELEASES/apps/nook/VERSION"; echo "# $2" > "$RELEASES/apps/nook/scripts/install.sh"
+  release_git add -A; release_git commit --quiet -m "$2"
+}
+release_git init --quiet
+publish 0.11.0 old; release_git tag v10.11.0
+publish 0.12.0 release; release_git tag v10.12.0
+publish 0.12.0 branch; release_git branch v10.12.0; release_git branch trick
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.11.5</string></dict></plist>' > "$FAKE_APP/Contents/Info.plist"
+# 사람의 git 설정이 쓰이면 주소가 없는 자리로 바뀌어 받기가 실패한다.
+printf '[url "file:///nowhere/"]\n\tinsteadOf = file://\n' > "$FAKE_HOME/.gitconfig"
 FAKE_OK="$DIST/fake-install-ok"; FAKE_FAIL="$DIST/fake-install-fail"; SEEN="$DIST/fake-install-seen"
 cat > "$FAKE_OK" <<FAKE
 #!/usr/bin/env bash
-{ echo "source=\$1"; echo "job=\${NOOK_UPDATE_JOB:-}"; [ -e "$SUPPORT_DIR/update-request" ] && echo trigger=present || echo trigger=absent
+{ echo "source=\$(cat "\$1/scripts/install.sh")"; echo "job=\${NOOK_UPDATE_JOB:-}"; echo "stage=\$(cat "\$NOOK_UPDATE_STAGE")"; [ -e "$SUPPORT_DIR/update-request" ] && echo trigger=present || echo trigger=absent
   cat "$SUPPORT_DIR/update-status.json"; } > "$SEEN"
 exit 0
 FAKE
 printf '#!/usr/bin/env bash\necho ran > "%s"\nexit 3\n' "$SEEN" > "$FAKE_FAIL"
 chmod +x "$FAKE_OK" "$FAKE_FAIL"
-request() {  # request <소스>
-  printf '{"requestedAt":"2027-01-15T08:00:00Z","source":"%s","version":"0.12.0"}' "$1" > "$SUPPORT_DIR/update-request"
+request() {  # request <태그> <버전>
+  printf '{"requestedAt":"2027-01-15T08:00:00Z","tag":"%s","version":"%s"}' "$1" "$2" > "$SUPPORT_DIR/update-request"
 }
 run_update() {  # run_update <가짜 설치 명령>
   rm -f "$SEEN"
-  HOME="$FAKE_HOME" NOOK_UPDATE_INSTALL="$1" bash "$UPDATE_SH" >>"$DIST/update.out" 2>&1
+  HOME="$FAKE_HOME" TMPDIR="$FAKE_TMP" NOOK_UPDATE_REPOSITORY="file://$RELEASES" NOOK_UPDATE_APP="$FAKE_APP" NOOK_UPDATE_INSTALL="$1" \
+    bash "$UPDATE_SH" >>"$DIST/update.out" 2>&1
 }
 status_has() { grep -q "$1" "$SUPPORT_DIR/update-status.json" 2>/dev/null; }
+not_installed() { [ ! -e "$SEEN" ] && status_has '"state":"failed"' && status_has "\"reason\":\"$1\""; }
 UPDATE_FAILS=""
-request "$FAKE_SOURCE"; run_update "$FAKE_OK"
-grep -qx "source=$FAKE_SOURCE" "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:소스"
+request v10.12.0 0.12.0; run_update "$FAKE_OK"
+grep -qx 'source=# release' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:태그소스"
 grep -qx 'job=1' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:작업표시"
+grep -qx 'stage=building' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:단계"
+{ grep -q '^report_stage signing$' "$PKG/scripts/build.sh" && grep -q '^report_stage installing$' "$PKG/scripts/install.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 단계:서명·설치"
 grep -qx 'trigger=absent' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:트리거남음"
 grep -q '"state":"running"' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS 성공:running없음"
 { status_has '"state":"succeeded"' && status_has '"request":"2027-01-15T08:00:00Z"' && status_has '"exitCode":0' \
   && status_has "\"log\":\"$FAKE_HOME/Library/Logs/Nook/update.log\""; } || UPDATE_FAILS="$UPDATE_FAILS 성공:상태"
-[ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] || UPDATE_FAILS="$UPDATE_FAILS 성공:뒷정리"
-request "$FAKE_SOURCE"; run_update "$FAKE_FAIL"
+request v10.12.0 0.12.0; run_update "$FAKE_FAIL"
 { status_has '"state":"failed"' && status_has '"exitCode":3' && status_has '"reason":"install-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 실패:상태"
-request "$OUTSIDE_SOURCE"; run_update "$FAKE_OK"
-{ [ ! -e "$SEEN" ] && status_has '"reason":"outside-plugin-cache"'; } || UPDATE_FAILS="$UPDATE_FAILS 캐시밖"
+request v10.13.0 0.13.0; run_update "$FAKE_OK"; not_installed download-failed || UPDATE_FAILS="$UPDATE_FAILS 없는태그"
+request v10.12.0 0.13.0; run_update "$FAKE_OK"; not_installed version-mismatch || UPDATE_FAILS="$UPDATE_FAILS 다른버전"
+request v10.11.0 0.11.0; run_update "$FAKE_OK"; not_installed not-newer || UPDATE_FAILS="$UPDATE_FAILS 낮은버전"
+for tag in trick main '--upload-pack=x' 'v10.12.0/../x' ''; do
+  request "$tag" 0.12.0; run_update "$FAKE_OK"; not_installed bad-request || UPDATE_FAILS="$UPDATE_FAILS 태그모양:$tag"
+done
+{ [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"
+grep -qF 'REPOSITORY="${NOOK_UPDATE_REPOSITORY:-https://github.com/idean3885/claude-ops-agent.git}"' "$UPDATE_SH" || UPDATE_FAILS="$UPDATE_FAILS 받을곳"
 INSTALL_SH="$PKG/scripts/install.sh"
 UPDATE_PLIST_BODY="$(sed -n '/<<UPDATE_PLIST$/,/^UPDATE_PLIST$/p' "$INSTALL_SH")"
 for key in WatchPaths '$UPDATE_TRIGGER' LimitLoadToSessionType StandardOutPath StandardErrorPath '$UPDATE_SCRIPT'; do
@@ -284,7 +298,7 @@ done
 grep -qE 'RunAtLoad|KeepAlive' <<<"$UPDATE_PLIST_BODY" && UPDATE_FAILS="$UPDATE_FAILS 등록:RunAtLoad·KeepAlive"
 grep -q 'if \[ "${NOOK_UPDATE_JOB:-}" = 1 \]; then' "$INSTALL_SH" || UPDATE_FAILS="$UPDATE_FAILS 등록:작업안분기"
 if [ -z "$UPDATE_FAILS" ]; then
-  ok "업데이트 작업: 트리거 지움 · running → succeeded/failed · 캐시 밖 거부 · 재발화 무시 · 등록 모양"
+  ok "업데이트 작업: 공개 릴리즈의 태그만 받아 더 높은 버전만 설치 · running → succeeded/failed · 받은 것 지움 · 재발화 무시 · 등록 모양"
 else
   fail "업데이트 작업:$UPDATE_FAILS"; tail -5 "$DIST/update.out" 2>/dev/null
 fi
