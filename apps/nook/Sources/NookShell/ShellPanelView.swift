@@ -15,6 +15,10 @@ final class ShellModel: ObservableObject {
     @Published var confirming: Module?
     /// 플러그인 설치본이 더 높을 때만 있다. 있으면 업데이트 버튼이 보인다.
     @Published var available: AppUpdate?
+    /// 공개된 새 버전. 플러그인 설치본으로 바로 업데이트할 수 있으면 비어 있다.
+    @Published var newer: AppUpdate?
+    /// 플러그인 설치본으로 설치했는데 플러그인이 아직 이전 버전이다.
+    @Published var waitsForPlugin = false
     /// 업데이트 버튼을 누른 뒤의 진행 · 결과. 있으면 버전 자리에 보인다.
     @Published var updateNotice: String?
 }
@@ -31,6 +35,7 @@ struct ShellActions {
     let install: (Module) -> Void
     let remove: (Module) -> Void
     let update: () -> Void
+    let copyUpdateCommand: () -> Void
     let quit: () -> Void
 }
 
@@ -87,6 +92,16 @@ struct ShellPanelView: View {
             if let update = model.available {
                 Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
                     .buttonKind(.secondary)
+            } else if let newer = model.newer {
+                if model.waitsForPlugin {
+                    Text("새 버전 \(newer.available.description) · ops-agent 플러그인을 업데이트하면 버튼이 보입니다")
+                        .textStyle(.fine)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Button("새 버전 \(newer.available.description) 업데이트 명령 복사", action: actions.copyUpdateCommand)
+                        .buttonKind(.secondary)
+                        .help("새 버전을 받아 다시 설치하는 명령입니다. 터미널에 붙여 넣어 실행하세요")
+                }
             }
             Spacer()
             Button("종료", action: actions.quit)

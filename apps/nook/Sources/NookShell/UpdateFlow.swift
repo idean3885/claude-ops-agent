@@ -15,18 +15,81 @@ final class UpdateFlow {
     /// 이 앱이 쓴 요청의 이름(요청 시각). 상태 파일이 아직 이전 요청을 가리키면 작업이 시작되기 전이다.
     private var pendingRequest: String?
     private var timer: Timer?
+    private var releaseTimer: Timer?
+    private var isFetching = false
+    /// 명령을 복사했다는 문구는 팝오버를 다시 열면 지운다.
+    private var showsCopied = false
+    private static let releaseInterval: TimeInterval = 60 * 60
+    private enum Key {
+        static let checkedAt = "updateCheckedAt"
+        static let latest = "updateLatest"
+        static let notified = "updateNotified"
+    }
 
     init(model: ShellModel) { self.model = model }
 
-    /// 팝오버를 열 때마다 본다. 새 버전은 플러그인이 업데이트될 때 생긴다.
+    /// 공개된 최신 버전을 하루에 한 번 본다. 앱은 오래 켜져 있으므로 한 시간마다 때가 됐는지 확인한다. 실패하면 다음 시간에 다시 본다.
+    func watchReleases() {
+        releaseTimer = Timer.scheduledTimer(withTimeInterval: Self.releaseInterval, repeats: true) { [weak self] _ in self?.fetchIfDue() }
+        fetchIfDue()
+    }
+
+    private func fetchIfDue() {
+        let defaults = UserDefaults.standard
+        guard !isFetching, ReleaseCheck.isDue(last: defaults.object(forKey: Key.checkedAt) as? Date, now: Date()) else { return }
+        isFetching = true
+        AppUpdater.fetchLatest { [weak self] version in
+            guard let self else { return }
+            self.isFetching = false
+            guard let version else { return }
+            defaults.set(Date(), forKey: Key.checkedAt)
+            defaults.set(version.description, forKey: Key.latest)
+            self.offer()
+            self.tellOnce()
+        }
+    }
+
+    private var newer: AppUpdate? {
+        AppUpdate.offer(installed: AppUpdater.installedVersion, available: UserDefaults.standard.string(forKey: Key.latest))
+    }
+
+    /// 버전마다 한 번만 알린다. 그 뒤로는 홈의 버튼으로만 보인다.
+    private func tellOnce() {
+        guard let newer, UserDefaults.standard.string(forKey: Key.notified) != newer.available.description else { return }
+        UserDefaults.standard.set(newer.available.description, forKey: Key.notified)
+        notify(title: "Nook 새 버전 \(newer.available.description)", body: "상단 바의 Nook › 홈에서 업데이트하세요")
+    }
+
+    /// 팝오버를 열 때마다 본다.
     func check() {
+        if showsCopied {
+            showsCopied = false
+            model.updateNotice = nil
+        }
+        offer()
+        fetchIfDue()
+    }
+
+    /// 플러그인 설치본이 더 높으면 바로 업데이트하는 버튼, 아니면 공개된 새 버전을 안내한다.
+    private func offer() {
         model.available = state == .idle ? AppUpdater.check() : nil
+        model.newer = state == .idle && model.available == nil ? newer : nil
+        model.waitsForPlugin = AppUpdater.usesPlugin
+    }
+
+    /// 업데이트 명령을 복사한다. 붙여 넣어 실행하는 것은 사람이 한다.
+    func copyCommand() {
+        CommandClipboard.copyUpdateCommand(repository: AppUpdater.repository)
+        showsCopied = true
+        model.updateNotice = "명령을 복사했습니다. 터미널에 붙여 넣어 실행하세요"
+        ShellLog.result("update-command", code: "copied")
     }
 
     func start() {
         guard state == .idle else { return }
         state = .verifying
         model.available = nil
+        model.newer = nil
         model.updateNotice = "릴리스와 출처를 대조하는 중"
         AppUpdater.verifyAndRequest { [weak self] outcome in self?.finish(outcome) }
     }
@@ -59,6 +122,7 @@ final class UpdateFlow {
             state = .requested
             model.updateNotice = "업데이트 중 · 서명 확인이 한 번 뜹니다"
             model.available = nil
+            model.newer = nil
             startTimer()
         case .finished(let status):
             if let pendingRequest, status.request != pendingRequest { break }

@@ -3,29 +3,20 @@ import XCTest
 @testable import NookCore
 
 /// 단축키 입력 · 조회 화면 복사 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
-/// 단축키는 관리 윈도우를 열고 앞 앱을 기억한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
+/// 관리 윈도우를 단축키 · 탭 · Finder 중 어디로 열든 바로 전에 쓰던 앱에 입력한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
 /// 실패 메시지에 값을 싣지 않는다: 값은 비교 대상에 넣지 않는다.
 final class ItemInputTests: XCTestCase {
     private let clock = TestClock()
     private let own = AppIdentity(pid: 100, bundleID: "io.github.idean3885.nook")
     private let browser = AppIdentity(pid: 200, bundleID: "com.example.browser")
-    private let shell = NookPaths.shellBundleID
+    private let nook = Set(Module.all.map(\.bundleID) + [NookPaths.shellBundleID])
 
     // MARK: 「입력」 버튼
 
-    // 상황: 입력란에 커서를 둔 채 단축키로 관리 윈도우를 열었다.
-    // 기대: 입력 순서가 있는 항목 줄의 「입력」을 누를 수 있다. 누를 수 없으면 단축키 한 번으로 입력하는 흐름이 끊긴다.
-    func test_단축키로_연_관리_윈도우에서는_입력을_누를_수_있다() throws {
-        let item = try webItem().item
-        XCTAssertEqual(InputButton.of(item, hasTarget: true), .enabled)
-    }
-
-    // 상황: 상단 바 아이콘 · Finder 로 관리 윈도우를 열어 입력할 앱을 모른다.
-    // 기대: 「입력」은 보이되 꺼져 있고, 단축키로 열면 누를 수 있다고 알린다. 켜져 있으면 어느 앱에 칠지 모르는 채 값이 나간다.
-    func test_입력할_앱을_모르면_입력은_꺼지고_사유를_알린다() throws {
-        let button = InputButton.of(try webItem().item, hasTarget: false)
-        XCTAssertEqual(button, .disabled)
-        XCTAssertTrue(button.help(hotKey: "⌃⌥⌘L").contains("⌃⌥⌘L 로 이 윈도우를 열면"))
+    // 상황: 관리 윈도우를 단축키 · 탭 · Finder 중 하나로 열었다.
+    // 기대: 입력 순서가 있는 항목 줄의 「입력」은 늘 누를 수 있다. 여는 방법에 따라 꺼지면 사람은 왜 꺼졌는지 모른다.
+    func test_관리_윈도우를_어디서_열든_입력을_누를_수_있다() throws {
+        XCTAssertEqual(InputButton.of(try webItem().item), .enabled)
     }
 
     // 상황: 항목을 지워 「삭제 예정」으로 둔 채 목록에 남아 있다.
@@ -35,7 +26,7 @@ final class ItemInputTests: XCTestCase {
         var contents = try vaultContents(draft)
         contents.delete(id: draft.item.id, at: clock.now)
         let deleted = try XCTUnwrap(contents.item(id: draft.item.id))
-        XCTAssertEqual(InputButton.of(deleted, hasTarget: true), .hidden)
+        XCTAssertEqual(InputButton.of(deleted), .hidden)
     }
 
     // 상황: PEM 같은 파일 키만 담은 항목이 목록에 있다.
@@ -45,7 +36,7 @@ final class ItemInputTests: XCTestCase {
         draft.addFile("키1", contents: dummyKeyFile(), fileName: "server.pem")
         let contents = try vaultContents(draft)
         let item = try XCTUnwrap(contents.item(id: draft.item.id))
-        XCTAssertEqual(InputButton.of(item, hasTarget: true), .hidden)
+        XCTAssertEqual(InputButton.of(item), .hidden)
     }
 
     // 상황: 입력 순서에 Tab · Enter 만 남은 항목이 있다(필드를 지워 순서에서 빠졌다).
@@ -53,38 +44,33 @@ final class ItemInputTests: XCTestCase {
     func test_입력_순서에_필드가_없으면_입력이_없다() throws {
         var draft = ItemDraft(item: VaultItem(environment: "", name: "빈 순서", destination: .none, fields: [], inputOrder: [.tab, .enter]))
         draft.addText("메모", "dummy-note", isSecret: false)
-        XCTAssertEqual(InputButton.of(draft.item, hasTarget: true), .hidden)
+        XCTAssertEqual(InputButton.of(draft.item), .hidden)
     }
 
     // 상황: 같은 항목 목록을 팝오버와 관리 윈도우가 함께 그린다.
-    // 기대: 「입력」은 관리 윈도우 목록에만 있다. 팝오버는 아이콘으로 연 것이라 입력할 앱이 없다.
+    // 기대: 「입력」은 관리 윈도우 목록에만 있다. 팝오버 목록은 항목을 여는 자리다.
     func test_입력은_관리_윈도우_목록에만_둔다() throws {
         let item = try webItem().item
         XCTAssertEqual(ItemListRow.rows([item], at: clock.now).map(\.input), [.hidden])
-        XCTAssertEqual(ItemListRow.rows([item], at: clock.now, inputTarget: true).map(\.input), [.enabled])
-        XCTAssertEqual(ItemListRow.rows([item], at: clock.now, inputTarget: false).map(\.input), [.disabled])
+        XCTAssertEqual(ItemListRow.rows([item], at: clock.now, showsInput: true).map(\.input), [.enabled])
     }
 
-    // MARK: 단축키 때 앞 앱 기억
+    // MARK: 바로 전에 쓰던 앱 기억
 
-    // 상황: 다른 앱의 입력란에 커서를 둔 채 단축키를 누른다.
+    // 상황: 다른 앱이 앞으로 온다.
     // 기대: 그 앱을 입력할 앱으로 기억한다. 「입력」이 칠 곳이 그 앱이다.
-    func test_단축키를_누를_때_앞에_있던_다른_앱을_기억한다() {
-        XCTAssertEqual(InputTarget.decide(front: browser, own: own, shellBundleID: shell), .remember)
+    func test_앞에_온_다른_앱을_기억한다() {
+        XCTAssertTrue(InputTarget.remembers(browser, own: own, nookBundleIDs: nook))
+        XCTAssertTrue(InputTarget.remembers(AppIdentity(pid: 201, bundleID: nil), own: own, nookBundleIDs: nook))
     }
 
-    // 상황: 관리 윈도우가 이미 앞에 있는데 단축키를 다시 누른다.
-    // 기대: 앞서 기억한 앱을 그대로 둔다. 자신을 기억하면 「입력」이 Nook 의 입력란에 값을 치고, 지우면 입력하려던 사람이 처음부터 다시 해야 한다.
-    func test_관리_윈도우가_앞이면_기억한_앱을_그대로_둔다() {
-        XCTAssertEqual(InputTarget.decide(front: own, own: own, shellBundleID: shell), .keep)
-        XCTAssertEqual(InputTarget.decide(front: AppIdentity(pid: 101, bundleID: own.bundleID), own: own, shellBundleID: shell), .keep)
-    }
-
-    // 상황: 셸의 팝오버에서 「관리 열기」를 눌러 셸이 앞에 있다.
-    // 기대: 셸을 입력할 앱으로 기억하지 않는다. 아이콘으로 연 것과 같아 「입력」이 꺼진다.
-    func test_셸이_앞이면_기억하지_않는다() {
-        XCTAssertEqual(InputTarget.decide(front: AppIdentity(pid: 300, bundleID: shell), own: own, shellBundleID: shell), .forget)
-        XCTAssertEqual(InputTarget.decide(front: nil, own: own, shellBundleID: shell), .forget)
+    // 상황: 브라우저를 쓰다가 상단 바의 탭 · 관리 윈도우 · 화면 캡처를 연다.
+    // 기대: Nook 의 앱은 기억하지 않아 브라우저가 그대로 남는다. 기억하면 「입력」이 Nook 의 입력란에 값을 친다.
+    func test_Nook_의_앱이_앞에_와도_그_전에_쓰던_앱을_지킨다() {
+        XCTAssertEqual(nook.count, Module.all.count + 1)
+        for id in nook { XCTAssertFalse(InputTarget.remembers(AppIdentity(pid: 300, bundleID: id), own: own, nookBundleIDs: nook), id) }
+        XCTAssertFalse(InputTarget.remembers(own, own: own, nookBundleIDs: nook))
+        XCTAssertFalse(InputTarget.remembers(nil, own: own, nookBundleIDs: nook))
     }
 
     // MARK: 「입력」 뒤 앞 앱 대조
@@ -93,7 +79,7 @@ final class ItemInputTests: XCTestCase {
     // 기대: 타이핑한다.
     func test_기억한_앱이_그대로_앞이면_타이핑한다() {
         XCTAssertEqual(InputDecision.decide(remembered: browser, current: browser, own: own), .type)
-        XCTAssertNil(InputDecision.type.notice(hotKey: "⌃⌥⌘L"))
+        XCTAssertNil(InputDecision.type.notice())
     }
 
     // 상황: Nook 윈도우가 내려간 뒤 메신저가 앞에 있다.
@@ -102,16 +88,20 @@ final class ItemInputTests: XCTestCase {
         let messenger = AppIdentity(pid: 300, bundleID: "com.example.messenger")
         let decision = InputDecision.decide(remembered: browser, current: messenger, own: own)
         XCTAssertEqual(decision, .frontAppChanged)
-        XCTAssertEqual(decision.notice(hotKey: "⌃⌥⌘L")?.title, "입력하지 않았습니다.")
+        XCTAssertEqual(decision.notice()?.title, "입력하지 않았습니다.")
         XCTAssertEqual(InputDecision.decide(remembered: browser, current: own, own: own), .frontAppChanged)
     }
 
     // 상황: 입력할 앱을 기억하지 않은 채 「입력」에 닿았다.
-    // 기대: 타이핑하지 않고 단축키부터 다시 하라고 알린다.
-    func test_기억한_앱이_없으면_입력하지_않고_알린다() {
+    // 기대: 타이핑하지 않고, 입력란에 커서를 둔 뒤 「입력」만 다시 누르라고 알린다. 윈도우를 다시 열 필요는 없다.
+    func test_기억한_앱이_없으면_입력하지_않고_알린다() throws {
         let decision = InputDecision.decide(remembered: nil, current: browser, own: own)
         XCTAssertEqual(decision, .noTarget)
-        XCTAssertTrue(decision.notice(hotKey: "⌃⌥⌘L")?.detail.contains("⌃⌥⌘L 부터") == true)
+        XCTAssertTrue(decision.notice()?.detail.contains("커서를 둔 뒤 「입력」을 다시") == true)
+        for stopped in [InputDecision.noTarget, .frontAppChanged, .focusStuck] {
+            XCTAssertFalse(try XCTUnwrap(stopped.notice()).detail.contains("단축키"))
+            XCTAssertFalse(try XCTUnwrap(stopped.notice()).detail.contains("⌃⌥⌘L"))
+        }
     }
 
     // MARK: 조회 화면 복사

@@ -112,7 +112,11 @@ fi
 #    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
 CLIP="$SOURCES/NookSecrets/SecretClipboard.swift"
 #    화면 캡처는 이미지만 쓴다(NookCaptureKit/CaptureOutput.swift 한 자리, setData 하나 · 읽기 없음, #1488). 금고를 쓰는 코드와 프로세스가 달라 비밀 값에 닿지 않는다.
-PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$' || true)"
+PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$|/NookShell/CommandClipboard.swift$' || true)"
+#    셸은 업데이트 명령만 쓴다(NookShell/CommandClipboard.swift 한 자리, 읽기 없음). 셸은 금고 코드를 싣지 않는다.
+SHELL_CLIP="$SOURCES/NookShell/CommandClipboard.swift"
+SHELL_CLIP_USES="$(grep -oE 'NSPasteboard\.general\.[A-Za-z]+\([^)]*\)?' "$SHELL_CLIP" 2>/dev/null | tr '\n' '|')"
+SHELL_CLIP_EXPECTED='NSPasteboard.general.clearContents()|NSPasteboard.general.setString(UpdateCommand.text(repository: repository)|'
 CAPTURE_CLIP="$SOURCES/NookCaptureKit/CaptureOutput.swift"
 CAPTURE_WRITES="$(grep -cE 'setData\(png, forType: \.png\)' "$CAPTURE_CLIP" 2>/dev/null || true)"
 CAPTURE_OTHER="$(grep -nE 'setString|writeObjects|string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CAPTURE_CLIP" 2>/dev/null || true)"
@@ -125,10 +129,11 @@ CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 
 EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|'
 if [ -z "$PASTEBOARD$CAPTURE_OTHER$CAPTURE_IMPORTS" ] && [ "$CAPTURE_WRITES" = "1" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
-  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
-  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 쓰고 금고 코드와 떨어져 있음"
+  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ] \
+  && [ "$SHELL_CLIP_USES" = "$SHELL_CLIP_EXPECTED" ] && [ "$(grep -c NSPasteboard "$SHELL_CLIP")" = 2 ]; then
+  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 · 셸은 업데이트 명령만 쓰고 금고 코드와 떨어져 있음"
 else
-  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
+  fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES 셸=$SHELL_CLIP_USES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
 fi
 
 # 6. 버전 원천은 VERSION 하나다. X.Y.Z 형식이고, CHANGELOG 맨 위 항목과 빌드한 번들의 버전이 같다.
@@ -193,12 +198,14 @@ fi
 #     업데이트 실행기는 UpdateTrigger 로 요청을 쓴다. 프로세스 생성은 8 이 따로 본다.
 LAUNCH_PATTERN='withApplicationAt|openApplication|com\.apple\.Terminal|NSAppleScript|OSAScript|launchctl|open\(URL\(fileURLWithPath|(install|modules)\.sh|update\.(sh|command)|/scripts/'
 #     예외는 설치된 모듈을 여는 ModuleLauncher.swift 의 호출 한 줄이고 11b 가 본다. 모듈 설치 · 제거도 ModuleRequest 로 요청만 쓴다 (#1488).
-LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '/NookShell/ModuleLauncher\.swift:[0-9]+:.*openApplication\(at: NookPaths\.app\(module\)' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-if [ -z "$LAUNCHES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/NookShell/AppUpdater.swift" 2>/dev/null \
+LAUNCHES="$(grep -rnE --include='*.swift' "$LAUNCH_PATTERN" "$SOURCES" | grep -vE '/NookShell/ModuleLauncher\.swift:[0-9]+:.*openApplication\(at: NookPaths\.app\(module\)' | grep -vE '/NookModules/ReleaseCheck\.swift:[0-9]+:[[:space:]]*return "' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+#     업데이트 명령 문구(UpdateCommand)는 사람이 터미널에 붙여 넣는 글이다. 클립보드에 넣는 한 자리에서만 쓰는지 본다.
+COMMAND_USES="$(grep -rnE --include='*.swift' 'UpdateCommand\.text' "$SOURCES" | grep -vE '/NookShell/CommandClipboard\.swift:[0-9]+:[[:space:]]*NSPasteboard\.general\.setString\(' || true)"
+if [ -z "$LAUNCHES$COMMAND_USES" ] && grep -q 'UpdateTrigger()\.submit(' "$SOURCES/NookShell/AppUpdater.swift" 2>/dev/null \
   && grep -rqE --include='*.swift' '(^|[^A-Za-z])ModuleRequest\(' "$SOURCES/NookShell"; then
   ok "앱은 설치 명령 · 터미널을 띄우지 않고 업데이트 · 모듈 작업을 깨우기만 함"
 else
-  fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES"
+  fail "앱 소스에 설치 명령 · 터미널 실행이 있거나 트리거 쓰기가 없다:"; echo "$LAUNCHES$COMMAND_USES"
 fi
 
 # 11b. 모듈은 각자 별도 앱이고 셸이 연다 (#1488). 번들 ID 가 다르고 Nook 번들 밖에서 떠야 화면 녹화 권한이 셸 · 금고 앱에 붙지 않는다.
@@ -432,11 +439,38 @@ CLOSE_BODY="$(awk '/private func closeAfterPurpose\(/{f=1} f{print} f&&/^    }/{
 if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && printf '%s' "$COPY_BODY" | grep -q 'closeAfterPurpose()' \
   && grep -q 'onTyped?()' "$SOURCES/NookSecrets/TypingController.swift" 2>/dev/null \
   && printf '%s' "$CLOSE_BODY" | grep -q 'itemViewWindow?.dismiss()' \
-  && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()' \
-  && printf '%s' "$CLOSE_BODY" | grep -q 'typing.forget()'; then
+  && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()'; then
   ok "입력 · 복사를 마치면 조회 화면과 관리 윈도우를 닫는다"
 else
   fail "입력 · 복사 뒤 윈도우를 닫지 않는다"
+fi
+
+# 19b. 다시 쓰는 윈도우는 쓰고 있는 화면에 뜬다. 옮기지 않으면 지난번 화면에 그대로 떠서 열리지 않은 것으로 보인다.
+#      자리 계산(WindowFit.origin)은 단위 테스트가 보고, 여기서는 윈도우마다 그 계산을 거치는지 본다.
+UNPLACED="$(grep -lE 'NSWindowController' "$SOURCES"/NookSecrets/*.swift | while read -r W; do grep -q 'moveToFocusedScreen(' "$W" || echo "$W"; done)"
+if [ -z "$UNPLACED" ] && grep -q 'WindowFit.origin(' "$SOURCES/NookSecrets/FocusedScreen.swift" 2>/dev/null; then
+  ok "Secrets 의 윈도우는 모두 쓰고 있는 화면에 뜬다"
+else
+  fail "쓰고 있는 화면으로 옮기지 않는 윈도우: $UNPLACED"
+fi
+
+# 19c. 앱 버전은 쌓아 두었다가 릴리즈할 때 한 번만 오른다. PR 마다 올리면 로컬 설치본과 릴리즈의 번호가 같아져 새 버전이 안내되지 않는다.
+BUMP_LAB="$(mktemp -d)"
+printf '0.2.3\n' > "$BUMP_LAB/VERSION"; printf '# 변경 기록\n\n## 0.2.3 (2026-01-01)\n\n- 이전\n' > "$BUMP_LAB/CHANGELOG.md"
+bump() { NOOK_BUMP_DIR="$BUMP_LAB" bash "$PKG/scripts/bump.sh" "$@"; }
+BUMP_FAILS=""
+[ -z "$(bump next)$(bump release)" ] || BUMP_FAILS="$BUMP_FAILS 빈릴리즈"
+bump add minor "추가" >/dev/null; bump add patch "고침" >/dev/null
+[ "$(cat "$BUMP_LAB/VERSION")" = 0.2.3 ] || BUMP_FAILS="$BUMP_FAILS 쌓을때올림"
+[ "$(bump next)" = 0.3.0 ] && [ "$(bump release)" = 0.3.0 ] && [ "$(cat "$BUMP_LAB/VERSION")" = 0.3.0 ] || BUMP_FAILS="$BUMP_FAILS 릴리즈번호"
+[ "$(grep -c '^- ' "$BUMP_LAB/CHANGELOG.md")" = 3 ] && ! grep -qE 'Unreleased|\[minor\]' "$BUMP_LAB/CHANGELOG.md" || BUMP_FAILS="$BUMP_FAILS 변경기록"
+[ -z "$(bump release)" ] && [ "$(cat "$BUMP_LAB/VERSION")" = 0.3.0 ] || BUMP_FAILS="$BUMP_FAILS 두번올림"
+grep -q 'apps/nook/scripts/bump.sh release' "$PKG/../../.github/workflows/release.yml" || BUMP_FAILS="$BUMP_FAILS 워크플로"
+rm -rf "$BUMP_LAB"
+if [ -z "$BUMP_FAILS" ]; then
+  ok "앱 버전은 쌓을 때 그대로이고 릴리즈할 때 한 번만 오른다"
+else
+  fail "앱 버전 올리기:$BUMP_FAILS"
 fi
 
 # 20. 하위 진입(수정 · 참조 추가)은 같은 항목끼리 함께 열지 않고, 저장 없이 닫으면 연 조회 화면으로 돌아간다 (#1507 유저 플로우 3 · 4).

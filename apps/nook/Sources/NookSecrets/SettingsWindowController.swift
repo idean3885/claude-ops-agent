@@ -3,33 +3,27 @@ import NookCore
 import NookUI
 import SwiftUI
 
-// 설정 화면 (#1485). 한 윈도우에 금고 · 백업 · 에이전트 · 어댑터 섹션을 둔다.
+// 관리 윈도우 (#1485). 첫 화면은 잠금 상태와 항목 목록이고, 자주 쓰지 않는 것은 톱니바퀴 안의 설정 화면에 섹션으로 둔다.
 // 뒤에 다른 앱의 설정 페이지로 옮겨 갈 것이라, 섹션마다 자기 상태(State)와 동작(Actions)만 받는 독립된 뷰로 둔다.
 // 섹션끼리는 서로를 모르고, 윈도우는 섹션을 늘어놓기만 한다.
 
 // MARK: 금고 섹션
 
-/// 금고 섹션: 잠금 상태 · 열기 · 잠그기 · 복구 코드 · 키체인에서 가져오기(이관)와 항목 목록(입력 · 삭제 · 복구 · ⌘Z).
-/// 단축키가 여는 관리 윈도우의 첫 화면이다 (#1507).
+/// 관리 윈도우의 첫 화면: 잠금 상태 · 열기 · 잠그기와 항목 목록(등록 · 입력 · 삭제 · 복구 · ⌘Z), 설정으로 가는 톱니바퀴.
+/// 단축키와 탭이 같은 화면을 연다 (#1507).
 struct VaultSectionState: Equatable {
     var access = StatusPopoverModel.VaultAccess.locked
     /// 열려 있으면 승인 윈도우가 끝나는 시각.
     var unlockedUntil: Date?
     var items: [VaultItem] = []
     var rotationPending: Set<UUID> = []
-    /// 단축키 때 기억한 앱이 있다. 없으면 「입력」은 꺼진다.
-    var inputTarget = false
 }
 
 struct VaultSectionActions {
     let unlock: () -> Void
     let lockNow: () -> Void
     let openVaultKey: () -> Void
-    let checkRecoveryCode: () -> Void
-    let openImport: () -> Void
     let openRegister: () -> Void
-    /// 「용도 다시 맞추기」 (#1507).
-    let openPurposeReview: () -> Void
     let openItem: (UUID) -> Void
     let type: (UUID) -> Void
     let delete: (UUID) -> Void
@@ -39,6 +33,7 @@ struct VaultSectionActions {
 struct VaultSectionView: View {
     let state: VaultSectionState
     let actions: VaultSectionActions
+    let openSettings: () -> Void
 
     var body: some View {
         GlassCard {
@@ -52,27 +47,7 @@ struct VaultSectionView: View {
                 Spacer()
                 accessButton
                     .buttonKind(.secondary)
-            }
-            HStack(spacing: Space.row) {
-                Button("키체인에서 가져오기", action: actions.openImport)
-                    .buttonKind(.secondary)
-                    .help("키체인 항목 · 이전 버전 항목을 금고로 옮깁니다. 원래 키체인 항목은 지우지 않습니다")
-                Button("항목 등록", action: actions.openRegister)
-                    .buttonKind(.secondary)
-                if state.access == .locked || state.access == .unlocked {
-                    Button("복구 코드 확인", action: actions.checkRecoveryCode)
-                        .buttonKind(.secondary)
-                        .help("보관한 코드가 이 금고의 것인지 확인합니다. 금고를 열거나 바꾸지 않습니다")
-                }
-                Spacer()
-            }
-            if state.access == .unlocked {
-                HStack(spacing: Space.row) {
-                    Button("용도 다시 맞추기", action: actions.openPurposeReview)
-                        .buttonKind(.secondary)
-                        .help("용도가 암호 · 일반인 필드를 필드 이름으로 다시 보고, 바꿀 후보를 고르면 Touch ID 를 받아 한 번에 바꿉니다")
-                    Spacer()
-                }
+                IconButton(.settings, help: "금고 설정", action: openSettings)
             }
             if state.access == .unlocked {
                 itemList
@@ -82,7 +57,12 @@ struct VaultSectionView: View {
 
     @ViewBuilder
     private var itemList: some View {
-        Text("항목 · ⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
+        HStack {
+            SectionTitle("항목 \(state.items.filter { $0.deletedAt == nil }.count)개")
+            Spacer()
+            IconButton(.add, help: "항목 등록", action: actions.openRegister)
+        }
+        Text("⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
             .textStyle(.fine)
         if state.items.isEmpty {
             Text("아직 없습니다")
@@ -90,7 +70,7 @@ struct VaultSectionView: View {
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 VStack(alignment: .leading, spacing: Space.tight) {
-                    ForEach(ItemListRow.rows(state.items, at: Date(), inputTarget: state.inputTarget)) { row in
+                    ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true)) { row in
                         ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
                                      type: actions.type, delete: actions.delete, restore: actions.restore)
                     }
@@ -132,6 +112,43 @@ struct VaultSectionView: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
+}
+
+// MARK: 금고 설정 섹션
+
+/// 금고에 가끔 하는 일: 키체인에서 가져오기(이관) · 복구 코드 확인 · 용도 다시 맞추기.
+struct VaultUpkeepActions {
+    let openImport: () -> Void
+    let checkRecoveryCode: () -> Void
+    /// 「용도 다시 맞추기」 (#1507).
+    let openPurposeReview: () -> Void
+}
+
+struct VaultUpkeepView: View {
+    let access: StatusPopoverModel.VaultAccess
+    let actions: VaultUpkeepActions
+
+    var body: some View {
+        GlassCard {
+            SectionTitle(SettingsSection.vault.title)
+            HStack(spacing: Space.row) {
+                Button("키체인에서 가져오기", action: actions.openImport)
+                    .buttonKind(.secondary)
+                    .help("키체인 항목 · 이전 버전 항목을 금고로 옮깁니다. 원래 키체인 항목은 지우지 않습니다")
+                if access == .locked || access == .unlocked {
+                    Button("복구 코드 확인", action: actions.checkRecoveryCode)
+                        .buttonKind(.secondary)
+                        .help("보관한 코드가 이 금고의 것인지 확인합니다. 금고를 열거나 바꾸지 않습니다")
+                }
+                if access == .unlocked {
+                    Button("용도 다시 맞추기", action: actions.openPurposeReview)
+                        .buttonKind(.secondary)
+                        .help("용도가 암호 · 일반인 필드를 필드 이름으로 다시 보고, 바꿀 후보를 고르면 Touch ID 를 받아 한 번에 바꿉니다")
+                }
+                Spacer()
+            }
+        }
+    }
 }
 
 // MARK: 용도 다시 맞추기 (#1507)
@@ -442,7 +459,7 @@ struct ProgramRegistrationView: View {
             .labelsHidden()
             .pickerStyle(.segmented)
             .fixedSize()
-            IconButton("minus.circle", help: "동작 삭제") {
+            IconButton(.delete, help: "동작 삭제") {
                 if model.actions.indices.contains(index) { model.actions.remove(at: index) }
             }
         }
@@ -455,11 +472,13 @@ final class SettingsModel: ObservableObject {
     @Published var vault = VaultSectionState()
     @Published var backup = BackupSectionState()
     @Published var adapters = AdapterSectionState()
+    /// 톱니바퀴 안의 설정 화면을 보는 중이다. 아니면 항목 목록이다.
+    @Published var showsSettings = false
     /// 팝오버의 안내 줄로 열었으면 그 섹션으로 옮긴다.
     @Published var focus: SettingsSection?
 }
 
-/// 설정 윈도우. ⌘Z 는 이 윈도우의 목록(금고 섹션)에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
+/// 관리 윈도우. ⌘Z 는 이 윈도우의 목록에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
 final class SettingsWindow: NSWindow {
     private let deletionUndo = UndoManager()
     override var undoManager: UndoManager? { deletionUndo }
@@ -473,15 +492,49 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var agent: AgentStatusModel
     let vaultActions: VaultSectionActions
+    let upkeepActions: VaultUpkeepActions
     let backupActions: BackupSectionActions
     let agentActions: AgentSectionActions
     let adapterActions: AdapterSectionActions
 
     var body: some View {
+        Group {
+            if model.showsSettings { settings } else { items }
+        }
+        .frame(width: 500, height: 620)
+    }
+
+    private var items: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.section) {
+                VaultSectionView(state: model.vault, actions: vaultActions) { model.showsSettings = true }
+                // 백업 카드는 설정 안에 있어, 실패만은 첫 화면에서 알린다.
+                if model.backup.failed {
+                    Button {
+                        model.focus = .backup
+                        model.showsSettings = true
+                    } label: {
+                        Label("백업 폴더에 복사하지 못했습니다 · 금고 설정 › 백업", systemImage: "exclamationmark.triangle")
+                            .textStyle(.warning)
+                            .textButtonInset()
+                    }
+                    .buttonStyle(.plain)
+                    .textButtonHover()
+                }
+            }
+            .padding(Space.screen)
+        }
+    }
+
+    private var settings: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.section) {
-                    VaultSectionView(state: model.vault, actions: vaultActions)
+                    HStack(spacing: Space.row) {
+                        IconButton(.back, help: "항목 목록으로") { model.showsSettings = false }
+                        SectionTitle("금고 설정")
+                    }
+                    VaultUpkeepView(access: model.vault.access, actions: upkeepActions)
                         .id(SettingsSection.vault)
                     BackupSectionView(state: model.backup, actions: backupActions)
                         .id(SettingsSection.backup)
@@ -492,26 +545,29 @@ struct SettingsView: View {
                 }
                 .padding(Space.screen)
             }
-            .onChange(of: model.focus) { focus in
-                guard let focus else { return }
-                withAnimation { proxy.scrollTo(focus, anchor: .top) }
-                model.focus = nil
-            }
+            .onAppear { scroll(proxy) }
+            .onChange(of: model.focus) { _ in scroll(proxy) }
         }
-        .frame(width: 500, height: 620)
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        guard let focus = model.focus else { return }
+        // 맨 위 섹션이면 돌아가는 버튼까지 보이게 그대로 둔다.
+        if focus != SettingsSection.allCases.first { withAnimation { proxy.scrollTo(focus, anchor: .top) } }
+        DispatchQueue.main.async { model.focus = nil }
     }
 }
 
 final class SettingsWindowController: NSWindowController {
     let model = SettingsModel()
 
-    init(agent: AgentStatusModel, vault: VaultSectionActions, backup: BackupSectionActions, agentActions: AgentSectionActions,
+    init(agent: AgentStatusModel, vault: VaultSectionActions, upkeep: VaultUpkeepActions, backup: BackupSectionActions, agentActions: AgentSectionActions,
          adapters: AdapterSectionActions) {
         let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "금고 설정"
+        window.title = "금고 관리"
         super.init(window: window)
-        window.contentView = NSHostingView(rootView: SettingsView(model: model, agent: agent, vaultActions: vault,
+        window.contentView = NSHostingView(rootView: SettingsView(model: model, agent: agent, vaultActions: vault, upkeepActions: upkeep,
                                                                   backupActions: backup, agentActions: agentActions,
                                                                   adapterActions: adapters))
         window.center()
@@ -519,7 +575,10 @@ final class SettingsWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { nil }
 
-    func present(focus: SettingsSection?) {
+    /// focus 가 없으면 항목 목록, 있으면 설정 화면의 그 섹션을 보인다. screen 은 사람이 쓰고 있는 화면이다.
+    func present(focus: SettingsSection?, on screen: NSScreen? = NSScreen.main) {
+        model.showsSettings = focus != nil
+        window?.moveToFocusedScreen(screen)
         // 「입력」이 앱을 내린 뒤에도 다시 띄울 수 있게 먼저 앱 숨김을 푼다 (#1507).
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)

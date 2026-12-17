@@ -50,7 +50,7 @@ final class ScenarioTests: XCTestCase {
         try everyVault { app in
             let contents = try app.vault.load()
             let item = try app.item(app.web)
-            XCTAssertEqual(InputButton.of(item, hasTarget: InputTarget.decide(front: browser, own: own, shellBundleID: "io.github.idean3885.nook.shell") == .remember), .enabled)
+            XCTAssertEqual(InputButton.of(item), .enabled)
             XCTAssertEqual(InputDecision.decide(remembered: browser, current: browser, own: own), .type)
             let screen = LoginScreen(tabMoves: true)
             XCTAssertEqual(screen.receive(try contents.typingSteps(for: item)), .typed)
@@ -65,7 +65,7 @@ final class ScenarioTests: XCTestCase {
             let screen = LoginScreen(tabMoves: false)
             XCTAssertEqual(screen.receive(try app.vault.load().typingSteps(for: try app.item(app.web))), .focusStuck)
             XCTAssertTrue(screen.fields == ["dummy-user", ""], "멈춘 뒤에도 값을 쳤다")
-            XCTAssertEqual(InputDecision.focusStuck.notice(hotKey: "⌃⌥⌘L")?.title, "입력을 멈췄습니다.")
+            XCTAssertEqual(InputDecision.focusStuck.notice()?.title, "입력을 멈췄습니다.")
         }
     }
 
@@ -74,7 +74,7 @@ final class ScenarioTests: XCTestCase {
     func test_시나리오_1_4_앞_앱이_바뀌면_치지_않고_알린다() {
         let decision = InputDecision.decide(remembered: browser, current: AppIdentity(pid: 300, bundleID: "com.example.chat"), own: own)
         XCTAssertEqual(decision, .frontAppChanged)
-        XCTAssertEqual(decision.notice(hotKey: "⌃⌥⌘L")?.title, "입력하지 않았습니다.")
+        XCTAssertEqual(decision.notice()?.title, "입력하지 않았습니다.")
     }
 
     // MARK: 2. 복사
@@ -392,11 +392,11 @@ final class ScenarioTests: XCTestCase {
 
     // MARK: 6. 상단 바 아이콘이 가려짐
 
-    // 상황: 아이콘이 가려져 Finder 로 관리 윈도우를 열었다. 입력할 앱을 모른다.
-    // 기대: 「입력」은 꺼져 있고 조회 · 복사는 된다.
-    func test_시나리오_6_2_Finder_로_열면_입력은_꺼지고_조회는_된다() throws {
+    // 상황: 아이콘이 가려져 Finder 로 관리 윈도우를 열었다.
+    // 기대: 단축키로 연 것과 같이 「입력」 · 조회 · 복사가 모두 된다.
+    func test_시나리오_6_2_Finder_로_열어도_입력과_조회가_된다() throws {
         try everyVault { app in
-            XCTAssertEqual(InputButton.of(try app.item(app.web), hasTarget: false), .disabled)
+            XCTAssertEqual(InputButton.of(try app.item(app.web)), .enabled)
             XCTAssertEqual(try app.open(app.web).fields.map(\.canCopy), [true, true])
         }
     }

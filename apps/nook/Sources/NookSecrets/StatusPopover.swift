@@ -133,7 +133,7 @@ struct StatusPopoverView: View {
         HStack {
             SectionTitle("항목 \(model.items.filter { $0.deletedAt == nil }.count)개")
             Spacer()
-            IconButton("plus", help: "항목 등록", action: actions.openRegister)
+            IconButton(.add, help: "항목 등록", action: actions.openRegister)
         }
         if model.items.isEmpty {
             Text("아직 없습니다")
@@ -206,17 +206,18 @@ struct StatusPopoverView: View {
             HStack {
                 Button("항목 등록", action: actions.openRegister)
                 Spacer()
-                Button("금고 설정") { actions.openSettings(nil) }
-                    .help("금고 · 백업 · 에이전트 · 어댑터")
+                Button("금고 관리") { actions.openSettings(nil) }
+                    .help("항목 목록과 입력")
+                IconButton(.settings, help: "금고 설정: 가져오기 · 복구 코드 · 백업 · 에이전트 · 어댑터") { actions.openSettings(.vault) }
             }
         }
         .padding(.horizontal, Space.hairline)
     }
 }
 
-/// 항목 목록 한 줄 (팝오버 · 설정의 금고 섹션이 같이 쓴다, #1485). 줄을 누르면 조회 화면이 열린다.
+/// 항목 목록 한 줄 (팝오버 · 관리 윈도우가 같이 쓴다, #1485). 줄을 누르면 조회 화면이 열린다.
 /// 삭제 버튼 자리는 하나이고, 지우면 같은 자리 · 같은 폭의 「복구」가 된다. 삭제 예정 줄은 흐리게 남은 시간을 보인다.
-/// 「입력」은 관리 윈도우(설정의 금고 섹션)에만 있다. 팝오버는 type 을 넘기지 않는다 (#1507).
+/// 「입력」은 관리 윈도우에만 있다. 팝오버는 type 을 넘기지 않는다 (#1507).
 struct ItemListLine: View {
     let row: ItemListRow
     let isRotationPending: Bool
@@ -269,10 +270,7 @@ struct ItemListLine: View {
     @ViewBuilder
     private var inputButton: some View {
         if let type, row.input != .hidden {
-            Button("입력") { type(row.id) }
-                .buttonKind(.secondary)
-                .disabled(row.input != .enabled)
-                .help(row.input.help(hotKey: Module.secrets.hotKey.label))
+            IconButton(.input, help: InputButton.help) { type(row.id) }
         }
     }
 
@@ -281,15 +279,11 @@ struct ItemListLine: View {
     private var slotButton: some View {
         switch row.slot {
         case .delete:
-            Button(row.slot.buttonTitle) { delete(row.id) }
-                .buttonKind(.secondary)
+            IconButton(.delete, help: "삭제: 10분 동안 삭제 예정으로 두고 그 뒤 금고에서 지웁니다. 그동안 「복구」 · ⌘Z 로 되살립니다") { delete(row.id) }
                 .frame(width: Column.slotButton)
-                .help("삭제: 10분 동안 삭제 예정으로 두고 그 뒤 금고에서 지웁니다. 그동안 「복구」 · ⌘Z 로 되살립니다")
         case .restore:
-            Button(row.slot.buttonTitle) { restore(row.id) }
-                .buttonKind(.secondary)
+            IconButton(.restore, help: "복구: 삭제 예정을 풀고 목록으로 되돌립니다") { restore(row.id) }
                 .frame(width: Column.slotButton)
-                .help("복구: 삭제 예정을 풀고 목록으로 되돌립니다")
         }
     }
 }

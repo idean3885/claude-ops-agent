@@ -13,4 +13,12 @@ public enum WindowFit {
         guard abs(size.width - current.width) > 0.5 || abs(size.height - current.height) > 0.5 else { return nil }
         return CGRect(x: current.minX, y: current.maxY - size.height, width: size.width, height: size.height)
     }
+
+    /// 쓰고 있는 화면으로 옮길 자리. 이미 그 화면에 있으면 nil 이라 사람이 옮겨 둔 자리를 지킨다. 다른 화면이면 그 화면 가운데다.
+    /// - screen: 쓰고 있는 화면 전체
+    /// - visible: 그 화면에서 상단 바 · Dock 을 뺀 자리
+    public static func origin(of window: CGRect, on screen: CGRect, visible: CGRect) -> CGPoint? {
+        guard !screen.contains(CGPoint(x: window.midX, y: window.midY)) else { return nil }
+        return CGPoint(x: max(visible.minX, visible.midX - window.width / 2), y: max(visible.minY, visible.midY - window.height / 2))
+    }
 }

@@ -1,3 +1,4 @@
+import NookDesign
 import SwiftUI
 
 /// 비밀 값 입력란. 기본은 가려져 있고, 옆의 눈 버튼으로 보이게 한다. 화면을 다시 열면 가려진 상태로 돌아간다.
@@ -25,7 +26,7 @@ public struct SecretField: View {
                 }
             }
             .textStyle(.code)
-            IconButton(isRevealed ? "eye.slash" : "eye", help: isRevealed ? "가리기" : "보기") { isRevealed.toggle() }
+            IconButton(isRevealed ? .hide : .reveal, help: isRevealed ? "가리기" : "보기") { isRevealed.toggle() }
         }
         .modifier(Shake(progress: CGFloat(mistakes)))
         .animation(reduceMotion ? nil : .linear(duration: Duration.shake), value: mistakes)

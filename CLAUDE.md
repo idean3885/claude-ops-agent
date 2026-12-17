@@ -315,7 +315,7 @@ main ────────────────●─────
   ```bash
   python3 scripts/selftest-cluster-scope-check.py
   ```
-- [ ] **`apps/nook/` 를 고쳤으면 앱 버전을 올리고(`bash apps/nook/scripts/bump.sh <patch|minor|major> "한 줄"`, 롤포워드) 자체 점검을 실행한다.** 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
+- [ ] **`apps/nook/` 를 고쳤으면 바뀐 점을 쌓고(`bash apps/nook/scripts/bump.sh add <patch|minor|major> "한 줄"`) 자체 점검을 실행한다.** 앱 버전은 PR 에서 올리지 않는다. 머지 직후 릴리즈 워크플로가 한 번 올린다. 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
   ```bash
   bash scripts/selftest-nook.sh
   ```

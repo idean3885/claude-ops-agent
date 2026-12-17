@@ -2,14 +2,16 @@ import AppKit
 import NookCore
 import NookModules
 
-/// 단축키 입력 (docs/design/secrets.md 「흐름」 단축키 입력, #1507). 단축키를 누를 때 앞 앱을 기억하고, 관리 윈도우 항목 줄의 「입력」을 누르면
+/// 단축키 입력 (docs/design/secrets.md 「흐름」 단축키 입력, #1507). 바로 전에 쓰던 앱을 늘 기억하고, 관리 윈도우 항목 줄의 「입력」을 누르면
 /// Nook 윈도우를 내린 뒤 기억한 앱이 그대로 앞일 때만 입력 순서대로 타이핑한다. 키보드로 고르는 입력 전용 목록은 없다.
 /// 타이핑은 자격 증명 전달 포트로 타이핑 어댑터에 요청한다(ADR-0053 「컴포넌트 다이어그램」 단축키 입력 → 판정 · 조립 → 포트, #1485).
 final class TypingController {
     private let vault: VaultFile
     private let port: CredentialDeliveryPort
-    /// 단축키를 누를 때 앞에 있던 앱. 아이콘 · Finder 로 관리 윈도우를 열면 지운다.
+    /// 바로 전에 쓰던 앱. 앱이 앞으로 올 때마다 바뀌고 Nook 이 앞으로 오면 그대로다. 단축키 · 탭 · Finder 중 어디로 열었는지 구분하지 않는다.
     private var target: NSRunningApplication?
+    private var activations: NSObjectProtocol?
+    private static let nookBundleIDs = Set(Module.all.map(\.bundleID) + [NookPaths.shellBundleID])
     /// 입력하지 않았을 때 알린다. 앱이 관리 윈도우를 다시 띄우고 사유를 보인다.
     var onRefused: ((InputDecision) -> Void)?
     /// 입력을 마쳤을 때 부른다. 진입 목적(비밀을 입력란에 넣기)을 이뤘으니 앱이 윈도우를 닫는다 (#1507 유저 플로우 1).
@@ -18,29 +20,36 @@ final class TypingController {
     init(vault: VaultFile, port: CredentialDeliveryPort) {
         self.vault = vault
         self.port = port
-    }
-
-    var hasTarget: Bool { target != nil }
-
-    /// 단축키: 앞 앱을 기억한다(판정은 InputTarget).
-    func rememberFrontApp() {
-        let front = NSWorkspace.shared.frontmostApplication
-        switch InputTarget.decide(front: front.map(Self.identity), own: Self.identity(NSRunningApplication.current),
-                                  shellBundleID: NookPaths.shellBundleID) {
-        case .remember: target = front
-        case .keep: break
-        case .forget: target = nil
+        rememberFrontApp()
+        activations = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            // Touch ID 확인 · Dock 처럼 잠깐 앞에 왔다 가는 시스템 프로그램은 사람이 쓰던 앱이 아니다.
+            guard app?.activationPolicy == .regular else { return }
+            self?.remember(app)
         }
     }
 
-    func forget() {
-        target = nil
+    deinit {
+        if let activations { NSWorkspace.shared.notificationCenter.removeObserver(activations) }
+    }
+
+    /// 단축키: 지금 앞 앱을 기억한다. Dock 에 없는 앱(다른 상단 바 앱)의 입력란도 여기서 잡힌다.
+    func rememberFrontApp() {
+        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    private func remember(_ app: NSRunningApplication?) {
+        guard InputTarget.remembers(app.map(Self.identity), own: Self.identity(NSRunningApplication.current),
+                                    nookBundleIDs: Self.nookBundleIDs) else { return }
+        target = app
     }
 
     /// 「입력」. 금고를 먼저 읽어(잠겼으면 Touch ID 확인이 이 앱 앞에서 뜬다) 요청을 만든 뒤 Nook 윈도우를 내린다.
     /// 사람이 고른 입력이라 위임은 보지 않는다. 포트가 등록표 · 실행 파일 고정을 보고 타이핑 어댑터로 넘긴다.
     func type(_ itemID: UUID) {
-        guard let target else {
+        guard let target, !target.isTerminated else {
             onRefused?(.noTarget)
             return
         }
@@ -59,7 +68,7 @@ final class TypingController {
     private func prepare(_ itemID: UUID) -> Prepared? {
         do {
             let contents = try vault.load()
-            guard let item = contents.item(id: itemID), InputButton.of(item, hasTarget: true) == .enabled else {
+            guard let item = contents.item(id: itemID), InputButton.of(item) == .enabled else {
                 AppLog.result("type", host: nil, code: "not-found")
                 return nil
             }

@@ -270,6 +270,14 @@ else
   echo "install.sh: 업데이트 작업을 등록했다: $UPDATE_PLIST (로그 $UPDATE_LOG)"
 fi
 
+# 4d. 이 레포의 자리. 새 버전이 나오면 Nook 이 여기서 다시 설치하는 명령을 안내한다. 플러그인 설치본(레포가 아님)이면 적지 않는다.
+SOURCE_ROOT="$(cd "$HERE/../../.." && pwd -P)"
+if [ -e "$SOURCE_ROOT/.git" ]; then
+  printf '%s\n' "$SOURCE_ROOT" > "$SUPPORT/source-path"
+else
+  rm -f "$SUPPORT/source-path"
+fi
+
 # 5. 모듈, 그다음 셸 실행. 셸은 시작하면서 캡처를 미리 띄우므로, 먼저 띄우면 바꾸는 중인 앱을 열어
 #    macOS 가 「손상되었거나 완전하지 않기 때문에 열 수 없습니다」를 띄운다(#1488). 모듈을 바꾸지 못했어도 셸은 띄운다.
 #    설치되어 있던 것만 방금 설치한 셸에 든 것으로 바꾼다. 이전 버전에서 올라오는 중이면 Secrets 를 설치한다.

@@ -37,7 +37,7 @@ public enum Column {
     /// 왼쪽 라벨 열. 칸 이름 열 글자 안팎이 들어간다. 칸 이름을 고치는 칸도 같은 폭으로 둬 줄의 시작을 맞춘다.
     public static let label: CGFloat = 90
     /// 목록 줄의 삭제 · 복구 버튼 자리. 「삭제」와 「복구」가 같은 자리 · 같은 폭이라 두 번째 클릭이 「복구」에 닿는다 (#1485).
-    public static let slotButton: CGFloat = 52
+    public static let slotButton: CGFloat = 24
     /// 편집 화면 필드 줄의 용도 선택.
     public static let purpose: CGFloat = 86
     /// 참조 추가 열 보기의 열 하나 폭 (#1507). 항목 이름 · 필드 줄(이름 · 용도)이 한 줄에 들어간다.
