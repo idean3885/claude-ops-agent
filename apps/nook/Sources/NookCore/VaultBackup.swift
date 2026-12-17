@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// 금고 파일 사본 (DESIGN.md 「흐름」 백업). 금고 파일이 바뀔 때마다 백업 폴더에 같은 암호문을 둔다.
+/// 금고 파일 사본 (docs/design/secrets.md 「흐름」 백업). 금고 파일이 바뀔 때마다 백업 폴더에 같은 암호문을 둔다.
 /// 사본은 복구 코드 없이 열리지 않는다. 복사 실패는 저장을 되돌리지 않고 결과로만 알린다.
 public final class VaultBackup {
     public enum Outcome: Equatable {

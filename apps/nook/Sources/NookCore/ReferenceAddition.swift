@@ -1,6 +1,6 @@
 import Foundation
 
-/// 참조 추가 (DESIGN.md 「흐름」 값 참조, #1507). 진입은 항상 항목이다. 이 항목에 다른 항목 필드의 값을 가리키는 필드를 하나 더한다.
+/// 참조 추가 (docs/design/secrets.md 「흐름」 값 참조, #1507). 진입은 항상 항목이다. 이 항목에 다른 항목 필드의 값을 가리키는 필드를 하나 더한다.
 /// 값은 항목의 「필드 추가」로만 생기고, 참조 추가는 이미 있는 값을 복사하지 않고 가리킨다. 값만 따로 만드는 길은 없다.
 public struct ReferenceAddition: Equatable {
     /// 필드가 생길 항목.
@@ -136,7 +136,7 @@ public struct ReferenceRow: Identifiable, Equatable {
     public internal(set) var purpose: Purpose
 }
 
-/// 참조 추가 열 보기의 상태 (DESIGN.md 「흐름」 값 참조, #1507, #1512). 항목 목록 열 → 필드 열이 사람이 고를 때마다 오른쪽에 펼쳐진다
+/// 참조 추가 열 보기의 상태 (docs/design/secrets.md 「흐름」 값 참조, #1507, #1512). 항목 목록 열 → 필드 열이 사람이 고를 때마다 오른쪽에 펼쳐진다
 /// (Miller columns). 필드를 체크할 때마다 줄이 쌓이고, 다른 항목으로 옮겨도 쌓인 줄은 남는다.
 /// 이 상태는 금고를 바꾸지 않는다. 「저장」이 additions() 를 VaultContents.addReferences 로 한 번에 저장한다.
 public struct ReferenceBoard: Equatable {

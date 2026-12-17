@@ -1,6 +1,6 @@
 import Foundation
 
-/// API 통신 어댑터 (ADR-0053 「도메인」 어댑터 · 인증 방식, DESIGN.md 「흐름」 에이전트 요청, #1485).
+/// API 통신 어댑터 (ADR-0053 「도메인」 어댑터 · 인증 방식, docs/design/secrets.md 「흐름」 에이전트 요청, #1485).
 ///
 /// 동작은 HTTP 메서드이고 인자는 요청 경로 하나다(`nook connect <항목> GET /path`). GET · HEAD 만 읽기, 그 밖은 쓰기다.
 /// 시스템 curl 을 `-q -K -` 로 띄우고 설정(url · header · 기타)을 표준 입력으로만 넘긴다. 명령 인자 · 환경 변수에는 값이 없다.

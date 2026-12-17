@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 에이전트 요청 처리 (DESIGN.md 「흐름」 에이전트 실행, ADR-0053 「결정과 근거」 값을 돌려주는 요청을 두지 않는다, #1468).
+/// 에이전트 요청 처리 (docs/design/secrets.md 「흐름」 에이전트 실행, ADR-0053 「결정과 근거」 값을 돌려주는 요청을 두지 않는다, #1468).
 final class AgentServiceTests: XCTestCase {
     private let clock = TestClock()
     private var directory: URL!
@@ -194,7 +194,7 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertThrowsError(try fixture.service.show("없음")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
     }
 
-    // 상황: 에이전트가 nook show 로 항목을 본다 (DESIGN.md 「흐름」 에이전트 요청 첫 단계, #1485).
+    // 상황: 에이전트가 nook show 로 항목을 본다 (docs/design/secrets.md 「흐름」 에이전트 요청 첫 단계, #1485).
     // 기대: 승인(지문) 없이 필드 이름 · 용도 · 종류만 준다. 값이 실리면 대화에 남고, 지문을 물으면 보기마다 사람을 부른다.
     func test_항목_보기는_승인_없이_필드_이름과_용도만_준다() throws {
         let fixture = makeService([item()])

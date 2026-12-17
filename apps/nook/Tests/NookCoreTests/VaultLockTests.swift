@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// 금고 잠금 (DESIGN.md 「흐름」 처음 설정 · 잠금 해제 · 지문 변경 · 새 기기 복원).
+/// 금고 잠금 (docs/design/secrets.md 「흐름」 처음 설정 · 잠금 해제 · 지문 변경 · 새 기기 복원).
 final class VaultLockTests: XCTestCase {
     private var directory: URL!
     private var url: URL!
@@ -31,8 +31,8 @@ final class VaultLockTests: XCTestCase {
         return (vault, newVault.recoveryCode, draft.item)
     }
 
-    // 처음 설정은 복구 코드를 보이는 단계와 쓰는 단계가 나뉜다. 사람이 적었다고 확인하기 전에는 금고가 생기지 않는다.
-    func test_처음_설정은_복구_코드를_적었다고_확인한_뒤에야_금고를_쓴다() throws {
+    // 처음 설정은 복구 코드를 보이는 단계와 쓰는 단계가 나뉜다. 사람이 보관했다고 확인하기 전에는 금고가 생기지 않는다.
+    func test_처음_설정은_복구_코드를_보관했다고_확인한_뒤에야_금고를_쓴다() throws {
         let lock = makeLock(FakeEnclave())
         let vault = VaultFile(url: url, keySource: lock)
         let newVault = try lock.prepareNewVault()
@@ -42,6 +42,62 @@ final class VaultLockTests: XCTestCase {
         let header = try VaultHeader.split(try vault.read()).header
         XCTAssertEqual(Set(header.wrappedKeys.map(\.kind)), [KeySlots.enclaveKind, KeySlots.recoveryKind])
         XCTAssertNoThrow(try KeySlots.openRecovery(header, code: newVault.recoveryCode))
+    }
+
+    // 상황: 지문을 바꾸기 전에, 보관한 코드가 지금 금고의 것인지 본다.
+    // 기대: 맞는지만 알려 준다. 확인만으로 금고가 열리거나 바뀌면 코드를 아는 사람이 지문 없이 금고를 쓴다.
+    func test_복구_코드가_맞는지_금고를_열거나_바꾸지_않고_확인한다() throws {
+        let enclave = FakeEnclave()
+        let lock = makeLock(enclave)
+        let (vault, code, _) = try setUp(lock, at: url)
+        lock.lock()
+        let before = try vault.read()
+        XCTAssertTrue(try lock.matches(vault, code: code))
+        XCTAssertFalse(try lock.matches(vault, code: try RecoveryCode.generate()), "다른 금고에서 받은 코드")
+        XCTAssertEqual(lock.state, .locked)
+        XCTAssertEqual(enclave.uses, 0)
+        XCTAssertEqual(try vault.read(), before)
+        // 지문을 바꿔 다시 감싸도 같은 코드가 맞는다.
+        try lock.recover(vault, code: code)
+        lock.lock()
+        XCTAssertTrue(try lock.matches(vault, code: code))
+    }
+
+    // 상황: 삭제하고 10분이 지나기 전에 잠긴 금고를, 화면마다 다른 길(조회 · 확인 · 복구 코드)로 다시 연다.
+    // 기대: 어느 길로 열어도 정리할 때를 한 번 알린다. 열려 있는 동안 읽는 것은 알리지 않는다. 길 하나가 빠지면 지난 항목이 목록에 다시 보인다 (#1488).
+    func test_금고를_어느_길로_열어도_한_번_알린다() throws {
+        let lock = makeLock(FakeEnclave())
+        let (vault, code, _) = try setUp(lock, at: url)
+        var unlocks = 0
+        lock.onUnlock = { unlocks += 1 }
+        _ = try vault.load()
+        XCTAssertEqual(unlocks, 0, "이미 열려 있다")
+        let ways: [(String, () throws -> Void)] = [
+            ("조회", { _ = try vault.load() }),
+            ("변경", { try vault.update { _ in } }),
+            ("확인", { try lock.confirm(try vault.readHeader(), reason: "시험") }),
+            ("복구 코드", { try lock.recover(vault, code: code) }),
+        ]
+        for (index, way) in ways.enumerated() {
+            lock.lock()
+            try way.1()
+            XCTAssertEqual(unlocks, index + 1, way.0)
+        }
+        // 새 금고와 새 기기 복원도 금고가 열린 채로 끝난다.
+        let backup = try vault.read()
+        for (name, open) in [
+            ("새 금고", { (lock: VaultLock, vault: VaultFile) in try lock.create(vault, try lock.prepareNewVault()) }),
+            ("복원", { (lock: VaultLock, vault: VaultFile) in try lock.restore(vault, backup: backup, code: code) }),
+        ] {
+            let other = makeLock(FakeEnclave())
+            var opened = 0
+            other.onUnlock = { opened += 1 }
+            try open(other, VaultFile(url: directory.appendingPathComponent("\(name)/vault.nook"), keySource: other))
+            XCTAssertEqual(opened, 1, name)
+        }
+        lock.lock()
+        XCTAssertTrue(try lock.matches(vault, code: code))
+        XCTAssertEqual(unlocks, ways.count, "복구 코드 확인은 금고를 열지 않는다")
     }
 
     // 승인 뒤 15분 동안은 지문을 다시 묻지 않고, 15분이 지나면 다시 묻는다. 쓸 때마다 늘리지 않는다.
@@ -101,7 +157,7 @@ final class VaultLockTests: XCTestCase {
     }
 
     // 지문 목록이 바뀌면 보안 칩 키가 무효다. 잠긴 채 복구 코드를 요구하고, 코드로 연 뒤 새 보안 칩 키로 다시 감싼다.
-    // 다시 감싼 뒤에는 지문으로 열리고 항목이 그대로이며, 종이의 코드도 그대로 맞는다.
+    // 다시 감싼 뒤에는 지문으로 열리고 항목이 그대로이며, 보관한 코드도 그대로 맞는다.
     func test_지문이_바뀌면_복구_코드로_열어_새_보안_칩_키로_다시_감싼다() throws {
         let enclave = FakeEnclave()
         let lock = makeLock(enclave)

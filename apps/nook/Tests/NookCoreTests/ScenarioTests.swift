@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// 설계 시나리오 (DESIGN.md 「유저 플로우」 · 「시나리오 확인」, #1514). 테스트 이름의 번호는 설계의 종료 · 계속 지점 번호다.
+/// 설계 시나리오 (docs/design/secrets.md 「유저 플로우」 · 「시나리오 확인」, #1514). 테스트 이름의 번호는 설계의 종료 · 계속 지점 번호다.
 /// 동작 하나가 아니라 사람이 이어서 하는 순서를 본다. 동작마다 금고 파일을 다시 읽고 써서, 앞 동작이 남긴 상태에서 다음 동작이 되는지 본다.
 /// 실패 메시지에 값을 싣지 않는다.
 final class ScenarioTests: XCTestCase {
@@ -50,7 +50,7 @@ final class ScenarioTests: XCTestCase {
         try everyVault { app in
             let contents = try app.vault.load()
             let item = try app.item(app.web)
-            XCTAssertEqual(InputButton.of(item, hasTarget: InputTarget.remembers(front: browser, own: own)), .enabled)
+            XCTAssertEqual(InputButton.of(item, hasTarget: InputTarget.decide(front: browser, own: own, shellBundleID: "io.github.idean3885.nook.shell") == .remember), .enabled)
             XCTAssertEqual(InputDecision.decide(remembered: browser, current: browser, own: own), .type)
             let screen = LoginScreen(tabMoves: true)
             XCTAssertEqual(screen.receive(try contents.typingSteps(for: item)), .typed)
@@ -105,7 +105,7 @@ final class ScenarioTests: XCTestCase {
 
     // MARK: 3. 참조 추가
 
-    // 상황: 같은 항목의 편집 화면이 열린 채 「참조 추가…」를 누른다. 다른 항목이면 연다.
+    // 상황: 같은 항목의 편집 화면이 열린 채 「참조 추가」를 누른다. 다른 항목이면 연다.
     // 기대: 함께 열지 않는다. 편집 저장이 항목 전체를 덮어써 참조 추가로 더한 필드를 지운다.
     func test_시나리오_3_1_같은_항목의_편집_화면과_함께_열지_않는다() {
         let item = UUID()
@@ -114,7 +114,7 @@ final class ScenarioTests: XCTestCase {
         XCTAssertFalse(SameItemWindows.conflicts(open: nil, requested: item))
     }
 
-    // 상황: 금고가 잠긴 뒤 「참조 추가…」를 누르고 Touch ID 를 취소한다.
+    // 상황: 금고가 잠긴 뒤 「참조 추가」를 누르고 Touch ID 를 취소한다.
     // 기대: 항목 목록을 읽지 못하고 파일도 그대로다.
     func test_시나리오_3_2_잠긴_금고에서_취소하면_참조_추가를_열지_않는다() throws {
         try everyVault { app in
@@ -173,7 +173,7 @@ final class ScenarioTests: XCTestCase {
         }
     }
 
-    // 상황: 맥에 지문을 추가한 뒤 「참조 추가…」를 누른다.
+    // 상황: 맥에 지문을 추가한 뒤 「참조 추가」를 누른다.
     // 기대: 지문으로 열리지 않고 복구 코드가 필요한 상태가 되며 파일은 그대로다. 다음 진입은 Touch ID 를 헛되이 묻지 않는다.
     func test_시나리오_3_7_지문이_바뀌면_참조_추가를_열지_않고_복구로_보낸다() throws {
         try everyVault { app in
@@ -442,7 +442,7 @@ final class ScenarioTests: XCTestCase {
         }
     }
 
-    // 상황: 금고가 잠긴 채 「항목 등록…」에서 입력하고 저장하다 Touch ID 를 취소한 뒤, 다시 저장한다.
+    // 상황: 금고가 잠긴 채 「항목 등록」에서 입력하고 저장하다 Touch ID 를 취소한 뒤, 다시 저장한다.
     // 기대: 취소하면 파일이 그대로이고, 같은 입력으로 다시 저장된다. 입력을 잃으면 처음부터 다시 넣어야 한다.
     func test_시나리오_7_4_저장할_때_취소하면_등록하지_않고_다시_저장할_수_있다() throws {
         try everyVault { app in
@@ -558,7 +558,7 @@ private final class ScenarioApp {
         }
     }
 
-    /// 「항목 등록…」 → 입력 → 「저장」.
+    /// 「항목 등록」 → 입력 → 「저장」.
     func register(_ fill: (inout RegisterForm) -> Void) throws -> UUID {
         var form = RegisterForm.new
         fill(&form)
@@ -567,7 +567,7 @@ private final class ScenarioApp {
         return try XCTUnwrap(try vault.load().items.first { !known.contains($0.id) }).id
     }
 
-    /// 「참조 추가…」 → 항목마다 필드 체크 → 「저장」.
+    /// 「참조 추가」 → 항목마다 필드 체크 → 「저장」.
     func addReferences(to target: UUID, from sources: [(item: UUID, fields: [String])]) throws {
         let contents = try vault.load()
         var board = ReferenceBoard(itemID: target)

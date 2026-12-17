@@ -1,12 +1,13 @@
 import XCTest
 @testable import NookCore
+import NookModules
 
 /// 화면 뒤의 판정 (#1485). 삭제 버튼 자리 · 남은 시간 · ⌘Z 범위 · 정리 시점 · 편집 화면 열기 · 위임 쓰기 · 참조 문구.
 /// 실패 메시지에 값을 싣지 않는다: 문구 검사는 contains 로만 보고 문구 전체를 비교 출력하지 않는다.
 final class ScreenStateTests: XCTestCase {
     private let clock = TestClock()
 
-    // MARK: 삭제 · 복구 (DESIGN.md 「흐름」 삭제 · 복구)
+    // MARK: 삭제 · 복구 (docs/design/secrets.md 「흐름」 삭제 · 복구)
 
     // 상황: 사람이 목록 줄의 「삭제」를 누르고, 습관대로 같은 자리를 한 번 더 누른다.
     // 기대: 첫 클릭 뒤 그 자리는 「복구」가 되고, 두 번째 클릭은 복구라 다시 「삭제」로 돌아온다.
@@ -93,9 +94,9 @@ final class ScreenStateTests: XCTestCase {
     // MARK: 정리 시점
 
     // 상황: 앱이 꺼진 사이 10분이 지난 삭제 예정 항목이 있다. 앱이 켜지고(금고는 잠김), 주기 점검이 돌고, 사람이 처음 금고를 연다.
-    // 기대: 켜질 때와 잠긴 동안의 점검은 정리하지 않는다(Touch ID 를 묻지 않는다). 첫 잠금 해제 때 바로 정리하고, 그 뒤 해제는 다시 부르지 않으며
-    // 열린 동안의 점검은 정리한다. 켜질 때 정리하려고 Touch ID 를 물으면 사람이 시키지 않은 확인 창이 뜬다.
-    func test_정리는_앱_시작_뒤_첫_잠금_해제_때_하고_잠긴_동안은_하지_않는다() throws {
+    // 기대: 켜질 때와 잠긴 동안의 점검은 정리하지 않는다(Touch ID 를 묻지 않는다). 금고를 열 때마다 바로 정리하고
+    // 열린 동안의 점검도 정리한다. 켜질 때 정리하려고 Touch ID 를 물으면 사람이 시키지 않은 확인 창이 뜬다.
+    func test_정리는_금고를_열_때마다_하고_잠긴_동안은_하지_않는다() throws {
         let draft = try webItem()
         var contents = try vaultContents(draft)
         contents.delete(id: draft.item.id, at: clock.now)
@@ -112,15 +113,24 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertTrue(contents.hasExpiredDeletions(at: clock.now))
 
         unlocked = true
-        purger.vaultUnlocked()
+        purger.tick()
         XCTAssertEqual(purges, 1)
         XCTAssertNil(contents.item(id: draft.item.id))
         XCTAssertFalse(contents.hasExpiredDeletions(at: clock.now))
 
-        purger.vaultUnlocked()
-        XCTAssertEqual(purges, 1, "첫 해제 뒤는 주기 점검이 맡는다")
+        // 앱이 켜진 채로 지우고, 10분이 되기 전에 잠겼다가 다시 연다.
+        let second = try webItem()
+        try contents.save(second)
+        contents.delete(id: second.item.id, at: clock.now)
         purger.tick()
-        XCTAssertEqual(purges, 2)
+        XCTAssertNotNil(contents.item(id: second.item.id), "10분 전에는 남아 있다")
+        unlocked = false
+        clock.advance(VaultContents.deletionGrace + 60)
+        purger.tick()
+        XCTAssertNotNil(contents.item(id: second.item.id))
+        unlocked = true
+        purger.tick()
+        XCTAssertNil(contents.item(id: second.item.id), "다시 열었을 때 지난 항목이 남아 있다")
     }
 
     // MARK: 편집 화면 열기
@@ -161,7 +171,7 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertEqual(try form.build().item.delegation(for: .api), Delegation(read: false, writeUntil: nil))
     }
 
-    // MARK: 값 참조 (DESIGN.md 「흐름」 값 참조)
+    // MARK: 값 참조 (docs/design/secrets.md 「흐름」 값 참조)
 
     // 상황: 수정 화면을 열어 값을 건드리지 않고 메모만 고쳐 저장한다(금고에 같은 내용 값이 따로 있다).
     // 기대: 참조가 바뀌지 않고 알릴 것도 없다. 넣지 않은 값까지 옮기면 메모를 고쳤는데 다른 항목과 함께 회전되는 값이 된다.
@@ -176,7 +186,7 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertEqual(contents.item(id: second.item.id)?.fields.map(\.valueID), second.item.fields.map(\.valueID))
     }
 
-    // 상황: 사람이 「도구」 항목에서 「참조 추가…」로 「원래 › 암호」를 골라 저장한 뒤, 원래 항목의 편집 화면에서 그 값을 바꾼다.
+    // 상황: 사람이 「도구」 항목에서 「참조 추가」로 「원래 › 암호」를 골라 저장한 뒤, 원래 항목의 편집 화면에서 그 값을 바꾼다.
     // 기대: 값을 복사하지 않고 같은 값을 가리켜, 바꾼 값이 두 항목에 함께 반영된다. 바꾸는 쪽 화면은 함께 바뀌는 곳을
     // 「항목 › 필드」로 알린다(값은 없다). 알리지 않으면 사람이 모르는 사이 다른 항목의 로그인이 바뀐다.
     func test_참조를_추가한_값을_바꾸면_두_항목에_반영되고_함께_바뀌는_곳을_알린다() throws {

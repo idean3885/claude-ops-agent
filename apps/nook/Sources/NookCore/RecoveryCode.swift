@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// 복구 코드 (ADR-0053 「도메인」 복구 코드). 앱이 만든 무작위 160비트이고, 마스터 키를 감싼 두 번째 사본을 연다.
-/// 사람이 종이에 옮겨 적기 쉽게 base32(RFC 4648, 0 · 1 · 8 · 9 없음) 32글자를 4글자씩 하이픈으로 묶어 보인다.
+/// base32(RFC 4648) 32글자를 4글자씩 하이픈으로 묶어 보인다. 이 표기를 복사해 보관하고, 같은 원문만 받는다.
 /// 무작위 값이라 엔트로피가 160비트이고, 사람이 고른 암호가 아니므로 느린 KDF(PBKDF2 · scrypt)로 추측을 늦출
 /// 이유가 없다. 감싸는 키는 HKDF-SHA256 한 번으로 만든다(KeySlots).
 public struct RecoveryCode: Equatable {
@@ -11,7 +11,6 @@ public struct RecoveryCode: Equatable {
     static let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
 
     public enum Failure: Error, Equatable {
-        /// 글자 수가 다르거나 base32 밖의 글자가 있다.
         case malformed
     }
 
@@ -26,14 +25,12 @@ public struct RecoveryCode: Equatable {
         try RecoveryCode(bytes: try random(byteCount))
     }
 
-    /// 사람이 옮겨 적은 코드를 읽는다. 하이픈 · 공백은 무시하고 소문자도 받는다.
+    /// 「복사」로 보관한 원문을 읽는다. 보이는 표기(grouped)와 완전히 같아야 하고, 대소문자 · 하이픈 · 공백을 고쳐 읽지 않는다.
     public init(parsing text: String) throws {
-        let symbols = text.uppercased().filter { $0 != "-" && !$0.isWhitespace }
-        guard symbols.count == Self.byteCount * 8 / 5 else { throw Failure.malformed }
         var bytes = Data()
         var buffer: UInt32 = 0
         var bits = 0
-        for symbol in symbols {
+        for symbol in text where symbol != "-" {
             guard let index = Self.alphabet.firstIndex(of: symbol) else { throw Failure.malformed }
             buffer = buffer << 5 | UInt32(index)
             bits += 5
@@ -43,6 +40,8 @@ public struct RecoveryCode: Equatable {
             }
         }
         try self.init(bytes: bytes)
+        // 글자 비교는 모양이 같은 다른 코드포인트를 같다고 보므로 바이트로 비교한다.
+        guard Array(grouped.utf8) == Array(text.utf8) else { throw Failure.malformed }
     }
 
     /// 보이는 표기. 예: `ABCD-EFGH-…` (4글자 8묶음)

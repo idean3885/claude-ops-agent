@@ -65,7 +65,7 @@ final class KeySlotsTests: XCTestCase {
         XCTAssertThrowsError(try KeySlots.openRecovery(VaultHeader(), code: code)) { XCTAssertEqual($0 as? KeySlots.Failure, .missingSlot) }
     }
 
-    // 보안 칩 자리를 새 키로 바꿔도 복구 코드 자리는 그대로여서 종이에 적은 코드가 계속 맞는다.
+    // 보안 칩 자리를 새 키로 바꿔도 복구 코드 자리는 그대로여서 보관한 코드가 계속 맞는다.
     func test_보안_칩_자리를_바꿔도_복구_코드_자리는_그대로다() throws {
         let code = try RecoveryCode.generate()
         let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try FakeEnclave().makeKey(), recoveryCode: code)

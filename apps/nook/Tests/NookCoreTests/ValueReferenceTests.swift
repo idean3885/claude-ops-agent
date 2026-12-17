@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 값과 참조 (ADR-0053 「도메인」 값 · 참조, DESIGN.md 「흐름」 값 참조, ADR-0053 「결정과 근거」 필드는 늘 값을 참조한다, #1485).
+/// 값과 참조 (ADR-0053 「도메인」 값 · 참조, docs/design/secrets.md 「흐름」 값 참조, ADR-0053 「결정과 근거」 필드는 늘 값을 참조한다, #1485).
 final class ValueReferenceTests: XCTestCase {
     private var directory: URL!
 

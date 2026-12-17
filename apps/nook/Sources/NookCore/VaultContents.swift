@@ -152,7 +152,7 @@ public struct VaultContents: Equatable, Codable {
         case emptyName
     }
 
-    /// 값을 지운다. 쓰는 곳이 하나라도 남아 있으면 지우지 않는다(DESIGN.md 「흐름」 값 참조).
+    /// 값을 지운다. 쓰는 곳이 하나라도 남아 있으면 지우지 않는다(docs/design/secrets.md 「흐름」 값 참조).
     public mutating func deleteValue(id valueID: UUID) throws {
         guard values.contains(where: { $0.id == valueID }) else { throw ValueRejection.unknownValue }
         let users = usages(ofValue: valueID)
@@ -161,7 +161,7 @@ public struct VaultContents: Equatable, Codable {
         pending.removeAll { $0.valueID == valueID }
     }
 
-    /// 편집 저장 (DESIGN.md 「흐름」 값 참조, #1512). 이번에 넣은 값과 내용이 같은 값을 다른 항목이 쓰고 있으면 새 값을 두지 않고 그 값을
+    /// 편집 저장 (docs/design/secrets.md 「흐름」 값 참조, #1512). 이번에 넣은 값과 내용이 같은 값을 다른 항목이 쓰고 있으면 새 값을 두지 않고 그 값을
     /// 가리킨다. 넣은 값을 여러 항목이 함께 쓰고 있었으면 가리키던 필드를 모두 옮긴다. 그 항목만 옮기면 같은 내용의 값이 둘로 남아 회전이 어긋난다.
     /// 가리키게 된 기존 값의 「항목 › 필드」(값마다 하나)를 돌려준다. 화면은 이것을 토스트로 알린다.
     /// 그 밖에 마지막 참조가 사라지는 값(삭제 예정 항목만 남는 값 포함)이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
@@ -311,7 +311,7 @@ public struct VaultContents: Equatable, Codable {
     }
 
     /// 삭제 예정 10분이 지난 항목을 금고에서 지우고, 지운 항목의 id 를 돌려준다. 참조가 없어진 값도 함께 지운다.
-    /// 앱이 꺼져 있다가 켜지면 금고가 잠겨 있으므로 첫 잠금 해제 때 이 함수로 지난 것을 바로 지운다(DESIGN.md 「흐름」 삭제 · 복구).
+    /// 잠긴 동안에는 지울 수 없으므로 금고를 열 때마다 이 함수로 지난 것을 바로 지운다(docs/design/secrets.md 「흐름」 삭제 · 복구).
     @discardableResult
     public mutating func purge(at now: Date) -> [UUID] {
         let expired = items.filter { item in

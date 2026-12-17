@@ -1,0 +1,36 @@
+# Nook 설계
+
+## 컨테이너 다이어그램
+
+따로 실행되는 단위가 무엇이고 어떻게 통신하는지 보여 줍니다. Secrets 와 Capture 는 설치했을 때만 있습니다.
+
+```mermaid
+---
+title: 컨테이너 다이어그램 · Nook
+---
+flowchart LR
+  user["👤 사용자<br/>[사람]"]
+
+  subgraph SYS["Nook [소프트웨어 시스템]"]
+    shell["Nook<br/>[컨테이너: macOS 앱]<br/>상단 바 · 단축키 · 앱 설치와 제거"]
+    jobs["설치 · 업데이트 작업<br/>[컨테이너: launchd 작업]"]
+    secrets["Secrets<br/>[컨테이너: macOS 앱]<br/>금고 · 자격 증명 입력"]
+    capture["Capture<br/>[컨테이너: macOS 앱]<br/>화면 캡처"]
+  end
+
+  user -->|"상단 바 · 단축키"| shell
+  shell -->|"설치 · 제거 · 업데이트 요청"| jobs
+  jobs -->|"설치 · 제거"| secrets & capture
+  shell <-->|"화면 띄우기 · 숨기기 신호<br/>⇄ 상태 한 줄"| secrets & capture
+
+  classDef person fill:#08427b,color:#fff,stroke:#052e56
+  classDef cont fill:#438dd5,color:#fff,stroke:#2e6295
+  class user person
+  class shell,jobs,secrets,capture cont
+```
+
+Nook 안의 앱은 각자 따로 실행되어 macOS 권한도 자기 것만 받습니다. 코드에서는 `Module` 로 부릅니다. 앱마다의 구조는 [Secrets 설계](secrets.md) · [Capture 설계](capture.md)에 있습니다.
+
+## 컴포넌트
+
+TBD

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// 금고 잠금 (DESIGN.md 「흐름」 잠금 해제 · 처음 설정 · 지문 변경 · 새 기기 복원).
+/// 금고 잠금 (docs/design/secrets.md 「흐름」 잠금 해제 · 처음 설정 · 지문 변경 · 새 기기 복원).
 ///
 /// 마스터 키는 지문 확인(보안 칩 키) 또는 복구 코드로만 풀고, 푼 뒤 승인 윈도우 15분 동안만 메모리에 둔다.
 /// 윈도우는 승인한 시각부터 재고 쓸 때마다 늘리지 않는다. 만료 · 잠그기 · 종료 · 화면 잠금 때 지운다.
@@ -30,6 +30,9 @@ public final class VaultLock: MasterKeySource {
     private var invalidated = false
     /// 보안 칩 키가 무효로 확인된 순간 부른다. 앱은 복구 코드 입력 화면을 띄운다.
     public var onNeedsRecovery: (() -> Void)?
+    /// 금고가 열린 순간 부른다(지문 · 복구 코드 · 새 금고). 금고를 여는 화면이 여럿이라, 여는 쪽마다 맡기면 하나를 빠뜨려도 드러나지 않는다.
+    /// 여는 도중에 불리므로 받는 쪽은 금고를 바로 읽지 말고 다음 차례로 미룬다.
+    public var onUnlock: (() -> Void)?
 
     public init(store: EnclaveKeyStore, window: TimeInterval = VaultLock.approvalWindow, now: @escaping () -> Date = Date.init) {
         self.store = store
@@ -93,7 +96,7 @@ public final class VaultLock: MasterKeySource {
         return NewVault(recoveryCode: code, header: header, masterKey: masterKey)
     }
 
-    /// 처음 설정 2단계: 사람이 복구 코드를 적었다고 확인한 뒤 빈 금고를 쓰고 윈도우를 연다.
+    /// 처음 설정 2단계: 사람이 복구 코드를 보관했다고 확인한 뒤 빈 금고를 쓰고 윈도우를 연다.
     public func create(_ vault: VaultFile, _ newVault: NewVault) throws {
         try vault.create(header: newVault.header, key: newVault.masterKey)
         invalidated = false
@@ -111,6 +114,16 @@ public final class VaultLock: MasterKeySource {
         try rewrap(vault, source: backup, code: code)
     }
 
+    /// 코드가 이 금고의 것인지만 본다 (#1488). 푼 마스터 키는 바로 버려 금고는 열리지 않고, 파일도 바뀌지 않는다.
+    public func matches(_ vault: VaultFile, code: RecoveryCode) throws -> Bool {
+        do {
+            _ = try KeySlots.openRecovery(try vault.readHeader(), code: code)
+            return true
+        } catch KeySlots.Failure.wrongRecoveryCode {
+            return false
+        }
+    }
+
     private func rewrap(_ vault: VaultFile, source: Data, code: RecoveryCode) throws {
         let header = try VaultHeader.split(source).header
         let masterKey = try KeySlots.openRecovery(header, code: code)
@@ -122,5 +135,6 @@ public final class VaultLock: MasterKeySource {
 
     private func hold(_ key: SymmetricKey) {
         held = (key, now().addingTimeInterval(window))
+        onUnlock?()
     }
 }

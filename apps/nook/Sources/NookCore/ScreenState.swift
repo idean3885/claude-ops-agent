@@ -4,7 +4,7 @@ import Foundation
 // ⌘Z 대상 · 편집 화면을 열 때 Touch ID 가 필요한지 같은 판정을 여기 순수 타입으로 두고 결정적 테스트로 고정한다.
 // 여기 문구는 화면에 그대로 나온다. 값(필드 값)은 어떤 문구에도 넣지 않는다.
 
-// MARK: 삭제 예정 · 복구 (DESIGN.md 「흐름」 삭제 · 복구)
+// MARK: 삭제 예정 · 복구 (docs/design/secrets.md 「흐름」 삭제 · 복구)
 
 /// 남은 시간 문구. 분 단위로 올림한다(9분 1초 남으면 10분).
 public enum RemainingTime {
@@ -89,28 +89,20 @@ public struct DeletionScope: Equatable {
 }
 
 /// 10분 지난 삭제 예정 항목 정리 시점. 금고가 잠겨 있으면 정리할 수 없고 앱 시작 때 Touch ID 를 묻지 않으므로,
-/// 앱 재시작 뒤 첫 잠금 해제 때 바로 지우고 앱이 켜져 있는 동안은 타이머로 지운다(잠겨 있으면 건너뛴다).
+/// 금고를 열 때마다 바로 지우고 열려 있는 동안은 타이머로 지운다(잠겨 있으면 건너뛴다).
+/// 첫 해제 때만 지우면, 잠긴 사이 10분이 지난 항목이 다음에 열었을 때 목록에 다시 보인다 (#1488).
 public final class DeletionPurger {
     private let isUnlocked: () -> Bool
     private let purge: () -> Void
-    private var purgedSinceLaunch = false
 
     public init(isUnlocked: @escaping () -> Bool, purge: @escaping () -> Void) {
         self.isUnlocked = isUnlocked
         self.purge = purge
     }
 
-    /// 앱이 금고를 연 직후(Touch ID 확인 뒤). 앱 재시작 뒤 처음이면 정리한다.
-    public func vaultUnlocked() {
-        guard !purgedSinceLaunch, isUnlocked() else { return }
-        purgedSinceLaunch = true
-        purge()
-    }
-
-    /// 주기 점검. 열려 있을 때만 정리한다. 잠겨 있으면 Touch ID 를 묻지 않고 건너뛴다.
+    /// 금고가 열린 직후(VaultLock.onUnlock)와 주기 점검에서 부른다. 잠겨 있으면 Touch ID 를 묻지 않고 건너뛴다.
     public func tick() {
         guard isUnlocked() else { return }
-        purgedSinceLaunch = true
         purge()
     }
 }
@@ -145,7 +137,7 @@ public enum EditorOpening: Equatable {
     }
 }
 
-// MARK: 값 참조 (DESIGN.md 「흐름」 값 참조)
+// MARK: 값 참조 (docs/design/secrets.md 「흐름」 값 참조)
 
 /// 값을 가리키는 경로 (#1507). 값은 「항목 › 필드」로만 가리킨다. 값 이름은 같은 항목 · 같은 용도에서 겹쳐 구분되지 않는다.
 public enum ValuePath {
@@ -196,7 +188,7 @@ public enum ExistingValueNotice {
     }
 }
 
-/// 값이 함께 지워질 때의 확인 문구 (DESIGN.md 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
+/// 값이 함께 지워질 때의 확인 문구 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
 public enum ValueRemovalNotice {
     /// 항목을 지울 때: 그 항목만 쓰던 값(값마다 경로 하나). 값은 삭제 예정 10분이 지나 삭제가 확정될 때 함께 지워진다.
     public static func itemDeletion(_ paths: [String]) -> String {
@@ -335,10 +327,30 @@ public enum UsageGuide {
     }
 }
 
-/// 단축키 표시. 수식 키 순서는 macOS 메뉴와 같다(⌃ ⌥ ⇧ ⌘).
-public enum HotKeyLabel {
-    public static func text(control: Bool, option: Bool, shift: Bool, command: Bool, key: String) -> String {
-        (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "") + key
+/// 셸에 알리는 상태 한 줄 (#1488). 셸의 화면에 보이고 같은 로그인 세션의 다른 프로세스도 볼 수 있어, 정해진 문구만 둔다.
+/// 사람이 할 일이 있으면 잠김 · 열림보다 먼저 알린다.
+public enum VaultStatusLine: CaseIterable {
+    case missing
+    case needsRecovery
+    case accessibilityOff
+    case locked
+    case unlocked
+
+    public static func of(vaultExists: Bool, lock: VaultLock.State, accessibilityTrusted: Bool) -> VaultStatusLine {
+        guard vaultExists else { return .missing }
+        if lock == .needsRecovery { return .needsRecovery }
+        guard accessibilityTrusted else { return .accessibilityOff }
+        return lock == .locked ? .locked : .unlocked
+    }
+
+    public var text: String {
+        switch self {
+        case .missing: return "금고가 없습니다"
+        case .needsRecovery: return "복구 코드로 금고를 열어야 합니다"
+        case .accessibilityOff: return "손쉬운 사용이 꺼져 있습니다"
+        case .locked: return "금고 잠김"
+        case .unlocked: return "금고 열림"
+        }
     }
 }
 
@@ -376,8 +388,8 @@ public enum AgentAttention: Equatable {
 
     public var line: String {
         switch self {
-        case .notificationsOff: return "알림이 꺼져 있습니다 · 설정 › 에이전트에서 켜기"
-        case .adapterNeedsReconfirmation(let name): return "어댑터 「\(name)」 다시 확인 필요 · 설정 › 어댑터"
+        case .notificationsOff: return "알림이 꺼져 있습니다 · 금고 설정 › 에이전트에서 켜기"
+        case .adapterNeedsReconfirmation(let name): return "어댑터 「\(name)」 다시 확인 필요 · 금고 설정 › 어댑터"
         }
     }
 
@@ -408,11 +420,11 @@ public enum AgentNotice {
 
     public static func reconfirmation(adapterName: String, item: String) -> (title: String, body: String) {
         ("어댑터 「\(adapterName)」 다시 확인 필요",
-         "\(item) 요청을 실행하지 않았습니다. 실행 파일이 등록 때와 다릅니다. 설정 › 어댑터에서 「다시 확인」(Touch ID)")
+         "\(item) 요청을 실행하지 않았습니다. 실행 파일이 등록 때와 다릅니다. 금고 설정 › 어댑터에서 「다시 확인」(Touch ID)")
     }
 }
 
-/// 인증 방식 저장 확인 문구 (DESIGN.md 「흐름」 에이전트 요청). 기본 주소와 자리(용도 → 위치 · 이름)만 보이고 값은 없다.
+/// 인증 방식 저장 확인 문구 (docs/design/secrets.md 「흐름」 에이전트 요청). 기본 주소와 자리(용도 → 위치 · 이름)만 보이고 값은 없다.
 /// Touch ID 확인 대화상자의 이유 문구로 쓴다. 에이전트가 제안한 것과 편집 화면에서 고친 것이 같은 문구다.
 public enum AuthSchemePrompt {
     public static func reason(item: String, scheme: AuthScheme) -> String {
@@ -472,7 +484,7 @@ public enum ItemLabel {
     }
 }
 
-// MARK: 입력 · 복사 (DESIGN.md 「흐름」 단축키 입력, #1507)
+// MARK: 입력 · 복사 (docs/design/secrets.md 「흐름」 단축키 입력, #1507)
 
 /// 관리 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
 public enum InputButton: Equatable {
@@ -505,12 +517,17 @@ public enum InputButton: Equatable {
     }
 }
 
-/// 단축키를 누를 때 앞 앱을 입력할 앱으로 기억할지. 이 앱 자신이 앞이면(이미 앞에 있는 관리 윈도우에서 다시 누름)
-/// 기억을 바꾸지 않는다. 앞 앱을 알 수 없어도 바꾸지 않는다.
-public enum InputTarget {
-    public static func remembers(front: AppIdentity?, own: AppIdentity) -> Bool {
-        guard let front else { return false }
-        return !FrontAppGuard.isOwn(front, own: own)
+/// 단축키를 누른 순간의 앞 앱을 입력할 앱으로 기억할지.
+public enum InputTarget: Equatable {
+    case remember
+    /// 관리 윈도우가 이미 앞에 있다. 기억한 앱을 그대로 두어 「입력」을 이어서 누를 수 있다.
+    case keep
+    /// 셸(팝오버의 시작 버튼으로 엶)이 앞이거나 앞 앱을 알 수 없다. 아이콘으로 연 것과 같아 「입력」이 꺼진다.
+    case forget
+
+    public static func decide(front: AppIdentity?, own: AppIdentity, shellBundleID: String) -> InputTarget {
+        guard let front, front.bundleID != shellBundleID else { return .forget }
+        return FrontAppGuard.isOwn(front, own: own) ? .keep : .remember
     }
 }
 

@@ -20,14 +20,14 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var delegations: [AdapterKind: Delegation]
     /// 인증 방식 (ADR-0053 「도메인」 인증 방식, #1485). 정하지 않았으면 nil 이다.
     public var authScheme: AuthScheme?
-    /// 에이전트 요청에 쓸 어댑터 (DESIGN.md 「흐름」 어댑터 등록: 항목은 등록한 어댑터를 대상 종류로 고를 수 있다, #1485).
+    /// 에이전트 요청에 쓸 어댑터 (docs/design/secrets.md 「흐름」 어댑터 등록: 항목은 등록한 어댑터를 대상 종류로 고를 수 있다, #1485).
     /// nil 이면 항목 종류로 정한다(deliveryAdapter).
     public var adapter: AdapterKind?
-    /// 터널 너머 API (DESIGN.md 「흐름」 에이전트 요청, #1485). API 자격 증명 항목이 터널을 여는 SSH 자격 증명 항목을 가리킨다. 이전 금고는 nil 이다.
+    /// 터널 너머 API (docs/design/secrets.md 「흐름」 에이전트 요청, #1485). API 자격 증명 항목이 터널을 여는 SSH 자격 증명 항목을 가리킨다. 이전 금고는 nil 이다.
     public var tunnel: Tunnel?
     /// 시스템 암호 앱에도 넣어 두었다는 사람의 기록 (#1509). 앱이 확인한 것이 아니다. 계정 · 암호가 바뀌면 암호 앱도 고치라고 알린다.
     public var inPasswordsApp: Bool
-    /// 삭제 예정이 된 시각 (DESIGN.md 「흐름」 삭제 · 복구, #1485). nil 이면 삭제 예정이 아니다.
+    /// 삭제 예정이 된 시각 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1485). nil 이면 삭제 예정이 아니다.
     public internal(set) var deletedAt: Date?
 
     public init(id: UUID = UUID(), environment: String, name: String, destination: Destination,
