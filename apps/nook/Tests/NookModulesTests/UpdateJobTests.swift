@@ -22,17 +22,38 @@ final class UpdateTriggerTests: XCTestCase {
     // 스크립트가 검사하는 초 단위 UTC 모양이어야 한다.
     func test_요청_시각_릴리즈_태그_버전을_트리거_파일에_쓴다() throws {
         let trigger = UpdateTrigger(url: folder.appendingPathComponent("Nook/update-request"))
-        let request = try trigger.submit(try release(), now: time)
+        let request = try XCTUnwrap(trigger.submit(try release(), installed: "0.11.0", now: time))
         XCTAssertEqual(try String(contentsOf: trigger.url, encoding: .utf8),
                        #"{"requestedAt":"2027-01-15T08:00:00Z","tag":"v12.6.0","version":"0.12.0"}"#)
         XCTAssertEqual(request.id, "2027-01-15T08:00:00Z")
+    }
+
+    // 설치된 것과 같거나 낮은 버전으로 작업을 깨우면 사람은 업데이트가 실패한 것으로 읽는다.
+    func test_설치된_것보다_높지_않으면_쓰지_않는다() throws {
+        let trigger = UpdateTrigger(url: folder.appendingPathComponent("Nook/update-request"))
+        for installed in ["0.12.0", "0.13.0", "-", nil] {
+            XCTAssertNil(try trigger.submit(try release(), installed: installed, now: time))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trigger.url.path))
+    }
+
+    // launchd 는 파일이 바뀌는 순간 작업을 띄운다. 제자리에 덮어쓰면 작업이 반쪽 요청을 읽는다.
+    // 먼저 연 쪽이 이전 내용을 그대로 읽으면 이름을 바꿔 넣은 것이다.
+    func test_요청은_제자리에_덮어쓰지_않는다() throws {
+        let trigger = UpdateTrigger(url: folder.appendingPathComponent("Nook/update-request"))
+        _ = try trigger.submit(try release(), installed: "0.11.0", now: time)
+        let before = try String(contentsOf: trigger.url, encoding: .utf8)
+        let opened = try FileHandle(forReadingFrom: trigger.url)
+        _ = try trigger.submit(try release(), installed: "0.11.0", now: time.addingTimeInterval(60))
+        XCTAssertEqual(String(decoding: try XCTUnwrap(opened.readToEnd()), as: UTF8.self), before)
+        XCTAssertNotEqual(try String(contentsOf: trigger.url, encoding: .utf8), before)
     }
 
     // 같은 사용자의 다른 프로그램이 요청을 바꿔 끼우지 못하게 0600 이고, 쓰는 도중의 반쪽 파일을 작업이 읽지 않게
     // 임시 파일에 쓴 뒤 이름을 바꾼다(같은 폴더에 임시 파일이 남지 않는다).
     func test_트리거_파일은_0600_이고_임시_파일을_남기지_않는다() throws {
         let trigger = UpdateTrigger(url: folder.appendingPathComponent("Nook/update-request"))
-        _ = try trigger.submit(try release(), now: time)
+        _ = try trigger.submit(try release(), installed: "0.11.0", now: time)
 
         let permissions = try FileManager.default.attributesOfItem(atPath: trigger.url.path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
@@ -78,6 +99,22 @@ final class UpdateWatchTests: XCTestCase {
         XCTAssertEqual(watch.poll(now: Date(timeIntervalSince1970: 1_800_000_000 + 31 * 60)).progress, .none)
     }
 
+    // 켜져 있는 앱이 결과를 끝없이 기다리면 진행 문구가 남고 버튼이 다시 나오지 않는다.
+    func test_결과가_오지_않으면_기다림을_끝낸다() throws {
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        func status(_ request: String, _ state: UpdateStatus.State) -> UpdateStatus { UpdateStatus(state: state, request: request, at: "", log: "") }
+        let wait = UpdateWait(request: "B", since: began)
+        let late = began.addingTimeInterval(60)
+        XCTAssertFalse(wait.isLost(.none, now: began.addingTimeInterval(59)), "작업이 뜨는 중이다")
+        XCTAssertTrue(wait.isLost(.none, now: late), "작업이 뜨지 않았거나 진행 중 표시가 낡았다")
+        XCTAssertTrue(wait.isLost(.finished(status("A", .succeeded)), now: late), "이전 결과만 있다")
+        XCTAssertFalse(wait.isLost(.running(status("B", .running)), now: late.addingTimeInterval(600)), "오래 걸려도 진행 중이면 기다린다")
+        XCTAssertFalse(wait.isLost(.finished(status("B", .failed)), now: late), "이 요청의 결과가 왔다")
+        let restarted = UpdateWait(request: nil, since: began)
+        XCTAssertTrue(restarted.matches(status("B", .succeeded)))
+        XCTAssertTrue(restarted.isLost(.none, now: late))
+    }
+
     // 1분 넘게 같은 문구면 멈춘 것으로 보인다. 작업이 적은 단계를 읽고, 점은 1개부터 5개까지 되풀이한다.
     func test_지금_하는_일과_움직이는_점을_보인다() throws {
         XCTAssertNil(watch.stage)
@@ -94,10 +131,10 @@ final class UpdateWatchTests: XCTestCase {
 
     // 실패하면 사람이 할 일을 알려야 한다. 코드만 보이면 다시 눌러도 되는지 모른다.
     func test_실패_사유는_사람이_할_일로_보인다() {
-        for reason in ["bad-request", "download-failed", "version-mismatch", "not-newer", "install-failed", "interrupted", nil] {
+        for reason in ["bad-request", "download-failed", "version-mismatch", "not-newer", "install-failed", "apps-failed", "setup-failed", "interrupted", nil] {
             let text = UpdateStatus(state: .failed, request: "r", at: "a", log: "/l", reason: reason).reasonText
             XCTAssertFalse(text.contains("-"), text)
-            XCTAssertTrue(text.contains("다시 누르세요") || reason == "not-newer", text)
+            XCTAssertTrue(text.contains("다시 누르세요") || ["not-newer", "apps-failed", "setup-failed"].contains(reason), text)
         }
     }
 

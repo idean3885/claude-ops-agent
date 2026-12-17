@@ -45,14 +45,37 @@ final class VaultItemTests: XCTestCase {
         XCTAssertEqual(WebDefaults.inputOrder, [.field(name: "아이디"), .tab, .field(name: "암호")])
     }
 
-    // 입력 순서는 항목마다 다르다. 칸 · Tab · Enter 를 늘어놓은 대로 타이핑해야 도구마다 다른 폼을 채운다.
-    func test_입력_순서대로_칸_값과_Tab_Enter_를_타이핑한다() throws {
+    // Tab · Enter 의 자리는 항목마다 다르다. 그 자리를 지켜야 도구마다 다른 폼을 채우고, 칸은 화면에 보이는 순서대로 친다.
+    func test_화면_순서대로_칸_값과_Tab_Enter_를_타이핑한다() throws {
         var draft = try webItem()
         draft.addText("앱키", fixtureValue(5), purpose: .appKey)
         draft.item.inputOrder = [.field(name: "앱키"), .enter, .field(name: "아이디"), .tab, .field(name: "암호"), .enter]
         let contents = try vaultContents(draft)
         XCTAssertEqual(try contents.typingSteps(for: draft.item),
-                       [.text(fixtureValue(5)), .enter, .text("dummy-user"), .tab, .text(fixtureValue(1)), .enter])
+                       [.text("dummy-user"), .enter, .text(fixtureValue(1)), .tab, .text(fixtureValue(5)), .enter])
+    }
+
+    // 상황: 이전 버전의 편집 화면에서 줄을 옮겨 저장했다. 화면은 바뀐 순서인데 저장된 입력 순서는 이전 그대로다.
+    // 기대: 다시 저장하지 않아도 화면 순서대로 친다. 이전 순서로 치면 암호가 아이디 입력란에 들어가 화면에 보인다.
+    func test_이미_순서가_어긋난_항목도_화면_순서대로_친다() throws {
+        var draft = try webItem()
+        draft.item.fields.reverse()
+        XCTAssertEqual(draft.item.inputOrder, WebDefaults.inputOrder)
+        let contents = try vaultContents(draft)
+        let expected: [TypingStep] = [.text(fixtureValue(1)), .tab, .text("dummy-user")]
+        XCTAssertEqual(try contents.typingSteps(for: draft.item), expected)
+        let request = DeliveryRequest(item: draft.item, adapter: .typing, action: "type", arguments: [])
+        XCTAssertEqual(try TypingAdapter.steps(request, fields: try contents.resolvedFields(of: draft.item)), expected, "실제 입력이 거치는 길")
+    }
+
+    // 타이핑하지 않기로 한 칸은 화면에 있어도 치지 않는다. 같은 칸을 두 번 치는 순서는 맞춰 채울 수 없어 그대로 둔다.
+    func test_순서에서_뺀_칸은_치지_않고_두_번_치는_순서는_그대로다() throws {
+        var draft = try webItem()
+        draft.addText("앱키", fixtureValue(5), purpose: .appKey)
+        draft.item.inputOrder = [.field(name: "앱키"), .tab, .field(name: "아이디")]
+        XCTAssertEqual(draft.item.typingOrder, [.field(name: "아이디"), .tab, .field(name: "앱키")])
+        draft.item.inputOrder = [.field(name: "암호"), .tab, .field(name: "아이디"), .tab, .field(name: "암호")]
+        XCTAssertEqual(draft.item.typingOrder, draft.item.inputOrder)
     }
 
     // 순서가 없는 칸을 가리키면 일부만 입력하지 않고 아무것도 입력하지 않는다.

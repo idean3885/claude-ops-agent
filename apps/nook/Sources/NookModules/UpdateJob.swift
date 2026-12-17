@@ -36,8 +36,9 @@ public struct UpdateTrigger {
         self.url = url
     }
 
-    /// 임시 파일에 쓰고 이름을 바꿔(원자적) 작업을 깨운다.
-    public func submit(_ release: PublishedRelease, now: Date) throws -> UpdateRequest {
+    /// 설치된 것보다 높은 버전일 때만, 임시 파일에 쓰고 이름을 바꿔(원자적) 작업을 깨운다. 높지 않으면 아무것도 쓰지 않고 nil 이다.
+    public func submit(_ release: PublishedRelease, installed: String?, now: Date) throws -> UpdateRequest? {
+        guard AppUpdate.offer(installed: installed, available: release.version.description) != nil else { return nil }
         let request = UpdateRequest(requestedAt: now, release: release)
         try AtomicFile.write(try request.encoded(), to: url)
         return request
@@ -60,15 +61,17 @@ public struct UpdateStatus: Equatable, Codable {
     public let log: String
     public let version: String?
     public let exitCode: Int?
-    /// 실패 사유 코드(bad-request · download-failed · version-mismatch · not-newer · install-failed · interrupted).
+    /// 실패 사유 코드(bad-request · download-failed · version-mismatch · not-newer · install-failed · apps-failed · setup-failed · interrupted).
     public let reason: String?
 
-    /// 사람에게 보일 실패 사유. 어느 경우든 쓰던 앱은 그대로다.
+    /// 사람에게 보일 실패 사유. apps-failed · setup-failed 는 Nook 이 새 버전이 된 뒤의 실패이고, 나머지는 쓰던 앱이 그대로다.
     public var reasonText: String {
         switch reason {
         case "download-failed": return "새 버전을 받지 못했습니다. 인터넷 연결을 확인한 뒤 다시 누르세요"
         case "not-newer": return "이미 최신 버전입니다"
         case "install-failed": return "설치하지 못했습니다. 서명 확인에서 「허용」을 누르지 않았으면 다시 누르세요"
+        case "apps-failed": return "Nook 은 새 버전이 되었지만 안의 앱을 바꾸지 못했습니다. 홈에서 그 앱을 제거한 뒤 다시 설치하세요"
+        case "setup-failed": return "Nook 은 새 버전이 되었지만 설치를 마무리하지 못했습니다. 안내 문서의 설치 명령을 한 번 실행하세요"
         case "interrupted": return "중간에 끊겼습니다. 다시 누르세요"
         default: return "새 버전을 확인하지 못했습니다. 다시 누르세요"
         }
@@ -117,6 +120,32 @@ public enum ProgressDots {
     public static func text(at time: Date) -> String {
         let step = Int((time.timeIntervalSinceReferenceDate / interval).rounded(.down))
         return String(repeating: ".", count: (step % longest + longest) % longest + 1)
+    }
+}
+
+/// 요청을 쓴 뒤(또는 진행 중에 다시 켜진 뒤) 결과를 기다리는 동안. 작업이 뜨지 않거나 맥이 꺼져 끊기면 결과가 오지 않으므로 기다림을 끝낼 때를 정한다.
+/// 끝내지 않으면 진행 문구가 남고 업데이트 버튼이 다시 나오지 않는다.
+public struct UpdateWait: Equatable {
+    /// 작업이 떠서 running 을 쓰기까지 넉넉한 시간.
+    static let startLimit: TimeInterval = 60
+    /// 이 앱이 쓴 요청의 이름. 다시 켜진 앱은 모르므로 nil 이고, 그때는 상태 파일의 것을 따른다.
+    let request: String?
+    let since: Date
+
+    public init(request: String?, since: Date) {
+        self.request = request
+        self.since = since
+    }
+
+    /// 이 요청의 결과인가. 상태 파일이 아직 이전 요청을 가리키면 작업이 시작되기 전이다.
+    public func matches(_ status: UpdateStatus) -> Bool { request == nil || status.request == request }
+
+    public func isLost(_ progress: UpdateWatch.Progress, now: Date) -> Bool {
+        switch progress {
+        case .running: return false
+        case .finished(let status) where matches(status): return false
+        case .none, .finished: return now.timeIntervalSince(since) >= Self.startLimit
+        }
     }
 }
 

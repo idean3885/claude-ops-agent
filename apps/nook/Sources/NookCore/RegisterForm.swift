@@ -244,12 +244,13 @@ public struct RegisterForm: Equatable {
         let targets = delegationTargets
         for target in targets { saved[target] = delegation(for: target) }
         if !targets.contains(.ssh) { saved[.ssh] = nil }
-        let item = VaultItem(id: editingID ?? UUID(), environment: environment.trimmingCharacters(in: .whitespaces),
+        var item = VaultItem(id: editingID ?? UUID(), environment: environment.trimmingCharacters(in: .whitespaces),
                              name: name.trimmingCharacters(in: .whitespaces), destination: destination,
                              fields: named, inputOrder: completedInputOrder(named), allowedCommands: commands,
                              memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
                              adapter: adapter, tunnel: try resolvedTunnel(),
                              inPasswordsApp: inPasswordsApp && offersPasswordsApp)
+        item.inputOrder = item.typingOrder   // 줄을 옮겼으면 입력 순서도 옮긴 순서다.
         try item.validate()
         return ItemDraft(item: item, values: values)
     }
@@ -368,7 +369,7 @@ public struct RegisterForm: Equatable {
                                 remotePort: Int(tunnel.remotePort.trimmingCharacters(in: .whitespaces)) ?? 0)
     }
 
-    /// 필드 줄을 위아래로 옮긴다. delta 는 -1(위) · +1(아래)이다. 입력 순서는 이름으로 가리키므로 그대로다.
+    /// 필드 줄을 위아래로 옮긴다. delta 는 -1(위) · +1(아래)이다. 저장하면 이 순서대로 입력한다(VaultItem.typingOrder).
     public mutating func moveField(at index: Int, by delta: Int) {
         let target = index + delta
         guard fields.indices.contains(index), fields.indices.contains(target) else { return }

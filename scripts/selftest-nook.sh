@@ -165,7 +165,7 @@ else
   fail "실행기 밖 자식 프로세스 생성(또는 실행기 없음: $RUNNER_SPAWNS):"; echo "$SPAWN"
 fi
 
-# 9. 빌드 산출물(번들 · 컴파일 캐시)의 기본 자리는 플러그인 설치본 밖이다. 업데이트의 출처 대조가 설치본 안 산출물을 보지 않기 때문이다.
+# 9. 빌드 산출물(번들 · 컴파일 캐시)의 기본 자리는 소스 폴더 밖이다. 사람이 받아 둔 레포에 산출물을 남기지 않는다.
 #    swift build 호출(앱 · 명령줄 도구 · 경로 조회)은 모두 같은 컴파일 캐시 자리를 쓴다.
 BUILD_SH="$PKG/scripts/build.sh"
 SWIFT_BUILDS="$(grep -cE '^[^#]*swift build' "$BUILD_SH")"
@@ -246,6 +246,7 @@ release_git init --quiet
 publish 0.11.0 old; release_git tag v10.11.0
 publish 0.12.0 release; release_git tag v10.12.0
 publish 0.12.0 branch; release_git branch v10.12.0; release_git branch trick
+publish 0.14.0 branch-only; release_git branch v10.14.0   # 태그 없이 브랜치만 있다
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.11.5</string></dict></plist>' > "$FAKE_APP/Contents/Info.plist"
 # 사람의 git 설정이 쓰이면 주소가 없는 자리로 바뀌어 받기가 실패한다.
 printf '[url "file:///nowhere/"]\n\tinsteadOf = file://\n' > "$FAKE_HOME/.gitconfig"
@@ -281,11 +282,29 @@ grep -q '"state":"running"' "$SEEN" 2>/dev/null || UPDATE_FAILS="$UPDATE_FAILS �
 request v10.12.0 0.12.0; run_update "$FAKE_FAIL"
 { status_has '"state":"failed"' && status_has '"exitCode":3' && status_has '"reason":"install-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 실패:상태"
 request v10.13.0 0.13.0; run_update "$FAKE_OK"; not_installed download-failed || UPDATE_FAILS="$UPDATE_FAILS 없는태그"
+request v10.14.0 0.14.0; run_update "$FAKE_OK"; not_installed download-failed || UPDATE_FAILS="$UPDATE_FAILS 태그아닌브랜치"
 request v10.12.0 0.13.0; run_update "$FAKE_OK"; not_installed version-mismatch || UPDATE_FAILS="$UPDATE_FAILS 다른버전"
 request v10.11.0 0.11.0; run_update "$FAKE_OK"; not_installed not-newer || UPDATE_FAILS="$UPDATE_FAILS 낮은버전"
 for tag in trick main '--upload-pack=x' 'v10.12.0/../x' ''; do
   request "$tag" 0.12.0; run_update "$FAKE_OK"; not_installed bad-request || UPDATE_FAILS="$UPDATE_FAILS 태그모양:$tag"
 done
+# Nook 은 바뀌었는데 안의 앱을 바꾸지 못하면 사유가 다르다. 다시 업데이트해서 풀리지 않는다.
+FAKE_APPS="$DIST/fake-install-apps"; printf '#!/usr/bin/env bash\nsed -i "" s/0.11.5/0.12.0/ "%s"\nexit 75\n' "$FAKE_APP/Contents/Info.plist" > "$FAKE_APPS"; chmod +x "$FAKE_APPS"
+request v10.12.0 0.12.0; run_update "$FAKE_APPS"
+{ status_has '"state":"failed"' && status_has '"reason":"apps-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 안의앱실패"
+sed -i "" s/0.12.0/0.11.5/ "$FAKE_APP/Contents/Info.plist"; sed -i "" 's/^exit 75$/exit 1/' "$FAKE_APPS"
+request v10.12.0 0.12.0; run_update "$FAKE_APPS"
+{ status_has '"state":"failed"' && status_has '"reason":"setup-failed"'; } || UPDATE_FAILS="$UPDATE_FAILS 마무리실패"
+{ grep -q '^APPS_FAILED=75$' "$PKG/scripts/install.sh" && grep -q 'exit "$APPS_FAILED"' "$PKG/scripts/install.sh"; } || UPDATE_FAILS="$UPDATE_FAILS 종료코드"
+sed -i "" s/0.12.0/0.11.5/ "$FAKE_APP/Contents/Info.plist"
+# 이미 돌고 있으면 겹쳐 돌지 않는다.
+BEFORE="$(cat "$SUPPORT_DIR/update-status.json")"; mkdir "$SUPPORT_DIR/update.lock"; echo $$ > "$SUPPORT_DIR/update.lock/pid"
+request v10.12.0 0.12.0; run_update "$FAKE_OK"
+{ [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json")" = "$BEFORE" ] && [ -d "$SUPPORT_DIR/update.lock" ]; } || UPDATE_FAILS="$UPDATE_FAILS 겹쳐돎"
+rm -rf "$SUPPORT_DIR/update.lock" "$SUPPORT_DIR/update-request"
+grep -A6 'if updates.resume() {' "$SOURCES/NookShell/ShellDelegate.swift" | grep -q 'self.open(.home)' || UPDATE_FAILS="$UPDATE_FAILS 다시켜면홈"
+# 판정(UpdateWait)은 단위 테스트가 보고, 여기서는 켜져 있는 앱이 그 판정으로 기다림을 끝내는지 본다.
+grep -A1 'wait.isLost(progress' "$SOURCES/NookShell/UpdateFlow.swift" | grep -q 'stopWaiting()' || UPDATE_FAILS="$UPDATE_FAILS 기다림끝냄"
 { [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"
@@ -619,6 +638,7 @@ case "$name" in
     case "$1" in
       print) [ -e "$state/reg-${2##*/}" ] ;;
       bootout)
+        [ ! -e "$state/stuck-${2##*/}" ] || exit 5
         program="$(cat "$state/reg-${2##*/}" 2>/dev/null)" || exit 3
         rm -f "$state/reg-${2##*/}"
         [ -e "$state/hold-$(basename "$program")" ] || rm -f "$state/run-$(basename "$program")" ;;
@@ -772,6 +792,38 @@ else
   expect 다시설치 modules install secrets
   expect 다시설치:금고 vault_kept
   report "제거는 정상 종료를 먼저 요청하고 금고를 남기며, 업데이트해도 되살아나지 않는다"
+
+  # 셸 교체 실패 (#1525). 업데이트가 어디서 실패하든 쓰던 Nook 이 그대로 돌고 있어야 한다.
+  shell_is() { cmp -s "$SHELL_AT/Contents/MacOS/NookShell" "$LAB/$1/Nook.app/Contents/MacOS/NookShell" && codesign --verify --deep --strict "$SHELL_AT" 2>/dev/null; }
+  shell_kept() { shell_is v1 && running_app NookShell && [ -z "$(find "$H/Apps" -maxdepth 1 -name '.Nook.app.*')" ]; }
+  expect 교체전 install_nook v1; expect 교체전:셸 shell_kept
+  mkdir -p "$LAB/tampered"; ditto "$LAB/v2/Nook.app" "$LAB/tampered/Nook.app"; echo x >> "$LAB/tampered/Nook.app/Contents/Resources/modules.json"
+  mv "$STATE/log" "$STATE/log.swap"
+  refuse 서명다름 install_nook tampered NOOK_UPDATE_JOB=1; expect 서명다름:쓰던앱 shell_kept
+  refuse 서명다름:앱을끝냄 grep -q '^osascript .*nook.shell$' "$STATE/log"
+  # 앱을 끝낸 뒤 바꾸지 못한다(잠긴 파일).
+  chflags uchg "$SHELL_AT"
+  refuse 바꾸지못함 install_nook v2 NOOK_UPDATE_JOB=1
+  chflags nouchg "$SHELL_AT"; expect 바꾸지못함:쓰던앱 shell_kept
+  expect 바꾸지못함:끝냈다가다시띄움 grep -q '^osascript .*nook.shell$' "$STATE/log"
+  # 쓰던 앱을 옆으로 옮긴 뒤 새 앱을 놓지 못한다. 새 앱을 옮기는 mv 만 실패하게 한다.
+  mkdir -p "$LAB/mv-fails"; printf '#!/bin/bash\ncase "$1" in */.Nook.app.new) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$LAB/mv-fails/mv"; chmod +x "$LAB/mv-fails/mv"
+  refuse 놓지못함 install_nook v2 NOOK_UPDATE_JOB=1 PATH="$LAB/mv-fails:/usr/bin:/bin:/usr/sbin:/sbin"; expect 놓지못함:쓰던앱 shell_kept
+  # 앱은 끝냈는데 등록을 내리지 못한다. 등록이 남아 있어도 앱은 다시 떠야 한다.
+  : > "$STATE/stuck-io.github.idean3885.nook.shell"
+  refuse 등록못내림 install_nook v2 NOOK_UPDATE_JOB=1; expect 등록못내림:쓰던앱 shell_kept
+  rm "$STATE/stuck-io.github.idean3885.nook.shell"
+  # 쓰던 앱 안에 잠긴 파일이 있다. 이미 놓은 새 앱을 지우지 않고 설치를 마친다.
+  chflags uchg "$SHELL_AT/Contents/Resources/modules.json"
+  expect 잠긴파일 install_nook v2 NOOK_UPDATE_JOB=1; expect 잠긴파일:새앱 shell_is v2; expect 잠긴파일:실행 running_app NookShell
+  expect 잠긴파일:뒷정리 test -z "$(find "$H/Apps" -maxdepth 1 -name '.Nook.app.*')"
+  expect 다시이전앱 install_nook v1
+  # 바꾸는 도중에 끊겨 쓰던 앱이 옆에만 있다. 이번에도 실패하지만 쓰던 앱은 돌아온다.
+  mv "$SHELL_AT" "$H/Apps/.Nook.app.old"
+  refuse 끊긴뒤 install_nook tampered NOOK_UPDATE_JOB=1; expect 끊긴뒤:쓰던앱 shell_kept
+  expect 다시하면됨 install_nook v2 NOOK_UPDATE_JOB=1; expect 다시하면됨:새앱 shell_is v2
+  expect 원래대로 install_nook v1
+  report "Nook 을 바꾸다 실패하면 쓰던 Nook 이 그대로 남아 돌고 있다"
 
   # 거부: 목록에 없는 id 와 서명이 맞지 않는 앱. 쓰던 앱은 그대로 돌고 있어야 한다.
   for id in nosuch ../secrets '' 'secrets/../capture'; do expect "모르는id:$id" code_is 65 modules install "$id"; expect "모르는id제거:$id" code_is 65 modules remove "$id"; done

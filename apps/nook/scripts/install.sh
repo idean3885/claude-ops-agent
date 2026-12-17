@@ -138,8 +138,34 @@ fi
 
 report_stage installing
 # 3. 셸을 끝내고 교체한다. 설치된 모듈은 여기서 건드리지 않고 5 가 바꾼다.
+#    새 앱을 같은 폴더에 복사해 서명을 확인한 뒤에야 쓰던 앱을 끝낸다. 그 뒤로 어디서 실패하든 쓰던 앱을 제자리에 두고 다시 띄운다.
 #    이전 버전의 Nook 은 지금 Secrets 가 쓰는 LaunchAgent 이름으로 떠 있어 그 등록도 내린다.
 [ -w "$TARGET_DIR" ] || { echo "install.sh: $TARGET_DIR 에 쓸 수 없다. 관리자(admin) 계정에서 실행한다." >&2; exit 1; }
+[ -d "$DIST/Nook.app" ] || { echo "install.sh: 설치할 번들이 없다: $DIST/Nook.app" >&2; exit 1; }
+NEW_SHELL="$TARGET_DIR/.Nook.app.new"; OLD_SHELL="$TARGET_DIR/.Nook.app.old"
+SWAPPED=0
+# 잠긴 파일이 들어 있어도 지운다. 지우지 못한 나머지는 설치를 막지 않는다.
+drop() { chflags -R nouchg "${1:?}" 2>/dev/null || true; rm -rf "${1:?}" 2>/dev/null || true; }
+# 지난 설치가 바꾸는 도중에 끊겼으면(맥이 꺼짐) 쓰던 앱이 옆에 남아 있다.
+if [ -d "$OLD_SHELL" ] && [ ! -d "$TARGET" ]; then mv "$OLD_SHELL" "$TARGET"; fi
+drop "$NEW_SHELL"; drop "$OLD_SHELL"
+keep_shell() {
+  local code=$?
+  trap - EXIT
+  set +e
+  # 새 앱이 제자리에 놓인 뒤에는 그것을 지킨다. 그 전이면 쓰던 앱을 제자리에 둔다.
+  if [ "$SWAPPED" = 0 ] && [ -d "$OLD_SHELL" ] && [ ! -d "$TARGET" ]; then mv "$OLD_SHELL" "$TARGET"; fi
+  drop "$NEW_SHELL"
+  # 등록이 남아 있어도 앱은 꺼져 있을 수 있어, 도는지로 판단한다.
+  if [ -d "$TARGET" ] && ! running NookShell && ! running Nook; then
+    { [ -f "$SHELL_PLIST" ] && register "$SHELL_BUNDLE_ID" "$SHELL_PLIST"; } || "$OPEN" -g "$TARGET" \
+      || echo "install.sh: Nook 을 다시 띄우지 못했다. 응용 프로그램에서 Nook 을 연다." >&2
+  fi
+  exit "$code"
+}
+trap keep_shell EXIT
+ditto "$DIST/Nook.app" "$NEW_SHELL"
+verify_shell "$NEW_SHELL" || { echo "install.sh: 새 Nook 의 서명이 맞지 않는다. 설치하지 않는다." >&2; exit 1; }
 quit_app "$SHELL_BUNDLE_ID" NookShell || { echo "install.sh: Nook 이 종료되지 않는다." >&2; exit 1; }
 unregister "$SHELL_BUNDLE_ID" || { echo "install.sh: LaunchAgent 등록을 내리지 못했다: $SHELL_BUNDLE_ID" >&2; exit 1; }
 quit_app "$PREVIOUS_BUNDLE_ID" Nook || { echo "install.sh: 이전 버전의 Nook 이 종료되지 않는다." >&2; exit 1; }
@@ -148,10 +174,10 @@ if [ -f "$SECRETS_PENDING" ]; then
 fi
 # 사람이 방금 누른 모듈 설치가 셸 안의 앱을 복사하는 중일 수 있다.
 wait_unlocked 60 || { echo "install.sh: 앱 설치 작업이 끝나지 않는다. 잠시 뒤 다시 실행한다." >&2; exit 1; }
-[ -d "$DIST/Nook.app" ] || { echo "install.sh: 설치할 번들이 없다: $DIST/Nook.app" >&2; exit 1; }
-rm -rf "${TARGET:?}"
-ditto "$DIST/Nook.app" "$TARGET"
-verify_shell || { echo "install.sh: 설치한 Nook 의 서명이 맞지 않는다: $TARGET" >&2; exit 1; }
+if [ -d "$TARGET" ]; then mv "$TARGET" "$OLD_SHELL"; fi
+mv "$NEW_SHELL" "$TARGET"
+SWAPPED=1
+drop "$OLD_SHELL"
 echo "install.sh: 설치했다: $TARGET"
 if [ -d "$LEGACY_TARGET_DIR/Nook.app" ]; then
   rm -rf "${LEGACY_TARGET_DIR:?}/Nook.app"
@@ -277,13 +303,16 @@ rm -f "$SUPPORT/source-path"
 # 5. 모듈, 그다음 셸 실행. 셸은 시작하면서 캡처를 미리 띄우므로, 먼저 띄우면 바꾸는 중인 앱을 열어
 #    macOS 가 「손상되었거나 완전하지 않기 때문에 열 수 없습니다」를 띄운다(#1488). 모듈을 바꾸지 못했어도 셸은 띄운다.
 #    설치되어 있던 것만 방금 설치한 셸에 든 것으로 바꾼다. 이전 버전에서 올라오는 중이면 Secrets 를 설치한다.
+# 안의 앱만 실패한 것을 업데이트 작업이 알아보는 종료 코드(update.sh 와 같은 값).
+APPS_FAILED=75
 SYNCED=1
 bash "$TARGET/Contents/Resources/modules.sh" sync || SYNCED=0
 register "$SHELL_BUNDLE_ID" "$SHELL_PLIST"
+trap - EXIT
 echo "install.sh: LaunchAgent 로 실행했다: $SHELL_PLIST (로그인 때 자동 실행)"
 if [ "$SYNCED" = 0 ]; then
   echo "install.sh: Nook 은 바꿨지만 안의 앱을 바꾸지 못했다. 위 출력을 확인하고 install.sh 를 다시 실행한다." >&2
-  exit 1
+  exit "$APPS_FAILED"
 fi
 INSTALLED=""
 for id in $(module_ids "$MODULES_JSON"); do

@@ -187,6 +187,22 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         case purposeKindMismatch
     }
 
+    /// 실제로 타이핑하는 순서. 화면에 보이는 필드 순서대로 치고, Tab · Enter 의 자리와 타이핑하지 않는 필드는 저장된 대로 둔다.
+    /// 저장된 inputOrder 를 그대로 치면, 편집 화면에서 줄을 옮긴 항목이 이전 순서로 쳐져 암호가 아이디 입력란에 들어간다.
+    /// 같은 필드를 두 번 치거나 없는 필드를 가리키는 순서는 맞춰 채울 수 없어 저장된 그대로다(없는 필드는 치기 전에 걸린다).
+    public var typingOrder: [InputStep] {
+        let slots = inputOrder.compactMap { step -> String? in
+            if case .field(let name) = step { return name }
+            return nil
+        }
+        var shown = fields.map(\.name).filter(Set(slots).contains)
+        guard shown.count == slots.count else { return inputOrder }
+        return inputOrder.map { step in
+            if case .field = step { return .field(name: shown.removeFirst()) }
+            return step
+        }
+    }
+
     /// 저장 전 검사. 필드는 하나 이상이고(ADR-0053 「도메인」), 입력 순서가 필드를 이름으로 가리키므로
     /// 필드 이름은 비지 않고 겹치지 않으며, 순서의 필드는 모두 있어야 한다. 인증 방식이 있으면 그 검사도 통과해야 한다.
     /// 칸이 가리키는 값이 있는지는 금고 본문이 본다(VaultContents.save).

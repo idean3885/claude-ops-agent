@@ -114,7 +114,7 @@ public struct VaultContents: Equatable, Codable {
 
     /// 입력 순서를 타이핑 단계로 바꾼다. 순서가 가리키는 필드나 값이 없으면 아무것도 타이핑하지 않도록 실패한다.
     public func typingSteps(for item: VaultItem) throws -> [TypingStep] {
-        try item.inputOrder.map { step in
+        try item.typingOrder.map { step in
             switch step {
             case .field(let fieldName):
                 guard let field = item.field(named: fieldName) else { throw VaultItem.Rejection.unknownFieldInOrder }

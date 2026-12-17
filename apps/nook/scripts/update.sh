@@ -122,7 +122,7 @@ if ! higher "$VERSION" "$INSTALLED"; then
   exit 77
 fi
 
-# 5. 설치 명령. install.sh 는 빌드와 서명이 끝난 뒤에만 앱을 바꾸므로, 그 전에 실패하면 쓰던 앱이 그대로다.
+# 5. 설치 명령. install.sh 는 새 앱의 서명을 확인한 뒤에만 쓰던 앱과 바꾸고, 바꾸다 실패하면 쓰던 앱을 다시 띄운다.
 #    install.sh 는 이 작업 안이면(NOOK_UPDATE_JOB=1) 이 작업의 등록을 내리지 않는다. 컴파일 캐시도 받은 폴더 안에 새로 만든다.
 echo building > "$NOOK_UPDATE_STAGE"
 export NOOK_UPDATE_JOB=1 NOOK_SCRATCH="$FETCHED/build"
@@ -132,7 +132,13 @@ else
   bash "$SOURCE/scripts/install.sh"
 fi
 code=$?
-finish "$code"
+# Nook 이 새 버전이 된 뒤의 실패는 업데이트를 다시 눌러 풀 수 없으므로 사유를 나눈다. 75 는 안의 앱만 실패한 것이다(install.sh APPS_FAILED).
+REPLACED="$(plutil -extract CFBundleShortVersionString raw -o - "$INSTALLED_APP/Contents/Info.plist" 2>/dev/null)"
+if [ "$code" -ne 0 ] && [ "$REPLACED" = "$VERSION" ]; then
+  if [ "$code" -eq 75 ]; then finish "$code" apps-failed; else finish "$code" setup-failed; fi
+else
+  finish "$code"
+fi
 if [ "$code" -eq 0 ]; then
   say "업데이트를 마쳤다."
 else

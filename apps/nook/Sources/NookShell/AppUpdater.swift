@@ -37,9 +37,8 @@ enum AppUpdater {
     static func request(completion: @escaping (Outcome) -> Void) {
         fetchLatest { release in
             guard let release else { return completion(.releaseUnknown) }
-            guard AppUpdate.offer(installed: installedVersion, available: release.version.description) != nil else { return completion(.upToDate) }
             do {
-                let request = try UpdateTrigger().submit(release, now: Date())
+                guard let request = try UpdateTrigger().submit(release, installed: installedVersion, now: Date()) else { return completion(.upToDate) }
                 ShellLog.result("update", code: "requested")
                 completion(.started(request))
             } catch {
