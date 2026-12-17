@@ -43,7 +43,7 @@ public struct ItemListRow: Identifiable, Equatable {
     public let id: UUID
     public let label: String
     public let slot: DeleteSlot
-    /// 관리 윈도우(설정의 금고 섹션)에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
+    /// 관리 윈도우에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
     public let input: InputButton
 
     public var isPendingDeletion: Bool { slot != .delete }
@@ -59,11 +59,11 @@ public struct ItemListRow: Identifiable, Equatable {
     }
 
     /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
-    /// inputTarget 은 관리 윈도우만 넘긴다: 단축키 때 기억한 앱이 있는지. nil 이면 입력 버튼을 두지 않는 목록(팝오버)이다.
-    public static func rows(_ items: [VaultItem], at now: Date, inputTarget: Bool? = nil) -> [ItemListRow] {
+    /// showsInput 은 관리 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
+    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false) -> [ItemListRow] {
         items.map { item in
             ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
-                        input: inputTarget.map { InputButton.of(item, hasTarget: $0) } ?? .hidden)
+                        input: showsInput ? InputButton.of(item) : .hidden)
         }
     }
 }
@@ -323,7 +323,7 @@ public enum UsageGuide {
 
     /// 사용 안내 줄에 마우스를 올리면 보이는 설명.
     public static func help(hotKey: String) -> String {
-        "\(hotKey) 는 Nook 관리 윈도우를 엽니다. 항목 줄의 「입력」이 단축키를 누를 때 앞에 있던 앱의 입력란에 입력합니다"
+        "\(hotKey) 는 Nook 관리 윈도우를 엽니다. 항목 줄의 「입력」이 바로 전에 쓰던 앱의 입력란에 입력합니다"
     }
 }
 
@@ -354,7 +354,7 @@ public enum VaultStatusLine: CaseIterable {
     }
 }
 
-/// 설정 화면의 섹션. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
+/// 설정 화면(관리 윈도우의 톱니바퀴)의 섹션. 자주 쓰지 않는 것만 모은다. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
 public enum SettingsSection: String, CaseIterable, Identifiable {
     case vault
     case backup
@@ -490,13 +490,11 @@ public enum ItemLabel {
 public enum InputButton: Equatable {
     /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 타이핑할 텍스트 필드가 없다(파일 키만 있는 항목 등).
     case hidden
-    /// 버튼은 보이되 누를 수 없다: 단축키로 연 윈도우가 아니라 입력할 앱을 모른다(아이콘 · Finder 로 연 경우).
-    case disabled
+    /// 윈도우를 단축키로 열었는지 탭 · Finder 로 열었는지 구분하지 않고 켠다. 입력란에 커서를 두는 것은 사람 몫이다.
     case enabled
 
-    public static func of(_ item: VaultItem, hasTarget: Bool) -> InputButton {
-        guard item.deletedAt == nil, typesAnyField(item) else { return .hidden }
-        return hasTarget ? .enabled : .disabled
+    public static func of(_ item: VaultItem) -> InputButton {
+        item.deletedAt == nil && typesAnyField(item) ? .enabled : .hidden
     }
 
     /// 입력 순서가 가리키는 텍스트 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
@@ -508,26 +506,15 @@ public enum InputButton: Equatable {
         }
     }
 
-    public func help(hotKey: String) -> String {
-        switch self {
-        case .enabled: return "Nook 윈도우를 내리고, 단축키를 누를 때 앞에 있던 앱의 입력란에 입력 순서대로 입력합니다"
-        case .disabled: return "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 로 이 윈도우를 열면 누를 수 있습니다"
-        case .hidden: return ""
-        }
-    }
+    public static let help = "입력: Nook 윈도우를 내리고, 바로 전에 쓰던 앱의 입력란에 입력 순서대로 입력합니다"
 }
 
-/// 단축키를 누른 순간의 앞 앱을 입력할 앱으로 기억할지.
-public enum InputTarget: Equatable {
-    case remember
-    /// 관리 윈도우가 이미 앞에 있다. 기억한 앱을 그대로 두어 「입력」을 이어서 누를 수 있다.
-    case keep
-    /// 셸(팝오버의 시작 버튼으로 엶)이 앞이거나 앞 앱을 알 수 없다. 아이콘으로 연 것과 같아 「입력」이 꺼진다.
-    case forget
-
-    public static func decide(front: AppIdentity?, own: AppIdentity, shellBundleID: String) -> InputTarget {
-        guard let front, front.bundleID != shellBundleID else { return .forget }
-        return FrontAppGuard.isOwn(front, own: own) ? .keep : .remember
+/// 앞에 온 앱을 입력할 앱으로 기억할지.
+public enum InputTarget {
+    /// Nook 의 앱(셸 · 이 앱 · 다른 모듈)은 기억하지 않고 그 전에 쓰던 앱을 그대로 둔다. Nook 을 어디서 열든 「입력」이 칠 곳은 바로 전에 쓰던 앱이다.
+    public static func remembers(_ front: AppIdentity?, own: AppIdentity, nookBundleIDs: Set<String>) -> Bool {
+        guard let front, !FrontAppGuard.isOwn(front, own: own) else { return false }
+        return front.bundleID.map { !nookBundleIDs.contains($0) } ?? true
     }
 }
 
@@ -545,16 +532,17 @@ public enum InputDecision: Equatable {
     }
 
     /// 입력하지 않았을 때 알리는 문구(제목 · 설명). 타이핑하면 알리지 않는다.
-    public func notice(hotKey: String) -> (title: String, detail: String)? {
+    /// 다른 앱의 입력란을 누르면 그 앱을 기억하므로, 열려 있는 윈도우에서 「입력」만 다시 누르면 된다.
+    public func notice() -> (title: String, detail: String)? {
         switch self {
         case .type:
             return nil
         case .noTarget:
-            return ("입력하지 않았습니다.", "입력할 앱을 모릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+            return ("입력하지 않았습니다.", "입력할 앱을 아직 모릅니다. 원하는 입력란에 커서를 둔 뒤 「입력」을 다시 눌러 주세요.")
         case .frontAppChanged:
-            return ("입력하지 않았습니다.", "앞에 있는 앱이 단축키를 누를 때와 다릅니다. 입력란에 커서를 둔 채 \(hotKey) 부터 다시 해 주세요.")
+            return ("입력하지 않았습니다.", "앞에 있는 앱이 Nook 을 열기 전에 쓰던 앱과 다릅니다. 원하는 입력란에 커서를 둔 뒤 「입력」을 다시 눌러 주세요.")
         case .focusStuck:
-            return ("입력을 멈췄습니다.", "Tab 을 눌러도 커서가 다음 입력란으로 가지 않습니다. 그 앱을 닫았다가 다시 열고 \(hotKey) 부터 다시 해 주세요. 그래도 같으면 나머지 필드는 조회 화면의 「복사」로 넣어 주세요.")
+            return ("입력을 멈췄습니다.", "Tab 을 눌러도 커서가 다음 입력란으로 가지 않습니다. 그 앱을 닫았다가 다시 열어 첫 입력란에 커서를 둔 뒤 「입력」을 다시 눌러 주세요. 그래도 같으면 나머지 필드는 조회 화면의 「복사」로 넣어 주세요.")
         }
     }
 }

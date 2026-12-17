@@ -423,7 +423,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let backup = BackupSectionState(folder: NookSettings.load().backupFolderPath,
                                         failed: { if case .failed = vault.lastBackup { return true } else { return false } }())
         if let settings = settingsWindow?.model {
-            vaultState.inputTarget = typing.hasTarget
             settings.vault = vaultState
             settings.backup = backup
             settings.adapters = adapters
@@ -441,10 +440,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 설정
 
-    /// 실행 중인 앱을 Spotlight · Finder · `open -a "Nook Secrets"` 로 다시 열면 설정 윈도우를 띄운다 (#1507).
-    /// 메뉴 막대가 좁아 상단 바 아이콘이 가려지면 셸의 팝오버에 닿을 수 없어, 이것이 설정의 입구다. 설정의 금고 섹션에 항목 목록이 있다.
+    /// 실행 중인 앱을 Spotlight · Finder · `open -a "Nook Secrets"` 로 다시 열면 관리 윈도우를 띄운다 (#1507).
+    /// 메뉴 막대가 좁아 상단 바 아이콘이 가려지면 셸의 팝오버에 닿을 수 없어, 이것이 입구다. 첫 화면에 항목 목록이 있다.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Dock 아이콘을 눌렀고 열린 윈도우가 있으면 그것을 앞으로 가져온다. 여기서 관리 윈도우를 열면 입력할 앱의 기억이 지워진다.
+        // Dock 아이콘을 눌렀고 열린 윈도우가 있으면 그것을 앞으로 가져온다. 보던 화면을 바꾸지 않는다.
         if NSApp.windows.contains(where: { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) }) { return true }
         openSettings(focus: nil)
         return false
@@ -455,26 +454,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for window in NSApp.windows where window.isVisible && window.styleMask.contains(.closable) { window.performClose(sender) }
     }
 
-    /// 셸의 open 신호(단축키 · 시작 버튼). 관리 윈도우를 여는 전역 단축키는 이것 하나다: 신호를 받은 순간의 앞 앱을 기억하고 관리 윈도우(설정의 금고 섹션 · 항목 목록)를 띄운다 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
+    /// 셸의 open 신호(단축키 · 시작 버튼). 관리 윈도우를 여는 전역 단축키는 이것 하나다: 신호를 받은 순간의 앞 앱을 기억하고 관리 윈도우(항목 목록)를 띄운다 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
     private func openFromHotKey() {
         typing.rememberFrontApp()
-        showSettings(focus: .vault)
+        showSettings(focus: nil)
     }
 
-    /// 아이콘(팝오버의 「금고 설정」 · 안내 줄) · 셸의 settings 신호 · 다시 열기로 연 관리 윈도우. 입력할 앱을 모르므로 기억을 지운다(「입력」은 꺼진다).
+    /// 탭(팝오버의 「금고 관리」 · 톱니바퀴 · 안내 줄) · 셸의 settings 신호 · 다시 열기로 연 관리 윈도우. 「입력」은 단축키로 열었을 때와 같다.
     private func openSettings(focus: SettingsSection?) {
-        typing.forget()
         showSettings(focus: focus)
     }
 
     /// 「입력」이 입력하지 않았으면 관리 윈도우를 다시 띄우고 사유를 알린다. 기억한 앱은 그대로 두어 다시 누를 수 있다.
     private func tellNotTyped(_ decision: InputDecision) {
-        guard let notice = decision.notice(hotKey: Module.secrets.hotKey.label) else { return }
-        showSettings(focus: .vault)
+        guard let notice = decision.notice() else { return }
+        showSettings(focus: nil)
         warnInSettings(notice.title, detail: notice.detail, on: nil)
     }
 
     private func showSettings(focus: SettingsSection?) {
+        // 팝오버를 닫으면 어느 화면에서 열었는지 알 수 없어 먼저 본다.
+        let screen = NSScreen.main
         closePanel()
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(
@@ -483,18 +483,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     unlock: { [weak self] in
                         self?.unlockVault()
                         self?.refreshModels()
-                        self?.settingsWindow?.present(focus: .vault)
+                        self?.settingsWindow?.present(focus: nil)
                     },
                     lockNow: { [weak self] in self?.lockNow() },
                     openVaultKey: { [weak self] in self?.openVaultKey() },
-                    checkRecoveryCode: { [weak self] in self?.vaultKeyScreen().presentCheck() },
-                    openImport: { [weak self] in self?.openImport() },
                     openRegister: { [weak self] in self?.openNewItem() },
-                    openPurposeReview: { [weak self] in self?.openPurposeReview() },
                     openItem: { [weak self] id in self?.openItem(id) },
                     type: { [weak self] id in self?.typing.type(id) },
                     delete: { [weak self] id in self?.delete(id, from: .settings) },
                     restore: { [weak self] id in self?.restore(id) }),
+                upkeep: VaultUpkeepActions(openImport: { [weak self] in self?.openImport() },
+                                           checkRecoveryCode: { [weak self] in self?.vaultKeyScreen().presentCheck() },
+                                           openPurposeReview: { [weak self] in self?.openPurposeReview() }),
                 backup: BackupSectionActions(changeFolder: { [weak self] in self?.chooseBackupFolder() },
                                              openFolder: { [weak self] in self?.openBackupFolder() }),
                 agentActions: AgentSectionActions(
@@ -508,7 +508,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                 reconfirm: { [weak self] kind in self?.reconfirm(kind) }))
         }
         refreshModels()
-        settingsWindow?.present(focus: focus)
+        // 에이전트 카드가 설정 안에 있어도, 알림이 꺼졌다는 팝오버 안내는 관리 윈도우를 열 때마다 새로 본다.
+        notifier.authorization { [weak self] allowed in self?.agentStatus.notificationsAllowed = allowed }
+        settingsWindow?.present(focus: focus, on: screen)
     }
 
     /// 「프로그램 등록」 1단계: 실행 파일을 고른다. 2단계는 이름 · 식별자 · 동작을 넣는 시트다.
@@ -665,11 +667,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 입력 · 복사로 진입 목적(비밀을 꺼내 쓰기)을 이뤘으면 조회 화면과 관리 윈도우를 닫는다 (#1507 유저 플로우 1 · 2).
-    /// 다음 단축키 입력은 새로 연다. 기억한 앱도 지워, 닫힌 뒤 남은 기억으로 입력하지 않는다.
     private func closeAfterPurpose() {
         itemViewWindow?.dismiss()
         settingsWindow?.window?.close()
-        typing.forget()
     }
 
     /// 조회 화면의 「복사」 (#1507). 텍스트 필드 하나를 금고에서 다시 읽어 클립보드 입구로만 넘긴다(숨김 표시 · 60초 뒤 지움).
@@ -816,7 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshModels()
         } catch is NotConfirmed {
             AppLog.result("purpose-review", host: nil, code: "not-confirmed")
-            settingsWindow?.present(focus: nil)
+            settingsWindow?.present(focus: .vault)
         } catch {
             AppLog.result("purpose-review", host: nil, code: LogCode(error: error))
             warnInSettings("용도를 바꾸지 못했습니다.", detail: LogCode(error: error).text, on: purposeSheet)

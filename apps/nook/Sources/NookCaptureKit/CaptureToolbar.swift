@@ -1,4 +1,5 @@
 import AppKit
+import NookDesign
 
 /// 고른 영역 옆의 도구 줄. 쓰는 순서대로 둔다:
 /// 사각형 · 채우기 | 직선 · 화살표 · 텍스트 · 펜 | 색 | 실행 취소 · 다시 실행 | 설정 | 핀 · 저장 · 복사.
@@ -60,7 +61,7 @@ final class CaptureToolbar: NSView {
         fillButton = button("square.lefthalf.filled", Self.fillLabel, #selector(flipFill))
         undoButton = button("arrow.uturn.backward", "실행 취소 (⌘Z)", #selector(undoLast))
         redoButton = button("arrow.uturn.forward", "다시 실행 (⇧⌘Z)", #selector(redoLast))
-        settingsButton = button("gearshape", "도구 줄 설정", #selector(flipSettings))
+        settingsButton = button(ActionIcon.settings.rawValue, "도구 줄 설정", #selector(flipSettings))
         colorButtons = MarkupColor.allCases.map { color in
             let swatch = button(nil, color.name, #selector(pickColor), width: 20)
             swatch.tag = color.rawValue

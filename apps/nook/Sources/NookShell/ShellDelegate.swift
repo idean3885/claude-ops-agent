@@ -36,6 +36,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             ModuleSignal.report.post(module)
         }
         updates.poll()
+        updates.watchReleases()
     }
 
     /// 아이콘이 가려져도 앱 다시 열기(Finder · Spotlight)로 홈에 닿는다. 아이콘 자리를 믿을 수 없어 화면 가운데에 띄운다.
@@ -108,6 +109,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 self?.installer.submit(.remove, $0)
             },
             update: { [weak self] in self?.updates.start() },
+            copyUpdateCommand: { [weak self] in self?.updates.copyCommand() },
             quit: { NSApp.terminate(nil) }
         )
         let panel = StatusPanel(rootView: ShellPanelView(model: model, actions: actions))

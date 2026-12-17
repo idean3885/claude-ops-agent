@@ -51,6 +51,7 @@ final class ImportWindowController: NSWindowController {
         model.message = nil
         fitWindow()
         window?.center()
+        window?.moveToFocusedScreen()
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

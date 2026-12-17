@@ -47,6 +47,7 @@ final class ItemViewWindowController: NSWindowController {
         }
         NSApp.activate(ignoringOtherApps: true)
         if window?.isVisible != true { window?.center() }
+        window?.moveToFocusedScreen()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         toast.show(notice)

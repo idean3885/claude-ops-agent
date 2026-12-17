@@ -59,19 +59,42 @@ enum AppUpdater {
         }
     }
 
-    /// 릴리스 트리를 인증 없이 받는다. 캐시 · 쿠키를 쓰지 않고 10초 안에 오지 않으면 실패다.
+    /// 플러그인 설치본으로 설치한 맥이다. 업데이트는 플러그인이 먼저 새 버전이 되어야 한다.
+    static var usesPlugin: Bool { resolvedSource() != nil }
+
+    /// install.sh 가 적어 둔 레포 자리. 그 자리에 레포가 없으면 nil 이다.
+    static var repository: String? {
+        let recorded = try? String(contentsOf: NookPaths.support.appendingPathComponent(UpdateCommand.sourceFile), encoding: .utf8)
+        guard let path = UpdateCommand.repository(recorded: recorded), FileManager.default.fileExists(atPath: path + "/.git") else { return nil }
+        return path
+    }
+
+    /// 공개된 최신 버전을 받는다. 결과는 메인 스레드로 돌려준다.
+    static func fetchLatest(completion: @escaping (AppVersion?) -> Void) {
+        fetch(ReleaseCheck.url, accept: "text/plain") { data in
+            let version = data.flatMap(ReleaseCheck.parse)
+            ShellLog.result("update-check", code: version == nil ? "failed" : "ok")
+            DispatchQueue.main.async { completion(version) }
+        }
+    }
+
     private static func fetchReleaseTree(_ url: URL, completion: @escaping ([String: String]?) -> Void) {
+        fetch(url, accept: "application/vnd.github+json") { completion($0.flatMap(ReleaseSource.parseTree)) }
+    }
+
+    /// 인증 없이 받는다. 캐시 · 쿠키를 쓰지 않고 10초 안에 오지 않으면 실패다.
+    private static func fetch(_ url: URL, accept: String, completion: @escaping (Data?) -> Void) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = releaseTimeout
         configuration.timeoutIntervalForResource = releaseTimeout
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let session = URLSession(configuration: configuration)
         var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         session.dataTask(with: request) { data, response, _ in
             defer { session.finishTasksAndInvalidate() }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data else { return completion(nil) }
-            completion(ReleaseSource.parseTree(data))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return completion(nil) }
+            completion(data)
         }.resume()
     }
 

@@ -88,7 +88,7 @@ final class TypingSequenceTests: XCTestCase {
     // 상황: 칸이 안 바뀌어 입력을 멈췄다.
     // 기대: 멈춘 사유와 푸는 길(앱 다시 열기 · 조회 화면의 복사)을 알린다.
     func test_멈추면_푸는_길을_알린다() throws {
-        let notice = try XCTUnwrap(InputDecision.focusStuck.notice(hotKey: "⌃⌥⌘L"))
+        let notice = try XCTUnwrap(InputDecision.focusStuck.notice())
         XCTAssertEqual(notice.title, "입력을 멈췄습니다.")
         XCTAssertTrue(notice.detail.contains("다시 열"))
         XCTAssertTrue(notice.detail.contains("「복사」"))

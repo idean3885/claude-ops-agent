@@ -92,6 +92,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         model.copiedCode = false
         fitWindow()
         window?.center()
+        window?.moveToFocusedScreen()
     }
 
     private func fitWindow() {

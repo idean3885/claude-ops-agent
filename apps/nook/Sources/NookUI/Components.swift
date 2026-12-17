@@ -1,4 +1,5 @@
 import Combine
+import NookDesign
 import SwiftUI
 
 /// 공용 부품 (#1474). 화면은 여기 부품과 Tokens.swift 의 이름으로 짠다.
@@ -73,25 +74,26 @@ public extension View {
 /// 아이콘 버튼 (#1474). 마우스를 올리면 둥근 배경이 바로 잡혀 어느 줄의 어느 버튼인지 보인다(애니메이션 없음).
 /// 목록 줄 · 칸 줄의 아이콘 동작(수정 · 삭제 · 생성 · 줄 지우기)은 모두 이 부품으로 둔다. 커서는 기본이다.
 public struct IconButton: View {
-    let systemName: String
+    let icon: ActionIcon
     let help: String
     let action: () -> Void
 
-    public init(_ systemName: String, help: String, action: @escaping () -> Void) {
-        self.systemName = systemName
+    public init(_ icon: ActionIcon, help: String, action: @escaping () -> Void) {
+        self.icon = icon
         self.help = help
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            Image(systemName: systemName)
+            Image(systemName: icon.rawValue)
                 .padding(Space.tight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .hoverHighlight()
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 

@@ -90,6 +90,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         window?.title = "참조 추가: \(target.map(ItemLabel.text) ?? "")"
         fitToColumns()
         if window?.isVisible != true { window?.center() }
+        window?.moveToFocusedScreen()
         bringToFront()
     }
 
@@ -339,7 +340,7 @@ private struct ReferenceView: View {
             HStack(spacing: Space.row) {
                 Image(systemName: "plus")
                 TextField(row.source.name, text: Binding(get: { row.fieldName }, set: { model.board.setFieldName($0, of: row.id) }))
-                IconButton("xmark", help: "이 줄을 뺍니다") { model.board.removeRow(row.id) }
+                IconButton(.remove, help: "이 줄을 뺍니다") { model.board.removeRow(row.id) }
             }
             HStack(spacing: Space.row) {
                 Text("← \(model.label(of: row.sourceItemID)) › \(row.source.name)")

@@ -111,6 +111,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         // 보이기 전에 레이아웃을 끝내고 크기를 맞춘다. 보인 뒤 맞추면 여는 순간 크기가 바뀌어 보였다 (#1474).
         window?.contentView?.layoutSubtreeIfNeeded()
         applyPendingFit()
+        window?.moveToFocusedScreen()
         showWindow(nil)
         // 편집 화면은 Touch ID 로 금고를 연 직후 뜰 수 있다. 앱을 앞으로 올리지 않으면 확인 뒤 되살아난 다른 앱 뒤에 숨는다 (#1483).
         bringToFront()
@@ -451,9 +452,9 @@ private struct RegisterView: View {
         return VStack(alignment: .leading, spacing: Space.tight) {
             HStack(spacing: Space.row) {
                 VStack(spacing: Space.hairline) {
-                    IconButton("chevron.up", help: "위로") { model.form.moveField(at: index, by: -1) }
+                    IconButton(.moveUp, help: "위로") { model.form.moveField(at: index, by: -1) }
                         .disabled(index == 0)
-                    IconButton("chevron.down", help: "아래로") { model.form.moveField(at: index, by: 1) }
+                    IconButton(.moveDown, help: "아래로") { model.form.moveField(at: index, by: 1) }
                         .disabled(index == fields.count - 1)
                 }
                 TextField(RegisterForm.placeholderName(at: index), text: name)
@@ -468,12 +469,12 @@ private struct RegisterView: View {
                     } else {
                         TextField("", text: value)
                     }
-                    IconButton("wand.and.stars", help: "새 값 생성(\(rules.selected.name) 규칙): 이 필드와 클립보드에 넣습니다(60초 뒤 지움). 대상에서 바꾼 뒤 저장") {
+                    IconButton(.generate, help: "새 값 생성(\(rules.selected.name) 규칙): 이 필드와 클립보드에 넣습니다(60초 뒤 지움). 대상에서 바꾼 뒤 저장") {
                         generate(index)
                     }
                     ruleMenu
                 }
-                IconButton("minus.circle", help: "필드 삭제 (입력 순서에서도 뺍니다)") { model.form.removeField(at: index) }
+                IconButton(.delete, help: "필드 삭제 (입력 순서에서도 뺍니다)") { model.form.removeField(at: index) }
             }
             if let notice = model.form.sharedChangeNotice(at: index) {
                 Label(notice, systemImage: "exclamationmark.triangle")
@@ -716,7 +717,7 @@ private struct RegisterView: View {
                                                             set: { binding(\.prefix, nil).wrappedValue = $0 }))
                     .frame(width: Column.label)
             }
-            IconButton("minus.circle", help: "자리 삭제") {
+            IconButton(.delete, help: "자리 삭제") {
                 if let count = model.form.authSchemeDraft?.placements.count, index < count {
                     model.form.authSchemeDraft?.placements.remove(at: index)
                 }
@@ -857,7 +858,7 @@ private struct RegisterView: View {
                 TextField("인자 앞부분", text: prefix)
                     .textStyle(.codeSmall)
                     .frame(width: 130)
-                IconButton("minus.circle", help: "명령 삭제") {
+                IconButton(.delete, help: "명령 삭제") {
                     if model.form.allowedCommands.indices.contains(index) { model.form.allowedCommands.remove(at: index) }
                 }
             }
