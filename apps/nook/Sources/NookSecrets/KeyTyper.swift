@@ -26,6 +26,16 @@ enum KeyTyper {
         }
     }
 
+    /// 대상 앱이 스스로 활성 상태이고 커서가 입력란에 있다고 답하는지 (FrontSettle). 이 답은 대상 앱의 화면 처리 순서에서 나와,
+    /// 시스템이 먼저 알리는 「앞에 왔다」와 달리 앱이 실제로 활성이 된 뒤에 참이 된다. 칸의 값은 읽지 않는다.
+    static func isReady(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, readyReadTimeoutSeconds)
+        return FrontSettle.isReady(active: { attribute(kAXFrontmostAttribute, of: app) as? Bool },
+                                   hasWindow: { attribute(kAXFocusedWindowAttribute, of: app) != nil },
+                                   focus: { focus(in: app, timeout: readyReadTimeoutSeconds) })
+    }
+
     private static func post(_ step: TypingStep, source: CGEventSource) -> Bool {
         switch step {
         case .text(let text): return text.allSatisfy { post(character: $0, source: source) }
@@ -35,10 +45,12 @@ enum KeyTyper {
     }
 
     /// 앞 앱에서 커서가 있는 자리 (#1509). 역할이 텍스트 입력란일 때만 칸으로 본다. 칸의 값은 읽지 않는다.
-    private static func focus(in app: AXUIElement?) -> TypingSequence.Focus<AXUIElement> {
+    private static func focus(in app: AXUIElement?, timeout: Float = focusReadTimeoutSeconds) -> TypingSequence.Focus<AXUIElement> {
         guard let app, let focused = attribute(kAXFocusedUIElementAttribute, of: app),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .unknown }
         let element = focused as! AXUIElement
+        // 상한은 요소마다 따로다. 앱 요소에 건 것이 커서 요소에 이어지지 않는다.
+        AXUIElementSetMessagingTimeout(element, timeout)
         guard let role = attribute(kAXRoleAttribute, of: element) as? String, fieldRoles.contains(role) else { return .unknown }
         return .field(element)
     }
@@ -51,6 +63,7 @@ enum KeyTyper {
     private static let fieldRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
     /// 응답이 없는 앱에서 커서 자리를 읽다 오래 기다리지 않게 두는 상한.
     private static let focusReadTimeoutSeconds: Float = 0.2
+    private static let readyReadTimeoutSeconds: Float = 0.05
 
     private static func post(character: Character, source: CGEventSource) -> Bool {
         let units = Array(String(character).utf16)
