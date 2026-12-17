@@ -12,8 +12,8 @@ final class UpdateFlow {
     private let model: ShellModel
     private let watch = UpdateWatch()
     private var state = State.idle
-    /// 이 앱이 쓴 요청의 이름(요청 시각). 상태 파일이 아직 이전 요청을 가리키면 작업이 시작되기 전이다.
-    private var pendingRequest: String?
+    /// 결과를 기다리는 중이면 있다.
+    private var wait: UpdateWait?
     private var timer: Timer?
     private var releaseTimer: Timer?
     private var isFetching = false
@@ -82,7 +82,7 @@ final class UpdateFlow {
         switch outcome {
         case .started(let request):
             state = .requested
-            pendingRequest = request.id
+            wait = UpdateWait(request: request.id, since: Date())
             showProgress()
             startTimer()
         case .upToDate:
@@ -111,26 +111,34 @@ final class UpdateFlow {
     /// 시작할 때 한 번 읽고, 요청했거나 진행 중인 동안만 주기적으로 읽는다. 성공하면 설치 명령이 이 앱을 내리고 새 앱이 이어서 읽는다.
     func poll() {
         let (progress, toNotify) = watch.poll()
+        if let wait, wait.isLost(progress, now: Date()) {
+            stopWaiting()
+            model.updateNotice = "업데이트가 중간에 끊겼습니다. 다시 누르세요"
+            return
+        }
         switch progress {
         case .none:
             break
         case .running:
+            if wait == nil { wait = UpdateWait(request: nil, since: Date()) }
             state = .requested
             showProgress()
             model.available = nil
             startTimer()
         case .finished(let status):
-            if let pendingRequest, status.request != pendingRequest { break }
-            if state == .requested {
-                state = .idle
-                pendingRequest = nil
-                timer?.invalidate()
-                timer = nil
-                model.updateProgress = nil
-                offer()
-            }
+            if let wait, !wait.matches(status) { break }
+            if state == .requested { stopWaiting() }
             if let toNotify { announce(toNotify) }
         }
+    }
+
+    private func stopWaiting() {
+        state = .idle
+        wait = nil
+        timer?.invalidate()
+        timer = nil
+        model.updateProgress = nil
+        offer()
     }
 
     private func announce(_ status: UpdateStatus) {

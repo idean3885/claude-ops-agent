@@ -14,7 +14,7 @@ PKG="$(cd "$(dirname "$0")/.." && pwd)"
 SIGN_ID="${NOOK_SIGN_ID:-ops-agent local code signing}"
 DIST="${NOOK_DIST:-$HOME/Library/Caches/Nook/dist}"
 APP="$DIST/Nook.app"
-# 컴파일 캐시도 설치본 밖에 둔다. 업데이트의 출처 대조는 설치본 안의 .build 를 보지 않으므로, 그 안의 산출물을 빌드에 쓰지 않는다.
+# 컴파일 캐시도 소스 폴더 밖에 둔다. 업데이트 작업은 받은 폴더 안의 새 자리를 NOOK_SCRATCH 로 넘긴다.
 SCRATCH="${NOOK_SCRATCH:-$HOME/Library/Caches/Nook/build}"
 ENTITLEMENTS="$PKG/support/Nook.entitlements"
 

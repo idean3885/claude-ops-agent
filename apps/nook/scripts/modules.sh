@@ -124,8 +124,9 @@ same_signer() {  # same_signer <앱> <앱> → 서명 인증서가 같으면 0. 
   rm -rf "${dir:?}"
   return "$result"
 }
-verify_shell() {
-  codesign --verify --deep --strict "$SHELL_APP" 2>&1 && [ "$(signed_identifier "$SHELL_APP")" = "$SHELL_BUNDLE_ID" ]
+verify_shell() {  # verify_shell [앱]
+  local app="${1:-$SHELL_APP}"
+  codesign --verify --deep --strict "$app" 2>&1 && [ "$(signed_identifier "$app")" = "$SHELL_BUNDLE_ID" ]
 }
 verify_module() {  # verify_module <앱> → 온전하고, 목록의 번들 ID 이고, 셸과 같은 인증서면 0
   codesign --verify --deep --strict "$1" 2>&1 && [ "$(signed_identifier "$1")" = "$M_BUNDLE_ID" ] && same_signer "$SHELL_APP" "$1"
