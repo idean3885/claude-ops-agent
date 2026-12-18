@@ -75,7 +75,6 @@ import { changelogVerdict } from './changelog-guard-rules.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
-import { remainingIssueRequests } from './issue-request-rules.mjs';
 import { worktreeOnlyViolation } from './worktree-only-rules.mjs';
 import {
   ALLOWLIST_FILE_RE, DENY_HEADER as ALLOWLIST_DENY_HEADER, registerHint, checkRepoAllowlist, loadAllowlist, runsRegisterScript,
@@ -816,7 +815,7 @@ if (!DISABLE) {
             process.exit(0);
           }
         }
-        const gateResult = issueCreateByRequest(runActionGate(command, hookInput.session_id, hookInput.cwd), hookInput, command);
+        const gateResult = runActionGate(command, hookInput.session_id, hookInput.cwd);
         if (gateResult.blocked) {
           const header = GATE_DRYRUN
             ? '[ops-agent 한시 권한 · 드라이런]'
@@ -849,13 +848,7 @@ if (!DISABLE) {
             && (s !== ACCESS_EMERGENCY_SCOPE || needsAccessEmergency(command, hookInput.cwd)));
           const carried = openScopes.filter(s => !blockedScopes.includes(s));
           const scopeArg = [...blockedScopes, ...carried].join(',') || 'all';
-          // 요청 없는 이슈 생성에는 개방 명령을 싣지 않는다. 실으면 어시스턴트가 사용자에게 개방을 조르게 된다.
-          const msg = gateResult.unrequestedIssue
-            ? '[ops-agent 이슈 생성 · 차단] 사용자가 이슈를 만들라고 하지 않았습니다.\n'
-              + '이슈는 사용자가 만들라고 직접 말했거나, 직전 응답에 낸 제목을 사용자가 바로 다음 입력에서 진행하라고 했을 때 만듭니다. 세션 마무리 · 갭 발견 · 후속 작업도 예외가 아닙니다.\n'
-              + '만들지 말고, 남은 일이면 보고에 이슈 제목을 한 줄로 적습니다. 사람이 바로 다음 입력에서 진행을 지시하면 그 제목의 이슈는 만들어집니다(#1541).\n'
-              + '정해진 문구를 치라고 사람에게 요구하지 않습니다. 다른 이슈의 본문에 대신 적거나 다른 명령으로 만들지 않습니다.'
-            : `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +
+          const msg = `${header} 되돌리기 어려운/외부 영향 행위를 감지했습니다:\n${opLines}\n\n` +
             `권한 개방은 사용자만 실행할 수 있습니다. 아래를 그대로 제시하고 기다리세요:\n` +
             `  !bash ${gateRoot}/scripts/action-gate-allow.sh on ${scopeArg}\n` +
             `대화창이 \`!\` 를 실행하지 않는 화면(Agent SDK 기반 데스크톱 대화창 등)이면 같은 한 줄을 메시지로 입력하게 안내합니다. 사용자 입력 훅이 사람이 친 그 한 줄만 받아 엽니다 (#1060).\n\n` +
@@ -1821,7 +1814,6 @@ function runBodyLintGuard(command) {
 // 직접 push 가 통과했다. 둘 다 category 는 `repo` 라 category 단위로는 나뉘지 않는다.
 // 그래서 갈래 키를 category 보다 좁게 둔다 (scope).
 function runActionGate(command, sessionId, hookCwd) {
-  const NOT_IN_ALL_SCOPES = new Set(['issue-create']);
   const allowed = allowedScopes(sessionId);
   // `all` 이 열려 있어도 탐지는 한다. 동거 검사(#386)는 게이트가 열린 동안에만 발동하기 때문이다.
   let ops = detectGatedActions(command, hookCwd);
@@ -1834,23 +1826,9 @@ function runActionGate(command, sessionId, hookCwd) {
   // cluster-exec 는 cluster-write 에서 나뉘어 나온 갈래다. 기존에 cluster-write 로 열던 개방이 exec 를
   // 계속 통과하도록 cluster-write 가 열려 있으면 함께 통과시킨다 (#445).
   const isOpen = scope => allowed.has(scope) || (scope === 'cluster-exec' && allowed.has('cluster-write'));
-  // issue-create 는 all 로 열리지 않는다. 머지 · 강제 푸시를 위해 연 all 이 이슈 생성까지 통과시키면 생성 승인이 다시 문장으로 돌아간다 (#1510)
-  const coveredByAll = scope => allowed.has('all') && !NOT_IN_ALL_SCOPES.has(scope);
+  const coveredByAll = () => allowed.has('all');
   const outside = ops.filter(o => !coveredByAll(o.scope || 'unscoped') && !isOpen(o.scope || 'unscoped'));
   return { blocked: outside.length > 0, ops: outside, detected: ops, allowed: [...allowed] };
-}
-
-// 이슈 생성만 막혔으면 사용자가 직접 요청한 건수 안인지 본다. 안이면 통과, 아니면 차단한다. 승인 화면으로 묻지 않는다
-// (#1516 의 승인 화면 분기를 거둠. 근거는 issue-request-rules.mjs 머리말).
-// 서브에이전트 호출은 사용자의 요청을 직접 받은 자리가 아니라 항상 차단한다.
-function issueCreateByRequest(gateResult, hookInput, command) {
-  if (!gateResult.blocked || gateResult.ops.some(o => o.scope !== 'issue-create')) return gateResult;
-  let left = 0;
-  if (!hookInput.agent_id) {
-    try { left = remainingIssueRequests(transcriptTail(hookInput.transcript_path), hookInput.tool_use_id, command); } catch { /* 읽지 못하면 요청 없음 */ }
-  }
-  if (gateResult.ops.length > left) return { ...gateResult, unrequestedIssue: true };
-  return { ...gateResult, blocked: false };
 }
 
 // 게이트 대상 행위 앞에 **출력을 읽어야 하는 명령**이 같은 블록에 있으면 차단한다.
@@ -2106,10 +2084,6 @@ function detectRepoActions(command) {
       ops.push({ category: 'repo', scope: 'repo-release', tool: 'gh release', verb: m[1] });
     } else if ((m = seg.match(/^(?:\S*\/)?gh\s+repo\s+(delete|archive)\b/))) {
       ops.push({ category: 'repo', scope: 'repo-delete', tool: 'gh repo', verb: m[1] });
-    } else if ((m = seg.match(/^(?:(?:ba)?sh\s+)?(?:\S*\/)?(gh-issue\.sh\s+create|issue-create\.sh)\b/))) {
-      // 이슈 생성은 트래커에서 지우는 일이 사람 몫이라 복구 비용이 크다. 문장 승인으로 열지 않는다 (#1510).
-      // 직접 요청 · 차단 분기는 issueCreateByRequest 가 맡는다 (#1516)
-      ops.push({ category: 'repo', scope: 'issue-create', tool: m[1].split(/\s+/)[0], verb: 'create' });
     } else if (/^(?:\S*\/)?git\s+push\b/.test(seg)) {
       // `+<refspec>` 도 강제 push 다. 옵션이 아닌 낱말이 `+` 로 시작하는지 본다 (#1133).
       const plusRefspec = seg.split(/\s+/).slice(2).some(t => /^["']?\+[^\s"']/.test(t));

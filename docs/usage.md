@@ -154,7 +154,6 @@ flowchart LR
 | `scripts/issue-body-rules.mjs` | 이슈 본문 구조 룰 정본 (ISS1 · ISS5 · ISS6 · ISS7 · ISS10). 어댑터가 부른다. | [action-gate.md](action-gate.md) |
 | `scripts/han-intrusion.mjs` | 한글 음절에 붙은 한자(생성 중 바뀐 글자) 검사. 이슈 어댑터와 커밋 · PR 쓰기 훅(한자 섞임 가드)이 부른다. 띄어 쓴 한자 낱말은 통과 | [PROVIDER.md](../providers/PROVIDER.md) |
 | `scripts/selftest-han-intrusion.py` | han-intrusion.mjs 자체 점검 | [PROVIDER.md](../providers/PROVIDER.md) |
-| `scripts/selftest-issue-request.mjs` | 이슈 생성 직접 요청 판정 자체 점검 (문장 판정 · 차단 분기) | [action-gate.md](action-gate.md) |
 | `scripts/selftest-action-gate.mjs` | 한시 권한 · 통과 기록 · 레포 유형 · 이슈 생성 가드 · 주장 검증 자체 점검 | [action-gate.md](action-gate.md) |
 | `scripts/selftest-issue-adapter.mjs` | 이슈 본문 룰 · 어댑터 계약 자체 점검 (가짜 gh · git) | [action-gate.md](action-gate.md) |
 | `scripts/selftest-build-guard.mjs` | 빌드 스크립트 가드 자체 점검 | [hooks-config.md](hooks-config.md) |
