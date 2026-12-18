@@ -1058,6 +1058,8 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))' "$PKG/scripts/uninst
   expect 실제앱자리:대소문자 guard NOOK_SHELL_APP=/applications/Nook.app
   expect 기본앱자리 guard NOOK_SHELL_APP=
   expect 실제명령 guard NOOK_TEST_BIN=
+  # 릴리즈 주소 변수만 켜도 시험 모드다. 실제 홈에서 이 변수로 받을 앱의 출처를 바꿀 수 없다.
+  expect 릴리즈주소만 guard HOME="$REAL_HOME" NOOK_SHELL_APP= NOOK_TEST_BIN= NOOK_TEST_ADHOC= NOOK_RELEASES_URL=http://127.0.0.1:9/
   new_home outside; mkdir -p "$LAB/elsewhere"; ln -s "$LAB/elsewhere" "$H/Library"
   expect 밖을가리키는홈 guard HOME="$H"
   expect 설치명령도막음 code_is 64 install_nook v1
