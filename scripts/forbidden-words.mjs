@@ -2,7 +2,7 @@
  * forbidden-words.mjs — 공유 표면 본문의 금지 표현 사전 대조 (#1442).
  *
  * 사전은 config/style-rules/forbidden-words.json 하나다(ADR-0026). 대화 응답은 종료 훅(hooks/forbidden-words-stop.sh)이,
- * 공유 표면 본문은 전문가 경유 가드(pre-tool-use.mjs)와 판정본 해시 도구(body-hash.mjs)가 이 모듈로 대조한다.
+ * 공유 표면 본문은 금지 표현 가드(pre-tool-use.mjs)가 이 모듈로 대조한다.
  * 어미 묶음(%E%)은 종료 훅과 같은 방식으로 펼친다.
  *
  * 코드 블록과 인라인 코드는 대조하지 않는다. 규칙 자체를 설명하는 글이 금지 표현을 인용할 자리다.

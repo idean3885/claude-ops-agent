@@ -487,9 +487,8 @@ function buildTermsContext() {
 }
 
 // --- 경로 요약 (#1154, ADR-0043 결정 5) ---
-// 불렀어야 할 스킬 · 전문가를 거쳤는지를 세션마다 한 줄로 보인다. 원천은 기계 기록 셋이고 모두 최근 7일이다.
-// 공유 표면 쓰기 경유(pre-tool-use 전문가 경유 지표) · 플로우 진입 누락(커밋 · push. PR 생성 누락은 차단된다)
-// · 세션 묶음 위반. 원천이 없는 항목은 빼고, 모두 없으면 줄을 내지 않는다.
+// 불렀어야 할 스킬을 거쳤는지를 세션마다 한 줄로 보인다. 원천은 기계 기록 둘이고 모두 최근 7일이다.
+// 플로우 진입 누락(커밋 · push. PR 생성 누락은 차단된다) · 세션 묶음 위반. 전문가 경유 기록은 #1534 에서 없앴다. 원천이 없는 항목은 빼고, 모두 없으면 줄을 내지 않는다.
 const ROUTE_DAYS = 7;
 
 function readJsonRows(file) {
@@ -509,12 +508,6 @@ function buildRouteSummary() {
     const cutoff = Date.now() - ROUTE_DAYS * 86400000;
     const recent = row => { const ts = Date.parse(row.ts); return !Number.isNaN(ts) && ts >= cutoff; };
     const parts = [];
-    const routeFiles = metricSources(join(opsAgentGlobal, 'metrics', 'expert-route-*.jsonl'));
-    if (routeFiles.length) {
-      const n = { via: 0, missed: 0, unknown: 0 };
-      for (const row of routeFiles.flatMap(readJsonRows)) if (recent(row) && Object.hasOwn(n, row.verdict)) n[row.verdict]++;
-      parts.push(`공유 표면 쓰기 경유 ${n.via} · 누락 ${n.missed} · 판정 불가 ${n.unknown}`);
-    }
     const flow = join(opsAgentGlobal, 'metrics', 'flow-entry.jsonl');
     if (existsSync(flow)) {
       const missed = readJsonRows(flow).filter(row => recent(row) && row.flow === 'missed'

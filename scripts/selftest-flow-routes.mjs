@@ -45,7 +45,7 @@ for (const [, guide, label] of refs) {
   }
 }
 
-// 글 작성 경로 안내 (#1154, ADR-0043): PR 본문 · 이슈 본문 · 코멘트를 쓰는 자리가 글 작성 스킬의 전문가 호출 형식을 가리키는지 본다.
+// 글 작성 경로 안내 (#1154, ADR-0058): PR 본문 · 이슈 본문 · 코멘트를 쓰는 자리가 글 작성 스킬의 전문가 호출 형식을 가리키는지 본다.
 // 안내가 빠지면 플로우가 본문을 쓰는 자리에서 전문가 경로가 보이지 않아도 신호가 없다.
 const WRITE_LINK = '../../write/SKILL.md#전문가-호출-형식';
 const writeSkill = join(dirname(skill), '..', 'write', 'SKILL.md');

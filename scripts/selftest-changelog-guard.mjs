@@ -48,7 +48,7 @@ function run(cwd, command) {
   const r = spawnSync('node', [hook], {
     input: JSON.stringify({ tool_name: 'Bash', cwd, session_id: 'clg', tool_input: { command } }),
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '1', OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_EXPERT_ROUTE_DISABLE: '1' },
+    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '1', OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_FORBIDDEN_WORDS_DISABLE: '1' },
   });
   try {
     const o = JSON.parse((r.stdout || '').trim());
