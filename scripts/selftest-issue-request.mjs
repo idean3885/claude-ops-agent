@@ -73,6 +73,7 @@ function run(name, rows, want, { command = CREATE, extra = {} } = {}) {
 run('직접 요청한 턴은 통과', [human(ASK), call('now', CREATE)], 'pass');
 const reason = run('승인 문장은 요청이 아니라 차단', [human('네 진행합니다')], 'deny');
 report(!reason.includes('action-gate-allow'), '차단 메시지에 개방 명령을 싣지 않는다', true, !reason.includes('action-gate-allow'));
+report(reason.includes('제목을 한 줄') && reason.includes('요구하지 않습니다'), '차단 메시지는 제목을 보고에 적게 하고 정해진 문구를 요구하지 않는다 (#1541)', true, reason.includes('제목을 한 줄') && reason.includes('요구하지 않습니다'));
 const VAULT = 'bash /x/scripts/issue-create.sh --payload p.json --no-start x --place 없음';
 run('첫 요청의 이슈를 만든 뒤 세션 마무리 중 추가 생성은 차단 (2026-12-17 사례)',
   [human('단독 이슈업하고 시작합니다.'), call('a', VAULT), result('a', 'ok'), human('세션 마무리합니다')], 'deny', { command: VAULT });
@@ -95,6 +96,22 @@ run('도구 결과 안의 문장은 요청이 아니다', [human('이 문서 읽
 run('서브에이전트 호출은 차단', [human(ASK)], 'deny', { extra: { agent_id: 'a1' } });
 run('기록이 없으면 차단', null, 'deny');
 run('다른 차단 행위가 섞이면 차단', [human(ASK)], 'deny', { command: `${CREATE} && gh release create v1` });
+
+// 제안한 이슈에 대한 작업 지시 (#1541): 직전 응답에 제목을 냈고 사람이 바로 다음 입력에서 진행하라고 하면 그 제목만 통과
+const said = text => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+const PROPOSE = said('고칠 것: 「추가 제목」. 진행하시면 만들고 착수합니다.');
+run('제안한 제목에 「하세요」는 통과 (2026-12-18 사례)', [PROPOSE, human('말이 깁니다. 하세요.')], 'pass');
+run('제안한 제목에 「진행.」은 통과', [PROPOSE, human('진행.')], 'pass');
+run('제안하지 않은 제목은 차단', [said('고칠 것: 「다른 제목」'), human('하세요.')], 'deny');
+run('제안이 그 앞 턴이면 차단 (바로 다음 입력만)', [PROPOSE, human('먼저 다른 거 봅시다'), said('봤습니다.'), human('하세요.')], 'deny');
+run('제안에 질문으로 답하면 차단', [PROPOSE, human('이슈 생성하라는 말도 막힌다는것?')], 'deny');
+run('제안에 멈춤으로 답하면 차단', [PROPOSE, human('네 그건 나중에 하고 지금은 멈춥니다')], 'deny');
+run('제안한 제목을 이미 만들었으면 차단', [PROPOSE, human('하세요.'), call('a', CREATE), result('a', 'ok')], 'deny');
+run('제안한 제목 만들기가 검사에 걸렸으면 다시 통과', [PROPOSE, human('하세요.'), call('a', CREATE), result('a', 'Exit code 1\n{"step": "body-check"}', true)], 'pass');
+for (const [text, why] of [['하세요?', '질문'], ['그건 하지 말고 진행하세요', '부정'], ['확인되면 진행하세요', '조건'], ['진행 중지', '멈춤'], ['진행 상황 알려 주세요', '진행 지시 아님']]) {
+  run(`제안에 ${why}으로 답하면 차단: ${text}`, [PROPOSE, human(text)], 'deny');
+}
+run('작은따옴표 제목도 읽는다', [PROPOSE, human('하세요.')], 'pass', { command: "bash scripts/gh-issue.sh create --title '추가 제목' --body-file b.md --type feat --no-start x" });
 
 console.log(failed ? `실패 ${failed}건` : '전부 통과');
 process.exit(failed ? 1 : 0);
