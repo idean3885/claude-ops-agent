@@ -378,17 +378,17 @@ if [ -z "$ELLIPSIS" ]; then ok "버튼 이름에 줄임표가 없다"; else fail
 
 # 14. 자격 증명 전달은 포트 어댑터 패턴이다 (ADR-0053 「컴포넌트 다이어그램」, #1485).
 #     판정 · 조립(에이전트 요청 처리 · 단축키 입력 · XPC 수신)과 포트는 구체 어댑터 타입 · 키 입력기 · 프로세스 생성 · 실행기를 직접 쓰지 않는다.
-#     대상에 닿는 길은 포트로 부른 어댑터뿐이다. 예외: 마지막 수단 nook run 은 AgentService 가 실행기 프로토콜(CommandRunning)로 띄운다.
+#     대상에 닿는 길은 포트로 부른 어댑터뿐이다. 명령을 직접 띄우는 실행기 프로토콜(CommandRunning · CommandLaunch)도 쓰지 않는다(ADR-0059 결정 1).
 #     구체 어댑터를 만들어 등록하는 자리는 앱 조립(AppDelegate.swift)뿐이다. 주석 줄은 보지 않는다.
 # 단축키 입력은 선택 창(PickerController)이 없어지고 TypingController 가 맡는다 (#1507).
 CORE_FILES=("$SOURCES/NookCore/AgentService.swift" "$SOURCES/NookCore/CredentialDelivery.swift" "$SOURCES/NookSecrets/TypingController.swift" "$SOURCES/NookSecrets/AgentListener.swift")
-CONCRETE='\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter|ChildProcessRunner|Process|NSTask|KeyTyper[[:space:]]*\.[[:space:]]*type)\b'
+CONCRETE='\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter|ChildProcessRunner|CommandRunning|CommandLaunch|Process|NSTask|KeyTyper[[:space:]]*\.[[:space:]]*type)\b'
 DIRECT="$(grep -nE "$CONCRETE" "${CORE_FILES[@]}" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
 MISSING_CORE=""; for file in "${CORE_FILES[@]}"; do [ -f "$file" ] || MISSING_CORE="$MISSING_CORE $(basename "$file")"; done
 ASSEMBLY="$(grep -rlnE --include='*.swift' '\b(SSHAdapter|APIAdapter|ProgramAdapter|TypingAdapter)[[:space:]]*\(' "$SOURCES/NookSecrets" "$SOURCES/NookShell" | grep -v '/NookSecrets/AppDelegate.swift$' || true)"
 if [ -z "$DIRECT$MISSING_CORE$ASSEMBLY" ] && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookCore/AgentService.swift" \
   && grep -q 'port: CredentialDeliveryPort' "$SOURCES/NookSecrets/TypingController.swift"; then
-  ok "판정 · 조립은 자격 증명 전달 포트만 거치고 구체 어댑터 · 프로세스를 직접 쓰지 않음(마지막 수단 run 예외)"
+  ok "판정 · 조립은 자격 증명 전달 포트만 거치고 구체 어댑터 · 실행기 · 프로세스를 직접 쓰지 않음"
 else
   fail "판정 · 조립이 포트를 거치지 않는다:$MISSING_CORE"; echo "$DIRECT$ASSEMBLY"
 fi

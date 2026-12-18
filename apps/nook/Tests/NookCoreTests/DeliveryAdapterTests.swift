@@ -16,6 +16,17 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertEqual(try CurlConfig.quoted(#"a"b\c"#), #""a\"b\\c""#)
     }
 
+    // 상황: 응답을 줄이는 질의에 대괄호를 쓴다(`?tree=jobs[name]`).
+    // 기대: curl 이 대괄호를 URL 글로빙(범위 확장)으로 읽지 않게 설정에 globoff 를 둔다. 없으면 실제 curl 이 「bad range」로 실패한다 (#1537 실측).
+    func test_curl_설정은_URL_글로빙을_끈다() throws {
+        let scheme = AuthScheme(baseURL: "https://api.example.com", placements: [.init(purpose: .secret, location: .header, name: "X-Key")])
+        let built = try APIRequest.build(scheme, method: "GET", path: "/api/json?tree=jobs[name]",
+                                         fields: [field(.secret, "v")])
+        let lines = try CurlConfig.render(built, body: nil).split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines.contains("globoff"), lines.joined(separator: "\n"))
+        XCTAssertTrue(lines.contains(#"url = "https://api.example.com/api/json?tree=jobs[name]""#), lines.joined(separator: "\n"))
+    }
+
     // 상황: 헤더로 갈 값에 줄바꿈이 있다.
     // 기대: 거부한다. 줄바꿈이 설정에 들어가면 값이 다음 줄의 curl 옵션(예: 다른 url · output)이 된다.
     func test_줄바꿈이_든_값은_설정에_넣지_않는다() {
@@ -221,7 +232,7 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertEqual(reasons, ["어댑터 등록: 도구 · /opt/p"])
     }
 
-    // 상황: 에이전트가 nook show 로 API 항목을 본다.
+    // 상황: 에이전트가 nook secrets show 로 API 항목을 본다.
     // 기대: 출력에 필드 이름 · 용도 · 위임 · 인증 방식 유무 · 터널만 있고 값은 없다.
     func test_항목_보기_출력에_값이_없다() throws {
         var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: []))

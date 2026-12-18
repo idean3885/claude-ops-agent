@@ -23,7 +23,7 @@ public final class ProgramAdapter: CredentialAdapter {
     }
 
     public func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                        completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle {
+                        completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         guard case .sha256(let path, _) = registration.pin else { throw AdapterRejection.unknownAdapter(kind) }
         let launch = CommandLaunch(executable: path, arguments: [], environment: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
                                    workingDirectory: context.workingDirectory,
@@ -37,7 +37,7 @@ public final class ProgramAdapter: CredentialAdapter {
                 output(stream, data)
             }) { code in
                 let precondition = code == DeliveryOutcome.preconditionExitCode ? firstLine.text : nil
-                completion(DeliveryOutcome(exitCode: code, accepted: code == 0, precondition: precondition))
+                completion(.success(DeliveryOutcome(exitCode: code, accepted: code == 0, precondition: precondition)))
             }
         } catch {
             throw AdapterRejection.launchFailed

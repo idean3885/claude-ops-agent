@@ -35,14 +35,11 @@ final class AgentSettingsCompatTests: XCTestCase {
         return header.encoded() + (try AES.GCM.seal(Data(body.utf8), using: key, authenticating: header.encoded()).combined!)
     }
 
-    // 이전 본문의 항목은 허용 목록이 비어 있게(전부 거부) 읽히고, 칸은 정한 환경 변수 이름이 없게 읽힌다.
-    func test_이전_금고_본문은_허용_목록_없음으로_읽힌다() throws {
+    // 이전 본문의 항목이 그대로 읽힌다.
+    func test_이전_금고_본문이_읽힌다() throws {
         let contents = try JSONDecoder().decode(VaultContents.self, from: Data(Self.previousBody.utf8))
         let item = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.id)!))
-        XCTAssertEqual(item.allowedCommands, [])
-        XCTAssertNil(item.fields[0].environmentName)
         XCTAssertEqual(contents.text(item, "암호"), fixtureValue(1))
-        XCTAssertFalse(item.permits(resolvedExecutable: "/bin/echo", arguments: []))
     }
 
     // 상황: 형식 1 금고 파일을 가진 사람이 새 앱으로 업데이트하고 단축키로 로그인한다.
@@ -70,8 +67,8 @@ final class AgentSettingsCompatTests: XCTestCase {
 
     // 상황: 형식 1 금고를 옮긴다.
     // 기대: 칸마다 단독 값이 생기고 같은 내용이어도 합치지 않는다(합치면 사람이 모르는 사이 두 칸이 함께 회전된다).
-    // 용도는 파일 → 파일 키, 비밀 → 암호, 웹 기본 아이디 칸 → 계정이다. SSH 위임 · 허용 명령 · 환경 변수 이름 · 메모는 그대로,
-    // 회전 보류는 그 칸이 가리키게 된 값의 보류가 된다.
+    // 용도는 파일 → 파일 키, 비밀 → 암호, 웹 기본 아이디 칸 → 계정이다. SSH 위임 · 메모는 그대로,
+    // 회전 보류는 그 칸이 가리키게 된 값의 보류가 된다. 허용 명령 · 환경 변수 이름은 쓰던 실행이 없어져 버린다(ADR-0059).
     func test_옛_형식을_옮기면_칸마다_단독_값이_생기고_설정은_그대로다() throws {
         let contents = try JSONDecoder().decode(VaultContents.self, from: Data(Self.lastBody.utf8))
         let web = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.webID)!))
@@ -83,8 +80,6 @@ final class AgentSettingsCompatTests: XCTestCase {
         XCTAssertEqual(server.fields.map(\.purpose), [.fileKey, .password])
         XCTAssertEqual(server.credentialKind, .ssh)
         XCTAssertEqual(try contents.resolvedFields(of: server)[0].fileName, "bastion.pem")
-        XCTAssertEqual(server.fields[1].environmentName, "API_TOKEN")
-        XCTAssertEqual(server.allowedCommands, [AllowedCommand(executable: "/usr/bin/ssh", argumentPrefix: ["-T"])])
         XCTAssertEqual(server.memo, "메모")
         XCTAssertEqual(server.delegation(for: .ssh), Delegation(read: false))
         XCTAssertEqual(web.delegation(for: .ssh), .default)
@@ -107,13 +102,31 @@ final class AgentSettingsCompatTests: XCTestCase {
         }
     }
 
-    // 허용 목록과 환경 변수 이름은 금고 본문에 저장되고 다시 열면 그대로다.
-    func test_허용_목록과_환경_변수_이름은_금고_본문에_남는다() throws {
+    // 상황: 마지막 수단 실행이 있던 버전이 지금 형식으로 허용 명령 · 환경 변수 이름을 적은 금고를 새 앱으로 연다 (ADR-0059 결정 1).
+    // 기대: 형식 버전을 올리지 않은 채 그 키들을 무시하고 읽어, 값 · 용도 · 인증 방식이 그대로다. 다시 쓰면 그 키는 남지 않는다.
+    // 모르는 키로 읽기가 실패하면 금고 전체가 열리지 않는다.
+    func test_허용_명령과_환경_변수_이름이_든_금고도_형식_버전_그대로_읽는다() throws {
         var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: [],
-                                              allowedCommands: [AllowedCommand(executable: "/usr/bin/curl", argumentPrefix: ["-s"])]))
-        draft.addText("암호", fixtureValue(2), environmentName: "PASSWORD")
-        let contents = try vaultContents(draft)
-        let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONEncoder().encode(contents))
-        XCTAssertEqual(decoded.items, [draft.item])
+                                              authScheme: AuthScheme(baseURL: "https://api.example.com",
+                                                                     placements: [.init(purpose: .secret, location: .header, name: "X-Token")])))
+        draft.addText("토큰", fixtureValue(2), purpose: .secret)
+        let saved = try vaultContents(draft)
+        var body = try XCTUnwrap(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(saved)) as? [String: Any])
+        var items = try XCTUnwrap(body["items"] as? [[String: Any]])
+        items[0]["allowedCommands"] = [["executable": "/usr/bin/curl", "argumentPrefix": ["-s"]]]
+        var fields = try XCTUnwrap(items[0]["fields"] as? [[String: Any]])
+        fields[0]["environmentName"] = "API_TOKEN"
+        items[0]["fields"] = fields
+        body["items"] = items
+        let previous = try JSONSerialization.data(withJSONObject: body)
+        XCTAssertEqual(body["formatVersion"] as? Int, VaultContents.currentFormatVersion)
+
+        let key = SymmetricKey(size: .bits256)
+        let opened = try VaultFile.open(try sealed(String(decoding: previous, as: UTF8.self), key: key), key: key)
+        XCTAssertEqual(opened, saved)
+        XCTAssertEqual(opened.formatVersion, VaultContents.currentFormatVersion)
+        let rewritten = String(decoding: try JSONEncoder().encode(opened), as: UTF8.self)
+        XCTAssertFalse(rewritten.contains("allowedCommands"), rewritten)
+        XCTAssertFalse(rewritten.contains("environmentName"), rewritten)
     }
 }

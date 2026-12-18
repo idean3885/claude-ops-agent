@@ -26,11 +26,11 @@ public final class TypingAdapter: CredentialAdapter {
     }
 
     public func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                        completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle {
+                        completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         let steps = try Self.steps(request, fields: context.fields)
         guard !steps.isEmpty else { throw AdapterRejection.badArguments("입력 순서가 비어 있다") }
         let code = typer.type(steps)
-        completion(DeliveryOutcome(exitCode: code, accepted: code == 0))
+        completion(.success(DeliveryOutcome(exitCode: code, accepted: code == 0)))
         return Typed()
     }
 

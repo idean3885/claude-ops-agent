@@ -8,11 +8,11 @@ public struct UsageEntry: Equatable, Codable {
         case denied
     }
 
-    /// 조회 실행이 아닌 요청 (#1483). 조회 실행은 nil 이라 이전 기록 줄과 같다.
+    /// 읽기 요청이 아닌 요청 (#1483). 읽기 요청은 nil 이라 이전 기록 줄과 같다.
     public enum Action: String, Codable {
-        /// nook run --write. 사람이 켠 쓰기 위임으로 실행했다.
+        /// 쓰기 요청(nook secrets connect 의 쓰기 동작). 사람이 켠 쓰기 위임으로 실행했다.
         case write
-        /// nook list. 항목 목록을 봤다. 항목 자리는 「*」, 명령 자리는 「list」다.
+        /// nook secrets list. 항목 목록을 봤다. 항목 자리는 「*」, 명령 자리는 「list」다.
         case list
     }
 

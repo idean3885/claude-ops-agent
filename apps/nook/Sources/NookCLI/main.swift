@@ -1,12 +1,12 @@
 import Foundation
 import NookCore
 
-// 에이전트용 명령줄 도구 nook (docs/design/secrets.md 「흐름」 에이전트 요청 · 마지막 수단 실행, #1468 · #1485).
+// 에이전트용 명령줄 도구 nook (docs/design/secrets.md 「흐름」 에이전트 요청, #1468 · #1485, ADR-0059).
 // 값을 받지 않는다. 앱에 XPC 로 항목 · 동작만 요청하고, 앱이 어댑터로 대상에 건네 가린 출력만 흘려보낸다.
-//   nook show <항목>
-//   nook connect [--auth-scheme <json>] [--body] <항목> <동작> [인자...]
-//   nook list
-//   nook run [--write] <항목> -- <명령> [인자...]   (마지막 수단)
+// nook 은 상위 이름이고 Secrets 의 명령은 nook secrets 아래에 둔다.
+//   nook secrets list
+//   nook secrets show <항목>
+//   nook secrets connect [--auth-scheme <json>] [--body] <항목> <동작> [인자...]
 
 let standardError = FileHandle.standardError
 
@@ -51,15 +51,6 @@ let service = connection.remoteObjectProxyWithErrorHandler { error in
 guard let service else { fail("앱 연결 규약이 맞지 않는다", AgentExitCode.unavailable) }
 
 switch commandLine {
-case .run(let item, let command, let write):
-    // 조회 실행은 write 를 싣지 않는다. 이전 앱도 그대로 읽는 요청이다.
-    let request = AgentRunRequest(item: item, command: command, environment: ProcessInfo.processInfo.environment,
-                                  workingDirectory: FileManager.default.currentDirectoryPath, write: write ? true : nil)
-    guard let body = try? JSONEncoder().encode(request) else { fail("요청을 만들지 못했다", AgentExitCode.usage) }
-    service.run(body) { exitCode, denial in
-        if let denial { standardError.write(Data("nook: 거부: \(denial)\n".utf8)) }
-        exit(exitCode)
-    }
 case .show(let item):
     service.show(item) { body, denial in
         if let denial { fail("거부: \(denial)", AgentExitCode.denied) }

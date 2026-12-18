@@ -11,7 +11,7 @@ import Foundation
 /// - 용도는 종류 · 비밀 여부 · 이름에서 보수적으로 고른다(Purpose.inferred).
 /// - SSH 위임(sshDelegation)은 SSH 어댑터의 위임이 된다.
 /// - 회전 보류(항목 · 칸 이름)는 그 칸이 가리키게 된 값의 보류가 된다. 칸이 없으면 버린다(형식 1 저장도 그때 지웠다).
-/// - 환경 변수 이름 · 허용 명령은 마지막 수단 `nook run` 이 쓰므로 그대로 옮긴다.
+/// - 환경 변수 이름 · 허용 명령은 옮기지 않는다. 쓰던 마지막 수단 실행이 없어졌다(ADR-0059). 본문에 있어도 읽을 때 무시한다.
 enum LegacyVault {
     static let formatVersion = 1
 
@@ -35,7 +35,7 @@ enum LegacyVault {
                     values.append(value)
                     return VaultItem.Field(name: field.name,
                                            purpose: Purpose.inferred(kind: field.kind, isSecret: field.isSecret, name: field.name),
-                                           valueID: value.id, environmentName: field.environmentName)
+                                           valueID: value.id)
                 }
                 for proposed in pending where proposed.itemID == legacy.id {
                     guard let index = legacy.fields.firstIndex(where: { $0.name == proposed.fieldName }) else { continue }
@@ -43,14 +43,14 @@ enum LegacyVault {
                 }
                 return VaultItem(id: legacy.id, environment: legacy.environment, name: legacy.name,
                                  destination: legacy.destination, fields: fields, inputOrder: legacy.inputOrder,
-                                 allowedCommands: legacy.allowedCommands ?? [], memo: legacy.memo,
+                                 memo: legacy.memo,
                                  delegations: legacy.sshDelegation.map { [.ssh: $0] } ?? [:])
             }
             return VaultContents(items: migratedItems, values: values, pending: newPending)
         }
     }
 
-    /// #1468 이전에는 허용 목록, #1472 이전에는 메모, #1483 이전에는 SSH 위임이 없다.
+    /// #1472 이전에는 메모, #1483 이전에는 SSH 위임이 없다.
     struct Item: Decodable {
         let id: UUID
         let environment: String
@@ -58,22 +58,20 @@ enum LegacyVault {
         let destination: VaultItem.Destination
         let fields: [Field]
         let inputOrder: [VaultItem.InputStep]
-        let allowedCommands: [AllowedCommand]?
         let memo: String?
         let sshDelegation: Delegation?
     }
 
-    /// #1468 이전에는 환경 변수 이름, #1479 이전에는 종류 · 파일 이름이 없다. 종류가 없으면 텍스트다.
+    /// #1479 이전에는 종류 · 파일 이름이 없다. 종류가 없으면 텍스트다.
     struct Field: Decodable {
         let name: String
         let value: String
         let isSecret: Bool
-        let environmentName: String?
         let kind: VaultValue.Kind
         let fileName: String?
 
         enum CodingKeys: String, CodingKey {
-            case name, value, isSecret, environmentName, kind, fileName
+            case name, value, isSecret, kind, fileName
         }
 
         init(from decoder: Decoder) throws {
@@ -81,7 +79,6 @@ enum LegacyVault {
             name = try container.decode(String.self, forKey: .name)
             value = try container.decode(String.self, forKey: .value)
             isSecret = try container.decode(Bool.self, forKey: .isSecret)
-            environmentName = try container.decodeIfPresent(String.self, forKey: .environmentName)
             kind = try container.decodeIfPresent(VaultValue.Kind.self, forKey: .kind) ?? .text
             fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
         }

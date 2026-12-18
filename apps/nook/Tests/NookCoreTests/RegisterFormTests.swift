@@ -101,62 +101,16 @@ final class RegisterFormTests: XCTestCase {
     }
 }
 
-/// 등록 화면의 에이전트 설정 (#1468, #1472).
-final class RegisterFormAgentTests: XCTestCase {
-    // 수정으로 열어도 허용 목록과 환경 변수 이름은 그대로 채워진다. 비우면 저장할 때 에이전트 설정이 사라진다.
-    func test_수정으로_열면_허용_목록과_환경_변수_이름을_채운다() throws {
-        var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: [],
-                                              allowedCommands: [AllowedCommand(executable: "/usr/bin/kubectl", argumentPrefix: ["get", "pods"])]))
-        draft.addText("암호", fixtureValue(1), environmentName: "PASSWORD")
-        let form = RegisterForm.replacing(draft.item, in: try vaultContents(draft))
-        XCTAssertEqual(form.allowedCommands, [.init(executable: "/usr/bin/kubectl", argumentPrefix: "get pods")])
-        XCTAssertEqual(form.fields[0].environmentName, "PASSWORD")
-        XCTAssertEqual(form.fields[0].value, "")
-    }
-
-    // 화면의 인자 앞부분은 공백으로 나눈 한 줄이고, 빈 명령 줄은 버린다. 영문 키 이름은 대문자 · 밑줄의 환경 변수가 된다.
-    func test_저장하면_인자_앞부분을_나누고_영문_키_이름은_기본_환경_변수를_쓴다() throws {
-        var form = RegisterForm.new
-        form.name = "api"
-        form.renameField(at: 0, to: "api key")
-        form.fields[0].value = fixtureValue(1)
-        form.allowedCommands = [.init(executable: " /usr/bin/kubectl ", argumentPrefix: " get   pods "), .init()]
-        let item = try form.build().item
-        XCTAssertEqual(item.allowedCommands, [AllowedCommand(executable: "/usr/bin/kubectl", argumentPrefix: ["get", "pods"])])
-        XCTAssertNil(item.fields[0].environmentName)
-        XCTAssertEqual(item.fields[0].effectiveEnvironmentName, "API_KEY")
-    }
-
-    // 상황: 허용 명령을 둔 항목의 키 이름을 비우거나(「키1」) 한글로 짓는다.
-    // 기대: 환경 변수 이름을 만들 수 없어 저장하지 않는다. 저장되면 nook run 이 실행 때마다 거부한다.
-    func test_허용_명령이_있는데_한글_키_이름이면_저장하지_않는다() {
-        var form = RegisterForm.new
-        form.name = "api"
-        form.fields[0].value = fixtureValue(1)
-        form.allowedCommands = [.init(executable: "/usr/bin/curl")]
-        XCTAssertThrowsError(try form.build()) { XCTAssertEqual($0 as? VaultItem.Rejection, .missingEnvironmentName) }
-        form.renameField(at: 0, to: "암호")
-        XCTAssertEqual(try form.build().item.fields[0].effectiveEnvironmentName, "PASSWORD")
-    }
-
-    // 셸 · env 를 넣으려 하면 경고한다(막지는 않는다).
-    func test_셸이나_env_를_넣으면_경고_대상이다() {
-        XCTAssertTrue(RegisterForm.CommandDraft(executable: "/bin/bash").runsArbitraryCommands)
-        XCTAssertTrue(RegisterForm.CommandDraft(executable: "/usr/bin/env", argumentPrefix: "FOO=1").runsArbitraryCommands)
-        XCTAssertFalse(RegisterForm.CommandDraft(executable: "/usr/bin/curl").runsArbitraryCommands)
-    }
-}
-
-/// 등록 화면이 받지 않는 것의 보존 (#1472). 등록 화면은 환경 · 목적지 · Tab 과 Enter 의 자리 · 환경 변수 이름을 받지 않으므로,
+/// 등록 화면이 받지 않는 것의 보존 (#1472). 등록 화면은 환경 · 목적지 · Tab 과 Enter 의 자리를 받지 않으므로,
 /// 고쳐 저장할 때 저장돼 있던 것을 그대로 저장해야 한다. 잃으면 화면에서 되살릴 길이 없다.
 final class RegisterFormPreservationTests: XCTestCase {
-    /// 환경 · 목적지 · 이전 버전에서 사람이 고친 입력 순서(화면과 다른 순서, Enter 포함, 순서에서 뺀 칸 host) · 칸별 환경 변수 이름 · 보이는 칸이 있는 항목.
+    /// 환경 · 목적지 · 이전 버전에서 사람이 고친 입력 순서(화면과 다른 순서, Enter 포함, 순서에서 뺀 칸 host) · 보이는 칸이 있는 항목.
     private func customizedItem() -> ItemDraft {
         var draft = ItemDraft(item: VaultItem(environment: "prod", name: "db",
                                               destination: .tool(bundleID: "com.example.dbtool", displayName: "DB 도구"), fields: [],
                                               inputOrder: [.field(name: "password"), .tab, .field(name: "user"), .enter]))
-        draft.addText("user", "dummy-user", isSecret: false, purpose: .account, environmentName: "DB_USER")
-        draft.addText("password", fixtureValue(1), environmentName: "DB_PASS")
+        draft.addText("user", "dummy-user", isSecret: false, purpose: .account)
+        draft.addText("password", fixtureValue(1))
         draft.addText("host", "db.example.com", isSecret: false, purpose: .address)
         return draft
     }
@@ -167,9 +121,9 @@ final class RegisterFormPreservationTests: XCTestCase {
     }
 
     // 상황: 값이 바뀌어 수정으로 열고 비밀 키만 다시 넣어 저장한다.
-    // 기대: 환경 · 목적지 · Tab 과 Enter 의 자리 · 순서에서 뺀 칸 · 환경 변수 이름 · 키별 비밀 여부가 그대로다. 필드는 화면에 보이는 순서대로 입력한다.
-    // 잃으면 목록 줄(환경 · 이름) · 단축키 입력 순서 · 에이전트 실행 설정이 깨지고, 보이던 칸이 가려진다.
-    func test_수정으로_열어_값만_넣고_저장하면_환경_목적지_입력_순서_환경_변수_이름을_그대로_저장한다() throws {
+    // 기대: 환경 · 목적지 · Tab 과 Enter 의 자리 · 순서에서 뺀 칸 · 키별 비밀 여부가 그대로다. 필드는 화면에 보이는 순서대로 입력한다.
+    // 잃으면 목록 줄(환경 · 이름) · 단축키 입력 순서가 깨지고, 보이던 칸이 가려진다.
+    func test_수정으로_열어_값만_넣고_저장하면_환경_목적지_입력_순서를_그대로_저장한다() throws {
         let original = customizedItem()
         let item = original.item
         let contents = try vaultContents(original)
@@ -181,7 +135,6 @@ final class RegisterFormPreservationTests: XCTestCase {
         XCTAssertEqual(saved.environment, item.environment)
         XCTAssertEqual(saved.destination, item.destination)
         XCTAssertEqual(saved.inputOrder, [.field(name: "user"), .tab, .field(name: "password"), .enter])
-        XCTAssertEqual(saved.fields.map(\.environmentName), ["DB_USER", "DB_PASS", nil])
         XCTAssertEqual(saved.fields.map(\.purpose), [.account, .password, .address])
         XCTAssertEqual(saved.fields.map { draft.stored($0.name, in: contents)?.isSecret }, [false, true, false])
     }
@@ -198,7 +151,6 @@ final class RegisterFormPreservationTests: XCTestCase {
         for index in form.fields.indices { form.fields[index].value = fixtureValue(index) }
         let saved = try form.build().item
         XCTAssertEqual(saved.inputOrder, [.field(name: "user"), .tab, .field(name: "password"), .tab, .field(name: "키3")])
-        XCTAssertEqual(saved.fields.map(\.effectiveEnvironmentName), ["USER", "PASSWORD", nil])
     }
 
     // 상황: 고친 입력 순서가 있는 항목에 키 하나를 더하고, 키 하나는 이름을 바꾼다.

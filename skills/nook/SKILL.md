@@ -17,7 +17,7 @@ requires:
 
 # 상단 바 암호 앱
 
-금고 파일에 둔 항목(웹 로그인 · 데스크톱 도구 자격 · 토큰 · PEM 같은 파일 키)을 단축키로 앞 앱에 타이핑하거나 에이전트 명령에 넣어 실행하는 macOS 앱이다. 항목은 환경 · 이름 · 목적지 · 키 · 입력 순서 · 메모를 가진다. 흐름은 [설계 문서](../../apps/nook/docs/design/secrets.md), 결정과 근거는 [ADR-0053](../../docs/adr/0053-vault-file-unlocked-by-fingerprint-only.md), 절차 원문은 [앱 README](../../apps/nook/README.md) 다.
+금고 파일에 둔 항목(웹 로그인 · 데스크톱 도구 자격 · 토큰 · PEM 같은 파일 키)을 단축키로 앞 앱에 타이핑하거나 에이전트 요청을 어댑터로 대신 전달하는 macOS 앱이다. 항목은 환경 · 이름 · 목적지 · 키 · 입력 순서 · 메모를 가진다. 흐름은 [설계 문서](../../apps/nook/docs/design/secrets.md), 결정과 근거는 [ADR-0053](../../docs/adr/0053-vault-file-unlocked-by-fingerprint-only.md) · [ADR-0059](../../docs/adr/0059-nook-secrets-agent-path-is-adapter-only.md), 절차 원문은 [앱 README](../../apps/nook/README.md) 다.
 
 진입하기 전에 `requires:` 를 확인한다. 미충족이면 [`bootstrap`](../bootstrap/SKILL.md) 의 미충족 보고를 내고 멈춘다.
 
@@ -50,29 +50,27 @@ requires:
 
 ## 에이전트가 자격 증명을 쓰는 법
 
-값을 읽는 길은 없다. 에이전트는 항목 · 동작만 요청하고, 앱이 항목의 어댑터로 대상에 자격 증명을 건넨다 (docs/design/secrets.md 「흐름」 에이전트 요청).
+값을 읽는 길은 없다. 에이전트는 항목 · 동작만 요청하고, 앱이 항목의 어댑터로 대상에 자격 증명을 건넨다. 에이전트 위임은 이 길 하나뿐이다 (docs/design/secrets.md 「흐름」 에이전트 요청, ADR-0059).
 
 ```bash
-nook list                                         # 항목마다 이름 · 메모 · 위임(값 없음)
-nook show <환경/이름>                             # 필드 이름 · 용도 · 항목 종류 · 어댑터별 위임 · 인증 방식 · 터널 유무(값 없음)
-nook connect <환경/이름> GET /path                # API 통신. GET · HEAD 는 읽기, 그 밖의 메서드는 쓰기
-nook connect <환경/이름> POST /path --body < 요청.json   # 본문은 표준 입력(UTF-8, 1 MiB 이하)
-nook connect <환경/이름> exec -- <원격 명령>       # SSH 읽기. exec-write 는 쓰기
-nook connect <환경/이름> tunnel 15432:db.internal:5432   # SSH 터널(읽기). 끝내면 Ctrl-C
-nook run <환경/이름> -- <명령> [인자...]           # 마지막 수단. 위로 안 될 때만(허용 목록 · 환경 변수)
+nook secrets list                                          # 항목마다 이름 · 메모 · 위임(값 없음)
+nook secrets show <환경/이름>                              # 필드 이름 · 용도 · 항목 종류 · 어댑터별 위임 · 인증 방식 · 터널 유무(값 없음)
+nook secrets connect <환경/이름> GET /path                 # API 통신. GET · HEAD 는 읽기, 그 밖의 메서드는 쓰기
+nook secrets connect --body <환경/이름> POST /path < 요청.json   # 본문은 표준 입력(UTF-8, 1 MiB 이하)
+nook secrets connect <환경/이름> exec -- <원격 명령>        # SSH 읽기. exec-write 는 쓰기
+nook secrets connect <환경/이름> tunnel 15432:db.internal:5432   # SSH 터널(읽기). 끝내면 Ctrl-C
 ```
 
-- 항목 이름을 사람에게 묻기 전에 `nook list` 를 보고, 쓰기 전에 `nook show` 로 용도 · 위임 · 인증 방식을 본다.
-- 어느 어댑터를 쓸지는 항목이 정한다. 에이전트는 ssh · curl 을 직접 부르지 않고, 환경 변수 이름 · 헤더를 조립하지 않는다.
-- 인증 방식이 없는 API 항목은 첫 요청에 제안을 붙인다: `nook connect <항목> GET /path --auth-scheme '{"baseURL":"https://api.example.com","placements":[{"purpose":"secret","location":"header","name":"Authorization","prefix":"Bearer "}]}'`. 자리의 `location` 은 `header` · `query` · `path`(경로의 `{이름}` 을 값으로 바꾼다)다. 계정과 토큰을 함께 받는 Basic 인증(Jenkins 등)은 자리를 `{"purpose":"account","location":"header","name":"Authorization","basicPassword":"secret"}` 로 적는다. 호출이 2xx 로 성공하면 앱이 사람에게 저장을 묻는다(Touch ID). 저장된 뒤에는 제안을 붙이지 않는다(붙이면 거부).
-- 경로는 `/` 로 시작한다. 절대 URL · `//` 로 다른 호스트를 가리키면 거부한다. 터널 너머 API 는 앱이 터널을 열고 닫는다.
+- 옵션(`--auth-scheme` · `--body`)은 항목 이름 앞에 둔다. 항목 뒤는 모두 동작과 인자다. 경로 뒤에 두면 위치를 알리며 거부한다.
+- 항목 이름을 사람에게 묻기 전에 `nook secrets list` 를 보고, 쓰기 전에 `nook secrets show` 로 용도 · 위임 · 인증 방식을 본다.
+- 어느 어댑터를 쓸지는 항목이 정한다. 에이전트는 ssh · curl 을 직접 부르지 않고, 헤더를 조립하지 않는다. 어댑터가 거부하면 다른 실행 경로로 우회하지 않고, 거부 사유의 안내대로 사람에게 설정을 요청한다.
+- 인증 방식이 없는 API 항목은 첫 요청에 제안을 붙인다: `nook secrets connect --auth-scheme '{"baseURL":"https://api.example.com","placements":[{"purpose":"secret","location":"header","name":"Authorization","prefix":"Bearer "}]}' <항목> GET /path`. 자리의 `location` 은 `header` · `query` · `path`(경로의 `{이름}` 을 값으로 바꾼다)다. 계정과 토큰을 함께 받는 Basic 인증(Jenkins 등)은 자리를 `{"purpose":"account","location":"header","name":"Authorization","basicPassword":"secret"}` 로 적는다. 토큰을 먼저 발급받는 API 는 `token`(발급 주소 `url` · JSON 본문 틀 `body` 의 `{{용도}}` 자리 · 토큰 위치 `from` 의 `jsonPointer` 또는 `responseHeader` · 넣을 헤더 `header`)을 넣는다. 형식은 앱이 거부 사유로 보여 주는 예시를 따른다. 호출이 2xx 로 성공하면 앱이 사람에게 저장을 묻는다(Touch ID). 저장된 뒤에는 제안을 붙이지 않는다(붙이면 거부).
+- 계정 · 토큰 두 필드를 「암호」 용도로 둔 항목은 로그인 종류라 connect 를 받지 않는다(`no-adapter`). 토큰 필드 용도를 시크릿으로 바꿔 달라고 사람에게 요청한다.
+- 경로는 `/` 로 시작한다. 절대 URL · `//` 로 다른 호스트를 가리키면 거부한다. 질의 문자열(`?tree=jobs[name]`)은 경로에 그대로 넣는다. 터널 너머 API 는 앱이 터널을 열고 닫는다.
 - 쓰기(API 의 GET · HEAD 밖 메서드, SSH `exec-write`)는 사람이 「AI 위임」의 쓰기를 켠 30분 동안만이고 실행마다 Touch ID 를 받는다. 위임이 꺼져 있으면 거부(77)다. 같은 요청을 되풀이해 Touch ID 대화상자를 반복해 띄우지 않고, 무엇을 · 왜 쓰는지 한 줄과 함께 사람에게 체크를 요청한다.
 - SSH 원격 명령의 내용은 앱이 판정하지 못한다(원격 셸이 다시 푼다). 읽기 위임으로 쓰기 명령(재시작 · 파일 수정 · 패키지 설치 · `sudo` 쓰기)을 보내지 않는다. 지키는 쪽은 에이전트다. 원격 명령은 `--` 뒤에 작은따옴표 한 덩어리로 넣는다.
 - 등록한 프로그램이 사람만 할 수 있는 사전 조건(네트워크 연결 등)이 필요하다고 알리면(75) 앱이 알림을 띄운다. 에이전트는 되풀이하지 않고 사람에게 알린다. 프로그램이 바뀌어 「다시 확인」이 필요하면 사람에게 설정 「어댑터」에서 다시 확인을 요청한다.
 - 가림은 정확히 같은 바이트만이다. 값을 인코딩 · 변환 · 일부 출력하게 하는 요청을 보내지 않고, 출력의 `***` 를 되살리려 하지 않는다.
 - 실행 · 거부마다 사람에게 알림이 뜨고, 최근 실행은 앱 메모리에만 있다(파일로 남지 않는다).
+- 원격에서 포트 포워딩을 띄운 채 받아야 하면 `exec`(원격 포워딩)와 `tunnel` 을 따로 동시에 띄운다.
 - 앱에 연결하지 못하면(69) Secrets 모듈이 설치되어 있는지 사람에게 묻는다. `nook` 명령이 없으면 Secrets 가 설치되지 않은 것이다. 어시스턴트가 launchctl 로 직접 등록하지 않는다.
-
-### 마지막 수단 `nook run`
-
-`connect` 로 안 되는 경우에만 쓴다. 필드 값을 환경 변수로 넣어 그 항목의 허용 목록(실행 파일 절대 경로 · 인자 앞부분) 명령을 실행한다. 목록 밖이면 거부(77)이고 셸 · `env` 를 넣자고 제안하지 않는다. 파일 키는 경로 인자 자리에 `'{{환경변수이름}}'` 을 쓰면 실행 동안만 0600 임시 파일로 꺼낸다(작은따옴표로 감싼다). 항목마다 Touch ID 승인 뒤 15분 동안은 다시 묻지 않는다. `nook run --write` 는 쓰기 위임이 켜진 동안만, 실행마다 Touch ID 를 받는다.

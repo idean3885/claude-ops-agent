@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Changed
+* Nook Secrets 의 에이전트 위임을 어댑터 하나로 모으고 명령을 nook secrets 로 옮긴다. 마지막 수단 실행을 없애고, 토큰을 먼저 발급받는 API 를 인증 방식으로 부른다 (#1537, ADR-0059)
+
 ## [12.8.1] - 2026-12-18
 
 ### Changed

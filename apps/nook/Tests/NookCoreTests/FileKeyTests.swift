@@ -300,18 +300,10 @@ final class RunKeyFilesTests: XCTestCase {
         keyFiles.removeLeftovers()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
-
-    // 인자의 {{이름}} 은 파일 키 경로로 바뀐다(인자 안 일부여도). 모르는 이름 · 텍스트 칸 이름은 그대로다.
-    func test_자리_표시는_파일_키_경로로_바꾸고_모르는_이름은_그대로_둔다() {
-        let fields = self.fields
-        let paths = RunEnvironment.placeholderPaths(fields: fields.map(\.field), filePaths: ["KEY": "/tmp/x/0-server.pem"])
-        XCTAssertEqual(paths, ["KEY": "/tmp/x/0-server.pem"])
-        XCTAssertEqual(RunArguments.substitute(["-i", "{{KEY}}", "-oIdentityFile={{KEY}}", "{{TOKEN}}", "{{OTHER}}"], paths: paths),
-                       ["-i", "/tmp/x/0-server.pem", "-oIdentityFile=/tmp/x/0-server.pem", "{{TOKEN}}", "{{OTHER}}"])
-    }
 }
 
-/// 파일 키 항목의 에이전트 실행 (#1479): 실행 동안만 임시 파일, 끝나면(실패 · 중단 포함) 지운다.
+/// 파일 키 항목의 에이전트 요청 (#1479): SSH 어댑터가 실행 동안만 임시 파일로 꺼내고, 끝나면(실패 · 중단 포함) 지운다.
+/// 「원본 남음」 파일 키는 그 키로 요청이 성공한 뒤에만 원본을 지울지 묻는다.
 final class AgentFileKeyTests: XCTestCase {
     private let clock = TestClock()
     private var directory: URL!
@@ -320,7 +312,7 @@ final class AgentFileKeyTests: XCTestCase {
     override func setUpWithError() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("nook-agent-file-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        directory = URL(fileURLWithPath: CommandResolver.realPath(base.path)!)
+        directory = URL(fileURLWithPath: realPath(base.path))
         root = directory.appendingPathComponent("run", isDirectory: true)
     }
 
@@ -331,8 +323,7 @@ final class AgentFileKeyTests: XCTestCase {
     /// 시작하는 순간 임시 파일의 상태를 본다. 끝내기는 테스트가 정한다.
     private final class ObservingRunner: CommandRunning {
         var launch: CommandLaunch?
-        var modeAtStart: Int?
-        var contentsAtStart: Data?
+        var keyPath: String?
         var failure: Error?
         var finish: ((Int32) -> Void)?
 
@@ -340,27 +331,27 @@ final class AgentFileKeyTests: XCTestCase {
                    completion: @escaping (Int32) -> Void) throws -> CommandHandle {
             if let failure { throw failure }
             self.launch = launch
-            if let path = launch.environment["KEY"] {
-                modeAtStart = (try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? Int
-                contentsAtStart = try? Data(contentsOf: URL(fileURLWithPath: path))
+            if let index = launch.arguments.firstIndex(of: "-i"), launch.arguments.indices.contains(index + 1) {
+                keyPath = launch.arguments[index + 1]
             }
             finish = completion
             return FakeRunner.Handle()
         }
     }
 
-    private func item(_ executable: String, prefix: [String] = []) -> ItemDraft {
-        var draft = ItemDraft(item: VaultItem(environment: "prod", name: "server", destination: .none, fields: [], inputOrder: [],
-                                              allowedCommands: [AllowedCommand(executable: executable, argumentPrefix: prefix)]))
-        draft.addText("token", fixtureValue(1))
+    private func item() -> ItemDraft {
+        var draft = ItemDraft(item: VaultItem(environment: "prod", name: "server", destination: .none, fields: [], inputOrder: []))
         draft.addFile("KEY", contents: dummyKeyFile(), fileName: "server.pem")
+        draft.addText("주소", "server.example.com", isSecret: false, purpose: .address)
         return draft
     }
 
     private func service(_ item: ItemDraft, runner: CommandRunning, events: RecordedEvents = RecordedEvents()) -> AgentService {
-        AgentService(vault: FakeAgentVault(contents: try! vaultContents(item), isOpen: true),
-                     approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner, port: runOnlyPort(), events: events,
-                     keyFiles: RunKeyFiles(root: root), originals: originals, now: { [clock] in clock.now })
+        let verifier = FakeVerifier()
+        return AgentService(vault: FakeAgentVault(contents: try! vaultContents(item), isOpen: true),
+                            port: AdapterPort(adapters: [SSHAdapter(runner: runner, keyFiles: RunKeyFiles(root: root))],
+                                              verifier: verifier, schedule: { $0() }),
+                            events: events, originals: originals, now: { [clock] in clock.now })
     }
 
     private var originals: RemainingOriginals {
@@ -375,73 +366,52 @@ final class AgentFileKeyTests: XCTestCase {
         try originals.replace(itemID: item.id, with: originals.entries(itemID: item.id) + [entry])
     }
 
-    /// 허용 목록에 있는 실행 파일을 만들고 그 경로를 돌려준다.
-    private func makeTool() -> String {
-        let tool = directory.appendingPathComponent("tool").path
-        FileManager.default.createFile(atPath: tool, contents: Data("#!/bin/false\n".utf8), attributes: [.posixPermissions: 0o755])
-        return tool
+    @discardableResult
+    private func connect(_ service: AgentService, _ action: String = "exec",
+                         completion: @escaping (Result<Int32, AgentService.Denial>) -> Void = { _ in }) -> CommandHandle? {
+        service.connect(AgentConnectRequest(item: "prod/server", action: action, arguments: ["--", "uptime"], workingDirectory: directory.path),
+                        callerPID: 1, output: { _, _ in }, completion: completion)
     }
 
-    // 상황: 「원본 남음」 파일 키가 있는 항목으로 에이전트가 명령을 실행해 종료 코드 0 으로 끝난다.
-    // 기대: 그 실행 뒤에 한 번, 그 파일 키와 명령 경로로 원본을 지울지 물을 대상이 생긴다. 끝나기 전에는 없다.
+    private var leftovers: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+    }
+
+    // 상황: 「원본 남음」 파일 키가 있는 항목으로 에이전트가 SSH 요청을 보내 종료 코드 0 으로 끝난다.
+    // 기대: 그 요청 뒤에 한 번, 그 파일 키와 「어댑터 동작」으로 원본을 지울지 물을 대상이 생긴다. 끝나기 전에는 없다.
     // 동작을 본 뒤에야 원본을 지워도 되는지 사람이 판단할 수 있다.
-    func test_원본_남음_파일_키로_실행이_성공한_뒤에만_원본을_지울지_묻는다() throws {
-        let tool = makeTool()
-        let item = item(tool)
+    func test_원본_남음_파일_키로_요청이_성공한_뒤에만_원본을_지울지_묻는다() throws {
+        let item = item()
         try rememberOriginal(of: item)
         let runner = ObservingRunner()
         let events = RecordedEvents()
-        service(item, runner: runner, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
+        connect(service(item, runner: runner, events: events))
         XCTAssertTrue(events.worked.isEmpty)
         runner.finish?(0)
         XCTAssertEqual(events.worked.count, 1)
-        XCTAssertEqual(events.worked.first?.command, tool)
+        XCTAssertEqual(events.worked.first?.command, "ssh exec")
         XCTAssertEqual(events.worked.first?.offers.map(\.original.fileName), ["server.pem"])
     }
 
-    // 상황: 같은 항목에 「원본 남음」 파일 키가 둘이고 실행이 성공한다. 기대: 한 번에 둘을 묻는다. 키마다 따로 뜨면 같은 실행에 확인 창이 여러 번 뜬다.
-    func test_한_실행에_쓰인_원본_남음_파일_키는_한_번에_묻는다() throws {
-        let tool = makeTool()
-        var item = item(tool)
-        item.addFile("CERT", contents: dummyKeyFile(5), fileName: "server.crt")
-        try rememberOriginal(of: item)
-        try rememberOriginal(of: item, fieldName: "CERT", fileName: "server.crt")
-        let runner = ObservingRunner()
-        let events = RecordedEvents()
-        service(item, runner: runner, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
-        runner.finish?(0)
-        XCTAssertEqual(events.worked.map { $0.offers.map(\.original.fileName) }, [["server.pem", "server.crt"]])
-    }
-
-    // 상황: 실행이 실패 코드로 끝나거나, 허용 목록 밖이라 거부되거나, 에이전트가 끊어 중단된다(중단된 명령이 0 으로 끝나도).
+    // 상황: 요청이 실패 코드로 끝나거나, 위임이 꺼져 거부되거나, 에이전트가 끊어 중단된다(중단된 요청이 0 으로 끝나도).
     // 기대: 묻지 않고 「원본 남음」 기억은 그대로다. 동작을 확인하지 못한 키의 원본을 지우자고 하면 되돌릴 길 없이 키를 잃을 수 있다.
     func test_실패_거부_중단_뒤에는_묻지_않고_원본_남음이_남는다() throws {
-        let tool = makeTool()
-        let item = item(tool)
+        let item = item()
         try rememberOriginal(of: item)
         let events = RecordedEvents()
 
         let failed = ObservingRunner()
-        service(item, runner: failed, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
+        connect(service(item, runner: failed, events: events))
         failed.finish?(1)
 
-        let other = directory.appendingPathComponent("other").path
-        FileManager.default.createFile(atPath: other, contents: Data("#!/bin/false\n".utf8), attributes: [.posixPermissions: 0o755])
         let refused = ObservingRunner()
         var denial: AgentService.Denial?
-        service(item, runner: refused, events: events)
-            .run(request(["other"], path: directory.path), callerPID: 1, output: { _, _ in }) {
-                if case .failure(let reason) = $0 { denial = reason }
-            }
-        XCTAssertEqual(denial?.code, .notAllowed)
+        connect(service(item, runner: refused, events: events), "exec-write") { if case .failure(let reason) = $0 { denial = reason } }
+        XCTAssertEqual(denial?.code, .writeNotDelegated)
         XCTAssertNil(refused.launch)
 
         let interrupted = ObservingRunner()
-        let handle = service(item, runner: interrupted, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
+        let handle = connect(service(item, runner: interrupted, events: events))
         handle?.terminate()
         interrupted.finish?(0)
 
@@ -452,133 +422,43 @@ final class AgentFileKeyTests: XCTestCase {
     // 상황: 첫 성공 뒤 사람이 「남기기」(또는 「지우기」)를 골라 기억을 지웠고, 같은 항목으로 다시 성공한다.
     // 기대: 다시 묻지 않는다. 성공할 때마다 같은 확인 창이 뜨면 사람은 내용을 읽지 않고 누르게 된다.
     func test_남기기를_고른_뒤에는_다시_성공해도_묻지_않는다() throws {
-        let tool = makeTool()
-        let item = item(tool)
+        let item = item()
         try rememberOriginal(of: item)
         let events = RecordedEvents()
         let first = ObservingRunner()
-        service(item, runner: first, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
+        connect(service(item, runner: first, events: events))
         first.finish?(0)
         let offers = try XCTUnwrap(events.worked.first?.offers)
         XCTAssertEqual(try RemainingOriginals.apply(.keep, to: offers[0], remove: { _ in XCTFail("지우면 안 된다") }), .kept)
         try originals.forget(offers.map(\.original))
 
         let second = ObservingRunner()
-        service(item, runner: second, events: events)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }, completion: { _ in })
+        connect(service(item, runner: second, events: events))
         second.finish?(0)
         XCTAssertEqual(events.worked.count, 1)
         XCTAssertEqual(originals.all(), [])
     }
 
-    private func request(_ command: [String], path: String) -> AgentRunRequest {
-        AgentRunRequest(item: "prod/server", command: command, environment: ["PATH": path], workingDirectory: directory.path)
-    }
-
-    private var leftovers: [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-    }
-
-    // 상황: 에이전트가 `nook run prod/server -- ssh -i '{{KEY}}' host` 처럼 경로를 받는 명령을 부른다.
-    // 기대: 실행하는 동안 파일 키는 0600 임시 파일이고, 환경 변수 KEY 와 인자의 {{KEY}} 가 그 경로다.
-    // 출력에서 가릴 값에 파일 내용이 들어 있고, 명령이 끝나면 임시 파일이 남지 않는다.
-    func test_실행하는_동안_파일_키는_0600_임시_파일이고_환경_변수와_자리_표시가_그_경로다() throws {
-        let tool = directory.appendingPathComponent("tool").path
-        FileManager.default.createFile(atPath: tool, contents: Data("#!/bin/false\n".utf8), attributes: [.posixPermissions: 0o755])
-        let runner = ObservingRunner()
-        var result: Result<Int32, AgentService.Denial>?
-        service(item(tool, prefix: ["-i", "{{KEY}}"]), runner: runner)
-            .run(request(["tool", "-i", "{{KEY}}", "host"], path: directory.path), callerPID: 1, output: { _, _ in }) { result = $0 }
-
-        let launch = try XCTUnwrap(runner.launch)
-        let path = try XCTUnwrap(launch.environment["KEY"])
-        XCTAssertTrue(path.hasPrefix(root.path))
-        XCTAssertEqual(launch.arguments, ["-i", path, "host"])
-        XCTAssertEqual(launch.environment["TOKEN"], fixtureValue(1))
-        XCTAssertEqual(runner.modeAtStart, 0o600)
-        XCTAssertEqual(runner.contentsAtStart, dummyKeyFile())
-        XCTAssertTrue(launch.secrets.contains(dummyKeyFile()))
-        XCTAssertEqual(leftovers.count, 1)
-
-        runner.finish?(0)
-        XCTAssertEqual(try XCTUnwrap(result).get(), 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
-        XCTAssertEqual(leftovers, [])
-    }
-
-    // 상황: 허용 목록에 `-i {{KEY}}` 로 적어 둔 명령. 기대: 요청 인자(바꾸기 전)로 대조해 허용하고, 자리 표시 없이
-    // 다른 파일을 가리키면 거부한다. 바꾼 뒤 대조하면 경로가 실행마다 달라 목록에 적을 수 없고, 목록에 없는 파일을 읽힐 수 있다.
-    func test_허용_목록은_자리_표시를_바꾸기_전_인자로_대조한다() throws {
-        let tool = directory.appendingPathComponent("tool").path
-        FileManager.default.createFile(atPath: tool, contents: Data("#!/bin/false\n".utf8), attributes: [.posixPermissions: 0o755])
-        let runner = ObservingRunner()
-        var denied: AgentService.Denial?
-        service(item(tool, prefix: ["-i", "{{KEY}}"]), runner: runner)
-            .run(request(["tool", "-i", "/etc/other.pem", "host"], path: directory.path), callerPID: 1, output: { _, _ in }) {
-                if case .failure(let denial) = $0 { denied = denial }
-            }
-        XCTAssertEqual(denied?.code, .notAllowed)
-        XCTAssertNil(runner.launch)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
-    }
-
-    // 상황: 임시 파일을 꺼낸 뒤 명령을 띄우지 못했다. 기대: 임시 파일을 지우고 거부한다.
-    func test_명령을_띄우지_못하면_임시_파일을_지운다() throws {
-        let tool = directory.appendingPathComponent("tool").path
-        FileManager.default.createFile(atPath: tool, contents: Data("#!/bin/false\n".utf8), attributes: [.posixPermissions: 0o755])
-        let runner = ObservingRunner()
-        runner.failure = CocoaError(.fileNoSuchFile)
-        var denied: AgentService.Denial?
-        service(item(tool), runner: runner)
-            .run(request(["tool"], path: directory.path), callerPID: 1, output: { _, _ in }) {
-                if case .failure(let denial) = $0 { denied = denial }
-            }
-        XCTAssertEqual(denied?.code, .launchFailed)
-        XCTAssertEqual(leftovers, [])
-    }
-
-    /// 실제 자식 프로세스로 실행하고 끝날 때까지 기다린다.
-    private func runForReal(_ executable: String, _ command: [String], path: String,
-                            terminateAfter: TimeInterval? = nil) throws -> (Int32, String) {
-        let done = expectation(description: "종료")
-        var exitCode: Int32 = -1
-        let lock = NSLock()
-        var output = Data()
-        let handle = service(item(executable), runner: ChildProcessRunner(terminationGrace: 1))
-            .run(request(command, path: path), callerPID: 1, output: { _, chunk in
-                lock.lock(); output += chunk; lock.unlock()
-            }) { result in
-                if case .success(let code) = result { exitCode = code }
-                done.fulfill()
-            }
-        XCTAssertNotNil(handle)
-        if let terminateAfter {
-            DispatchQueue.global().asyncAfter(deadline: .now() + terminateAfter) { handle?.terminate() }
+    // 상황: SSH 요청이 실패 코드로 끝나거나, ssh 를 띄우지 못하거나, 에이전트가 끊어 중단된다.
+    // 기대: 실행 동안만 있던 0600 임시 파일이 어느 길로 끝나도 남지 않는다. 남으면 평문 키가 디스크에 계속 있다.
+    func test_실패_시작_실패_중단_어느_길로_끝나도_임시_파일이_남지_않는다() throws {
+        let item = item()
+        for code in [Int32(1), 128 + SIGTERM] {
+            let runner = ObservingRunner()
+            let handle = connect(service(item, runner: runner))
+            let path = try XCTUnwrap(runner.keyPath)
+            XCTAssertTrue(path.hasPrefix(root.path))
+            XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: path))[.posixPermissions] as? Int, 0o600)
+            if code != 1 { handle?.terminate() }
+            runner.finish?(code)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+            XCTAssertEqual(leftovers, [])
         }
-        wait(for: [done], timeout: 10)
-        return (exitCode, String(decoding: output, as: UTF8.self))
-    }
-
-    // 상황: 명령이 실패 코드로 끝난다. 기대: 임시 파일이 남지 않는다.
-    func test_명령이_실패해도_임시_파일을_지운다() throws {
-        let (code, _) = try runForReal("/usr/bin/false", ["false"], path: "/usr/bin")
-        XCTAssertEqual(code, 1)
-        XCTAssertEqual(leftovers, [])
-    }
-
-    // 상황: 에이전트가 Ctrl-C 로 nook 을 끊어 앱이 실행 중인 명령을 끝낸다. 기대: 임시 파일이 남지 않는다.
-    func test_실행을_중단해도_임시_파일을_지운다() throws {
-        let (code, _) = try runForReal("/bin/sleep", ["sleep", "30"], path: "/bin", terminateAfter: 0.3)
-        XCTAssertEqual(code, 128 + SIGTERM)
-        XCTAssertEqual(leftovers, [])
-    }
-
-    // 상황: 허용된 명령이 파일 키를 그대로 찍는다. 기대: 출력에서 파일 내용과 같은 바이트는 *** 로 가린다.
-    func test_명령이_찍은_파일_내용은_가린다() throws {
-        let (code, output) = try runForReal("/bin/cat", ["cat", "{{KEY}}"], path: "/bin")
-        XCTAssertEqual(code, 0)
-        XCTAssertEqual(output, "***")
+        let broken = ObservingRunner()
+        broken.failure = CocoaError(.fileNoSuchFile)
+        var denied: AgentService.Denial?
+        connect(service(item, runner: broken)) { if case .failure(let denial) = $0 { denied = denial } }
+        XCTAssertEqual(denied?.code, .launchFailed)
         XCTAssertEqual(leftovers, [])
     }
 }

@@ -13,9 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let lock = VaultLock(store: SecureEnclaveKeyStore())
     /// 모든 항목과 (이전 회전이 남긴) 보류의 원천 (ADR-0053). 쓸 때마다 설정 파일의 백업 폴더로 복사한다. 설정이 없으면 기본 폴더로 켠다 (#1473).
     private lazy var vault = VaultFile(keySource: lock, backup: VaultBackup { NookSettings.load().backupFolder })
-    /// 에이전트 승인 윈도우. 항목마다 15분이고 잠그면 모두 지운다 (#1468).
-    private let agentApprovals = ItemApprovals()
-    /// 원본이 아직 남은 파일 키 (#1479). 등록 화면이 저장할 때 적고, nook run 성공 뒤 원본을 지울지 물을 때 읽는다.
+    /// 원본이 아직 남은 파일 키 (#1479). 등록 화면이 저장할 때 적고, 그 파일 키로 에이전트 요청이 성공한 뒤 원본을 지울지 물을 때 읽는다.
     private let remainingOriginals = RemainingOriginals()
     private var agentListener: AgentListener?
     private var vaultKeyWindow: VaultKeyWindowController?
@@ -59,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let verifier = SystemExecutableVerifier()
     /// 에이전트 실행 · 거부 알림.
     private let notifier = SystemNotifier()
-    /// 파일 키를 실행 동안만 꺼내 두는 자리. 마지막 수단 run 과 SSH 어댑터가 함께 쓴다 (#1479, #1485).
+    /// 파일 키를 실행 동안만 꺼내 두는 자리. SSH 어댑터가 쓴다 (#1479, #1485).
     private let keyFiles = RunKeyFiles()
     /// 자격 증명 전달 포트 (ADR-0053 「컴포넌트 다이어그램」, #1485). 단축키 입력과 에이전트 요청이 이것만 거쳐 대상에 닿는다.
     /// 앱에 든 어댑터를 여기서 등록한다. 자식 프로세스는 ChildProcessRunner 만 띄운다.
@@ -143,10 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lockVault()
     }
 
-    /// 금고와 에이전트 승인을 함께 잠근다. 잠근 뒤 에이전트 요청은 다시 Touch ID 를 묻는다.
+    /// 금고를 잠근다. 잠근 뒤 에이전트 요청은 다시 Touch ID 를 묻는다.
     private func lockVault() {
         lock.lock()
-        agentApprovals.revokeAll()
         reportStatus()
     }
 
@@ -155,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// nook 명령의 XPC 요청을 받는다. 자식 프로세스는 ChildProcessRunner 만 띄운다.
+    /// nook secrets 명령의 XPC 요청을 받는다. 대상에 닿는 길은 자격 증명 전달 포트뿐이다.
     /// 시작할 때 지난 실행(비정상 종료)이 남긴 파일 키 임시 파일을 지운다. 리스너를 열기 전이라 실행 중인 명령이 없다 (#1479).
     private func startAgentListener() {
         keyFiles.removeLeftovers()
@@ -165,11 +162,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             AppLog.result("usage-log-remove", host: nil, code: LogCode(error: error))
         }
-        let service = AgentService(vault: LockedVault(vault: vault, lock: lock), approvals: agentApprovals,
-                                   runner: ChildProcessRunner(), port: deliveryPort,
+        let service = AgentService(vault: LockedVault(vault: vault, lock: lock), port: deliveryPort,
                                    events: AgentActivity(model: agentStatus, notifier: notifier,
                                                          originalPrompt: OriginalKeyPrompt(originals: remainingOriginals)),
-                                   keyFiles: keyFiles, originals: remainingOriginals,
+                                   originals: remainingOriginals,
                                    onMain: { DispatchQueue.main.async(execute: $0) })
         let listener = AgentListener(service: service)
         switch listener.start() {

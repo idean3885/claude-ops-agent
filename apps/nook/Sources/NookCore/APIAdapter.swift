@@ -2,11 +2,15 @@ import Foundation
 
 /// API 통신 어댑터 (ADR-0053 「도메인」 어댑터 · 인증 방식, docs/design/secrets.md 「흐름」 에이전트 요청, #1485).
 ///
-/// 동작은 HTTP 메서드이고 인자는 요청 경로 하나다(`nook connect <항목> GET /path`). GET · HEAD 만 읽기, 그 밖은 쓰기다.
+/// 동작은 HTTP 메서드이고 인자는 요청 경로 하나다(`nook secrets connect <항목> GET /path`). GET · HEAD 만 읽기, 그 밖은 쓰기다.
 /// 시스템 curl 을 `-q -K -` 로 띄우고 설정(url · header · 기타)을 표준 입력으로만 넘긴다. 명령 인자 · 환경 변수에는 값이 없다.
 /// 최종 주소는 기본 주소의 scheme · host · port 밖으로 나가지 않는다. 터널이 열려 있으면 그 host:port 로의 연결을
 /// 127.0.0.1 의 터널 포트로 돌린다(curl connect-to). 주소는 그대로라 TLS 의 호스트 확인이 깨지지 않는다.
 /// 리다이렉트는 따라가지 않는다(값을 실은 요청이 다른 곳으로 가지 않게).
+///
+/// 인증 방식에 토큰 발급이 있으면(ADR-0059 결정 3) 본 요청 전에 발급 요청을 같은 방식(curl `-q -K -`)으로 보낸다.
+/// 발급 응답의 본문 · 헤더는 어댑터 안에서만 읽고 에이전트 출력으로 내보내지 않는다. 꺼낸 토큰은 본 요청의 헤더에 넣고
+/// 출력에서 가리며, 어디에도 저장하지 않는다(요청마다 발급).
 public final class APIAdapter: CredentialAdapter {
     public static let defaultExecutable = "/usr/bin/curl"
     public let kind = AdapterKind.api
@@ -27,12 +31,48 @@ public final class APIAdapter: CredentialAdapter {
     }
 
     public func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                        completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle {
+                        completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         guard let scheme = request.authScheme else { throw AdapterRejection.missingAuthScheme }
         let built = try APIRequest.build(scheme, method: try APIRequest.method(request.action),
                                          path: try APIRequest.path(request.arguments), fields: context.fields,
                                          tunnelPort: context.tunnelPort)
         let config = try CurlConfig.render(built, body: context.body)
+        guard let token = scheme.token else {
+            return try send(built, config: config, context: context, output: output, completion: completion)
+        }
+        let issue = try TokenRequest.build(token, baseURL: scheme.baseURL, fields: context.fields, tunnelPort: context.tunnelPort)
+        let chain = ChainedHandle()
+        let response = ResponseCapture()
+        // 발급 출력은 가리지 않는다(secrets 비움). 어댑터 밖으로 나가지 않고, 짧은 값(일반 · 주소)을 가리면 토큰 글자가 바뀐다.
+        let launch = CommandLaunch(executable: executable, arguments: ["-q", "-K", "-"], environment: [:],
+                                   workingDirectory: context.workingDirectory, secrets: [], standardInput: Data(issue.config.utf8))
+        do {
+            chain.attach(try runner.start(launch, output: { stream, data in response.append(data, stream: stream) }) { [self] code in
+                let issued: String
+                switch response.token(exitCode: code, from: token.from) {
+                case .failure(let rejection):
+                    return completion(chain.isTerminated ? .success(DeliveryOutcome(exitCode: code)) : .failure(rejection))
+                case .success(let value):
+                    issued = value
+                }
+                guard !chain.isTerminated else { return completion(.success(DeliveryOutcome(exitCode: code))) }
+                do {
+                    let authorized = built.adding(header: token.header, value: (token.prefix ?? "") + issued, secret: Data(issued.utf8))
+                    chain.attach(try send(authorized, config: try CurlConfig.render(authorized, body: context.body), context: context,
+                                          output: output, completion: completion))
+                } catch {
+                    completion(.failure(AdapterPort.rejection(error)))
+                }
+            })
+        } catch {
+            throw AdapterRejection.launchFailed
+        }
+        return chain
+    }
+
+    /// 본 요청. 표준 에러 끝의 HTTP 상태 줄을 떼고, 2xx 면 받아들인 것으로 알린다.
+    private func send(_ built: BuiltAPIRequest, config: String, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
+                      completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         let launch = CommandLaunch(executable: executable, arguments: ["-q", "-K", "-"], environment: [:],
                                    workingDirectory: context.workingDirectory, secrets: context.secrets + built.derivedSecrets,
                                    standardInput: Data(config.utf8))
@@ -43,11 +83,74 @@ public final class APIAdapter: CredentialAdapter {
             }) { code in
                 let (rest, httpStatus) = status.finish()
                 if !rest.isEmpty { output(.standardError, rest) }
-                completion(DeliveryOutcome(exitCode: code, accepted: code == 0 && httpStatus.map { (200..<300).contains($0) } == true))
+                completion(.success(DeliveryOutcome(exitCode: code, accepted: code == 0 && httpStatus.map { (200..<300).contains($0) } == true)))
             }
         } catch {
             throw AdapterRejection.launchFailed
         }
+    }
+}
+
+/// 발급 요청과 본 요청을 잇는 손잡이. 끝내면 지금 실행 중인 쪽을 끝내고, 발급 뒤 본 요청을 시작하지 않는다.
+private final class ChainedHandle: CommandHandle {
+    private let lock = NSLock()
+    private var current: CommandHandle?
+    private var terminated = false
+
+    var isTerminated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return terminated
+    }
+
+    func attach(_ handle: CommandHandle) {
+        lock.lock()
+        current = handle
+        let already = terminated
+        lock.unlock()
+        if already { handle.terminate() }
+    }
+
+    func terminate() {
+        lock.lock()
+        terminated = true
+        let handle = current
+        lock.unlock()
+        handle?.terminate()
+    }
+}
+
+/// 발급 응답을 모은다. 표준 출력은 응답(헤더를 받을 때는 헤더 + 본문), 표준 에러는 curl 오류와 HTTP 상태 줄이다.
+/// 어댑터 밖으로 내보내지 않는다. 상한을 넘으면 토큰을 꺼내지 않는다.
+private final class ResponseCapture {
+    private let lock = NSLock()
+    private var body = Data()
+    private var overflow = false
+    private let status = StatusCapture()
+
+    static let limit = 1 << 20
+
+    func append(_ chunk: Data, stream: AgentOutputStream) {
+        guard stream == .standardOutput else { return status.append(chunk) }
+        lock.lock()
+        if body.count + chunk.count > Self.limit { overflow = true } else { body += chunk }
+        lock.unlock()
+    }
+
+    /// 2xx 이고 정한 자리에서 문자열 토큰을 꺼냈을 때만 성공이다. 사유에는 HTTP 상태 · 종료 코드만 싣는다.
+    func token(exitCode: Int32, from source: AuthScheme.TokenSource) -> Result<String, AdapterRejection> {
+        let (_, httpStatus) = status.finish()
+        guard let httpStatus else { return .failure(.tokenIssueFailed("curl 종료 코드 \(exitCode)")) }
+        guard exitCode == 0, (200..<300).contains(httpStatus) else { return .failure(.tokenIssueFailed("HTTP \(httpStatus)")) }
+        lock.lock()
+        let data = body
+        let tooLarge = overflow
+        lock.unlock()
+        let missing = AdapterRejection.tokenIssueFailed("HTTP \(httpStatus), 응답의 정한 자리에 토큰이 없다")
+        guard !tooLarge, let token = TokenRequest.token(in: data, from: source), !token.isEmpty, AuthScheme.isHeaderText(token) else {
+            return .failure(missing)
+        }
+        return .success(token)
     }
 }
 
@@ -83,8 +186,14 @@ public struct BuiltAPIRequest: Equatable {
     public let headers: [(name: String, value: String)]
     /// 터널이 있으면 「host:port:127.0.0.1:로컬포트」.
     public let connectTo: String?
-    /// 금고의 값으로 만든 새 비밀(Basic 의 base64). 금고에 없는 바이트라 출력에서 따로 가려야 한다.
+    /// 금고의 값으로 만든 새 비밀(Basic 의 base64 · 발급한 토큰). 금고에 없는 바이트라 출력에서 따로 가려야 한다.
     var derivedSecrets: [Data] = []
+
+    /// 헤더 하나와 그 값의 가릴 바이트를 더한 요청.
+    func adding(header name: String, value: String, secret: Data) -> BuiltAPIRequest {
+        BuiltAPIRequest(method: method, url: url, headers: headers + [(name, value)], connectTo: connectTo,
+                        derivedSecrets: derivedSecrets + [secret])
+    }
 
     public static func == (lhs: BuiltAPIRequest, rhs: BuiltAPIRequest) -> Bool {
         lhs.method == rhs.method && lhs.url == rhs.url && lhs.connectTo == rhs.connectTo
@@ -107,7 +216,11 @@ public enum APIRequest {
     }
 
     /// 요청 경로 하나. `/` 로 시작하고 `//` 로 시작하지 않는다(절대 주소 · 다른 호스트 거부). 공백 · 제어 문자 · 역슬래시 · `#` 는 받지 않는다.
+    /// 경로 뒤에 `--` 로 시작하는 인자가 오면 항목 이름 뒤에 둔 옵션이다. 항목 뒤는 모두 동작과 인자로 읽으므로 옮길 자리를 알린다(ADR-0059 결정 2).
     static func path(_ arguments: [String]) throws -> String {
+        if arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            throw AdapterRejection.badArguments(misplacedOption)
+        }
         guard arguments.count == 1 else { throw AdapterRejection.badArguments("<메서드> </경로> 형식이다") }
         let path = arguments[0]
         guard path.hasPrefix("/"), !path.hasPrefix("//") else { throw AdapterRejection.outsideTarget }
@@ -184,6 +297,8 @@ public enum APIRequest {
         return BuiltAPIRequest(method: method, url: url, headers: headers, connectTo: connectTo, derivedSecrets: derived)
     }
 
+    static let misplacedOption = "옵션(--auth-scheme · --body)은 항목 이름 앞에 둔다: nook secrets connect [옵션] <항목> <메서드> </경로>"
+
     /// RFC 7617 §2: 「계정:암호」를 base64 로. 받는 쪽은 첫 「:」에서 나누므로 계정에 「:」이 있으면 다른 계정으로 읽혀 거부한다.
     static func basic(account: String, accountPurpose: Purpose, password: String) throws -> String {
         guard !account.isEmpty, !account.contains(":") else { throw AdapterRejection.unsafeValue(accountPurpose) }
@@ -198,6 +313,73 @@ public enum APIRequest {
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 }
 
+/// 토큰 발급 요청 조립과 응답에서 토큰 꺼내기 (ADR-0059 결정 3). 순수 함수다.
+public enum TokenRequest {
+    /// 발급 요청의 curl 설정. 본문 틀의 자리 표시에 그 용도의 값을 JSON 이스케이프해 넣고 Content-Type 을 JSON 으로 둔다.
+    struct Built {
+        let request: BuiltAPIRequest
+        let config: String
+    }
+
+    /// 터널은 발급 주소가 기본 주소와 같은 scheme · host · port 일 때만 쓴다. 터널은 기본 주소의 host:port 하나만
+    /// 로컬 포트로 잇는다. 같은 곳의 발급 주소는 터널 없이는 닿지 않고, 다른 호스트(외부 인증 서비스)는 터널이 잇지 않는다.
+    static func build(_ token: AuthScheme.TokenIssue, baseURL: String, fields: [ResolvedField], tunnelPort: Int?) throws -> Built {
+        guard let target = URLComponents(string: token.url), let scheme = target.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = target.host, !host.isEmpty, target.user == nil, target.password == nil else {
+            throw AdapterRejection.outsideTarget
+        }
+        let context = DeliveryContext(fields: fields)
+        let body = try TokenTemplate.filled(token.body) { name in
+            guard let purpose = Purpose(rawValue: name) else { throw AdapterRejection.badArguments("본문 틀의 자리 표시 {{\(name)}} 가 용도가 아니다") }
+            guard let field = try context.field(purpose) else { throw AdapterRejection.missingField(purpose) }
+            guard !field.isFile else { throw AdapterRejection.unsafeValue(purpose) }
+            return field.value
+        }
+        var connectTo: String?
+        if let tunnelPort, let base = URLComponents(string: baseURL), base.scheme?.lowercased() == scheme, base.host == target.host,
+           base.port == target.port {
+            let defaultPort = scheme == "https" ? 443 : 80
+            connectTo = "\(target.percentEncodedHost ?? host):\(target.port ?? defaultPort):127.0.0.1:\(tunnelPort)"
+        }
+        let request = BuiltAPIRequest(method: token.effectiveMethod, url: token.url,
+                                      headers: [("Content-Type", "application/json")], connectTo: connectTo)
+        let config = try CurlConfig.render(request, body: Data(body.utf8), includeHeaders: token.from.responseHeader != nil)
+        return Built(request: request, config: config)
+    }
+
+    /// 발급 응답(헤더를 받았으면 헤더 + 본문)에서 토큰 문자열을 꺼낸다. 없으면 nil.
+    static func token(in response: Data, from source: AuthScheme.TokenSource) -> String? {
+        if let header = source.responseHeader {
+            return headerValue(header, in: response)
+        }
+        guard let pointer = source.jsonPointer,
+              let document = try? JSONSerialization.jsonObject(with: response, options: [.fragmentsAllowed]) else { return nil }
+        return JSONPointer.resolve(pointer, in: document) as? String
+    }
+
+    /// curl include 출력의 마지막 응답 헤더 묶음(1xx 중간 응답은 건너뜀)에서 이름이 같은 첫 헤더 값. 이름은 대소문자를 가리지 않는다.
+    static func headerValue(_ name: String, in response: Data) -> String? {
+        var rest = response[...]
+        var final: [Substring] = []
+        while rest.starts(with: Data("HTTP/".utf8)) {
+            let separator = rest.range(of: Data("\r\n\r\n".utf8)) ?? rest.range(of: Data("\n\n".utf8))
+            let block = String(decoding: separator.map { rest[..<$0.lowerBound] } ?? rest, as: UTF8.self)
+            let lines = block.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\r\n" || $0 == "\n" || $0 == "\r" })
+            let code = lines.first.flatMap { $0.split(separator: " ").dropFirst().first }.flatMap { Int($0) } ?? 0
+            final = Array(lines.dropFirst())
+            guard let separator, (100..<200).contains(code) else { break }
+            rest = rest[separator.upperBound...]
+        }
+        for line in final {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            if line[..<colon].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(name) == .orderedSame {
+                return line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+}
+
 /// curl 설정 파일(`-K`) 문자열. 순수 함수다 (#1485).
 /// 값은 큰따옴표로 감싸고 역슬래시 · 큰따옴표를 이스케이프한다. 줄바꿈이 든 값은 설정 줄을 끊어 다른 옵션이 될 수 있어 거부한다.
 /// 본문은 값이 아니라 에이전트가 준 것 그대로이고, 줄바꿈 · 탭은 curl 이 푸는 이스케이프(\n \r \t)로 넣는다. UTF-8 텍스트만 받는다.
@@ -205,13 +387,17 @@ public enum CurlConfig {
     /// 표준 에러 끝에 쓰는 HTTP 상태 줄의 머리. 어댑터가 떼어 낸다.
     static let statusMarker = "\nnook-http-status:"
 
-    public static func render(_ request: BuiltAPIRequest, body: Data?) throws -> String {
+    /// includeHeaders 이면 응답 헤더를 본문 앞에 함께 쓴다(토큰 발급이 응답 헤더에서 토큰을 꺼낼 때).
+    public static func render(_ request: BuiltAPIRequest, body: Data?, includeHeaders: Bool = false) throws -> String {
         var lines = [
             "silent",
             "show-error",
+            // 경로 · 질의의 [ ] { } 를 curl 의 URL 글로빙(범위 확장)으로 읽지 않는다. 질의에 대괄호를 쓰는 API(?tree=jobs[name])가 「bad range」로 실패했다 (#1537).
+            "globoff",
             "proto = \"=http,https\"",
             "write-out = \(try quoted("%{stderr}" + statusMarker + "%{http_code}\n", allowNewlines: true))",
         ]
+        if includeHeaders { lines.append("include") }
         if request.method == "HEAD" {
             lines.append("head")
         } else {

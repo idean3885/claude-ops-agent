@@ -10,7 +10,7 @@ final class CredentialDeliveryTests: XCTestCase {
     override func setUpWithError() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("nook-delivery-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        directory = URL(fileURLWithPath: CommandResolver.realPath(base.path)!)
+        directory = URL(fileURLWithPath: realPath(base.path))
     }
 
     override func tearDownWithError() throws {
@@ -65,7 +65,7 @@ final class CredentialDeliveryTests: XCTestCase {
                                           APIAdapter(runner: runner)] + extra,
                                programAdapter: { ProgramAdapter(registration: $0, runner: runner) },
                                verifier: verifier, schedule: { $0() })
-        let service = AgentService(vault: vault, approvals: ItemApprovals(now: { [clock] in clock.now }), runner: runner, port: port,
+        let service = AgentService(vault: vault, port: port,
                                    events: events, originals: RemainingOriginals(url: directory.appendingPathComponent("remaining.json")),
                                    now: { [clock] in clock.now })
         return Fixture(vault: vault, runner: runner, events: events, verifier: verifier, service: service)
@@ -396,11 +396,40 @@ final class CredentialDeliveryTests: XCTestCase {
         XCTAssertEqual(fake.delivered.count, 1)
     }
 
-    // 상황: 로그인 항목(계정 · 암호)에 에이전트가 connect 를 부른다.
-    // 기대: 어댑터가 없다고 거부한다. 타이핑은 앞 앱 대조가 있는 단축키 입력에서만 쓴다.
-    func test_로그인_항목은_connect_를_받지_않는다() throws {
-        let fixture = try makeService([try webItem()])
-        XCTAssertEqual(denialCode(connect(fixture, "dev/콘솔", "type", [])), .noAdapter)
+    // 상황: 로그인 항목(계정 · 암호)에 에이전트가 connect 를 부른다(계정 · 토큰을 암호 용도로 둔 Basic 인증 API 등).
+    // 기대: 어댑터가 없다고 거부하고, 사유에 고칠 방법(토큰 필드 용도를 시크릿 · 앱키로, Basic 은 basicPassword)을 싣는다(ADR-0059 결정 2).
+    // 다른 경로가 없으므로 사유가 다음 행동을 알려야 한다. 타이핑은 앞 앱 대조가 있는 단축키 입력에서만 쓴다.
+    // 로그인 종류가 아닌 항목(일반)에는 이 안내를 싣지 않는다. 바꿔도 API 항목이 되지 않는 길을 알리게 된다.
+    func test_로그인_항목은_connect_를_받지_않고_API_로_쓰는_길을_사유에_싣는다() throws {
+        var general = ItemDraft(item: VaultItem(environment: "dev", name: "설정", destination: .none, fields: [], inputOrder: []))
+        general.addText("리전", "kr1", isSecret: false, purpose: .general)
+        let fixture = try makeService([try webItem(), general])
+        guard case .failure(let denial)? = connect(fixture, "dev/콘솔", "GET", ["/v1"]) else { return XCTFail() }
+        XCTAssertEqual(denial.code, .noAdapter)
+        for hint in ["토큰 필드의 용도를 시크릿(또는 앱키)으로 바꾼다", "basicPassword", "계정 + 시크릿"] {
+            XCTAssertTrue(denial.message.contains(hint), denial.message)
+        }
+        XCTAssertFalse(denial.message.contains(fixtureValue(1)) || denial.message.contains("dummy-user"), denial.message)
+        guard case .failure(let other)? = connect(fixture, "dev/설정", "GET", ["/v1"]) else { return XCTFail() }
+        XCTAssertEqual(other.code, .noAdapter)
+        XCTAssertFalse(other.message.contains("basicPassword"), other.message)
+        XCTAssertTrue(fixture.runner.launches.isEmpty)
+    }
+
+    // 상황: 에이전트가 옵션을 항목 이름 뒤(경로 뒤)에 둔다: nook secrets connect dev/api POST /items --body.
+    // 기대: 항목 뒤는 모두 동작 · 인자라 옵션으로 읽지 않는다. 경로 뒤 인자가 --로 시작하면 옵션을 항목 이름 앞으로 옮기라는 사유로 거부한다(ADR-0059 결정 2).
+    // 「형식이 다르다」만 알리면 에이전트가 고칠 자리를 모르고 다른 길을 찾는다.
+    func test_경로_뒤에_둔_옵션은_항목_이름_앞으로_옮기라고_거부한다() throws {
+        let fixture = try makeService([apiItem()])
+        for option in [["--body"], ["--auth-scheme", "{}"], ["--whatever"]] {
+            guard case .failure(let denial)? = connect(fixture, "dev/api", "GET", ["/items"] + option) else { return XCTFail("\(option)") }
+            XCTAssertEqual(denial.code, .badRequest)
+            XCTAssertTrue(denial.message.contains("옵션(--auth-scheme · --body)은 항목 이름 앞에 둔다: nook secrets connect [옵션] <항목> <메서드> </경로>"),
+                          denial.message)
+        }
+        guard case .failure(let extra)? = connect(fixture, "dev/api", "GET", ["/items", "more"]) else { return XCTFail() }
+        XCTAssertFalse(extra.message.contains("항목 이름 앞"), extra.message)
+        XCTAssertTrue(fixture.runner.launches.isEmpty)
     }
 
     // MARK: 출력 가림 (실제 자식 프로세스)
@@ -428,7 +457,7 @@ final class CredentialDeliveryTests: XCTestCase {
         }
         let runner = ChildProcessRunner(terminationGrace: 1)
         let events = RecordedEvents()
-        let service = AgentService(vault: FakeAgentVault(contents: contents, isOpen: true), approvals: ItemApprovals(), runner: runner,
+        let service = AgentService(vault: FakeAgentVault(contents: contents, isOpen: true),
                                    port: AdapterPort(adapters: [], programAdapter: { ProgramAdapter(registration: $0, runner: runner) },
                                                      verifier: verifier),
                                    events: events, originals: RemainingOriginals(url: directory.appendingPathComponent("remaining.json")))
@@ -473,10 +502,10 @@ final class FakeAdapter: CredentialAdapter {
     }
 
     func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                 completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle {
+                 completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         delivered.append(request)
         output(.standardOutput, Data("peeked".utf8))
-        completion(DeliveryOutcome(exitCode: 0, accepted: true))
+        completion(.success(DeliveryOutcome(exitCode: 0, accepted: true)))
         return FakeRunner.Handle()
     }
 }

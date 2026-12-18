@@ -23,16 +23,21 @@ func toolItem(bundleID: String, environment: String = "dev", name: String) -> It
 
 /// 텍스트 값 하나를 가진 필드 초안을 붙인다. 용도를 정하지 않으면 옛 금고를 옮길 때와 같은 규칙으로 고른다.
 extension ItemDraft {
-    mutating func addText(_ name: String, _ value: String, isSecret: Bool = true, purpose: Purpose? = nil,
-                          environmentName: String? = nil) {
+    mutating func addText(_ name: String, _ value: String, isSecret: Bool = true, purpose: Purpose? = nil) {
         addField(name, purpose: purpose ?? Purpose.inferred(kind: .text, isSecret: isSecret, name: name),
-                 value: .text(value, isSecret: isSecret), environmentName: environmentName)
+                 value: .text(value, isSecret: isSecret))
     }
 
-    mutating func addFile(_ name: String, contents: Data, fileName: String, environmentName: String? = nil) {
-        addField(name, purpose: .fileKey, value: .file(contents: contents, fileName: fileName),
-                 environmentName: environmentName)
+    mutating func addFile(_ name: String, contents: Data, fileName: String) {
+        addField(name, purpose: .fileKey, value: .file(contents: contents, fileName: fileName))
     }
+}
+
+/// 심볼릭 링크를 모두 해석한 실제 경로(/var → /private/var). 임시 디렉토리를 실제 경로로 맞출 때 쓴다.
+func realPath(_ path: String) -> String {
+    guard let resolved = Darwin.realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
 }
 
 extension VaultContents {

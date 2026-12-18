@@ -22,7 +22,7 @@ public struct RemainingOriginal: Equatable, Codable {
     }
 }
 
-/// 「원본 남음」 기억 (#1479). 원본 파일을 지울지는 저장 직후가 아니라 그 파일 키로 `nook run` 이 처음 성공(종료 코드 0)한 뒤 묻는다.
+/// 「원본 남음」 기억 (#1479). 원본 파일을 지울지는 저장 직후가 아니라 그 파일 키로 에이전트 요청(`nook secrets connect`)이 처음 성공(종료 코드 0)한 뒤 묻는다.
 /// 저장만으로는 그 키가 실제로 동작하는지 모른다. 동작을 보기 전에 원본을 지우면 잘못 담긴 키를 되돌릴 길이 없다.
 ///
 /// 파일은 `~/Library/Application Support/Nook/remaining-originals.json` 이고 경로 · 파일 이름 · 칸 이름만 담는다.

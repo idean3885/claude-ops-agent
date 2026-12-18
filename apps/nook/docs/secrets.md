@@ -41,6 +41,6 @@
 | 금고를 잠그고 백업하고 복구하기 | [금고 잠금 · 백업 · 복구](secrets-detail.md#금고-잠금--백업--복구) |
 | 화면마다 할 수 있는 일 | [사용](secrets-detail.md#사용) |
 | 키체인에 있던 암호 옮기기 | [키체인에서 가져오기](secrets-detail.md#키체인에서-가져오기) |
-| 에이전트에게 값을 보이지 않고 일 시키기 | [에이전트 실행](secrets-detail.md#에이전트-실행-nook-show--connect) |
+| 에이전트에게 값을 보이지 않고 일 시키기 | [에이전트 실행](secrets-detail.md#에이전트-실행-nook-secrets-show--connect) |
 | 암호 자동 생성 규칙 바꾸기 | [생성 규칙](secrets-detail.md#생성-규칙) |
 | 구조와 유저 시나리오 | [Secrets 설계](design/secrets.md) |
