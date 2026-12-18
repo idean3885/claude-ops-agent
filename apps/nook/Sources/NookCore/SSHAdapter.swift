@@ -50,7 +50,7 @@ public final class SSHAdapter: CredentialAdapter, TunnelProviding {
     }
 
     public func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                        completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle {
+                        completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle {
         let tail: [String]
         switch request.action {
         case "exec", "exec-write":
@@ -62,7 +62,7 @@ public final class SSHAdapter: CredentialAdapter, TunnelProviding {
             throw AdapterRejection.unsupportedAction(request.action)
         }
         return try launch(context.fields, tail: tail, workingDirectory: context.workingDirectory, output: output) {
-            completion(DeliveryOutcome(exitCode: $0, accepted: $0 == 0))
+            completion(.success(DeliveryOutcome(exitCode: $0, accepted: $0 == 0)))
         }
     }
 

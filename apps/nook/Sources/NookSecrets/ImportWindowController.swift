@@ -265,7 +265,7 @@ private struct ImportView: View {
         case .notCredential: return "아이디 · 암호 형식이 아님"
         case .orphanRepair: return "원래 키 없이 되돌리기 흔적만 남음 — 키체인 접근으로 직접 확인"
         case .otherKeyFailed: return "같은 항목의 다른 키가 실패해 항목째 옮기지 않음"
-        case .rejected: return "항목 검사에 걸림 (필드의 환경 변수 이름이 겹치는 등)"
+        case .rejected: return "항목 검사에 걸림 (필드 이름이 겹치는 등)"
         }
     }
 

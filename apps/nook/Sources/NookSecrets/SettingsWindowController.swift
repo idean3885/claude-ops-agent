@@ -282,7 +282,7 @@ struct AgentSectionView: View {
                     .fill(model.listening ? Palette.ok : Palette.muted)
                     .frame(width: 8, height: 8)
                 SectionTitle(SettingsSection.agent.title)
-                Text(model.listening ? "nook 요청 받음" : "nook 요청 받지 않음")
+                Text(model.listening ? "nook secrets 요청 받음" : "nook secrets 요청 받지 않음")
                     .textStyle(.note)
                 Spacer()
             }
@@ -429,7 +429,7 @@ struct ProgramRegistrationView: View {
             ForEach(model.actions.indices, id: \.self) { index in
                 actionRow(index)
             }
-            Text("에이전트가 nook connect 로 부를 동작입니다. 목록 밖 동작은 쓰기로 봅니다. 등록하면 Touch ID 를 받고 지금 파일의 해시로 고정합니다")
+            Text("에이전트가 nook secrets connect 로 부를 동작입니다. 목록 밖 동작은 쓰기로 봅니다. 등록하면 Touch ID 를 받고 지금 파일의 해시로 고정합니다")
                 .textStyle(.fine)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {

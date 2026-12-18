@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 파일 키를 실행 동안만 꺼내 두는 자리 (docs/design/secrets.md 「흐름」 에이전트 실행, #1479).
+/// 파일 키를 실행 동안만 꺼내 두는 자리 (docs/design/secrets.md 「흐름」 에이전트 요청, #1479). SSH 어댑터가 쓴다.
 ///
 /// 실행마다 앱 전용 디렉토리(0700) 아래에 실행 디렉토리(0700)를 새로 만들고 파일 키마다 0600 파일을 쓴다.
 /// 명령이 끝나거나 실패 · 중단되면 실행 디렉토리를 통째로 지운다. 앱이 비정상 종료해 남은 것은 앱 시작 때 지운다.
@@ -110,19 +110,5 @@ public final class StagedKeyFiles {
         guard !removed, let directory else { return }
         removed = true
         try? FileManager.default.removeItem(at: directory)
-    }
-}
-
-/// 명령 인자의 자리 표시 `{{환경변수이름}}` 를 파일 키의 임시 파일 경로로 바꾼다 (#1479).
-/// 파일 키만 바꾼다. 텍스트 칸 값은 인자에 넣지 않는다(프로세스 목록에 보인다). 모르는 이름은 그대로 둔다.
-/// 허용 목록은 바꾸기 전 인자로 대조한다. 바꾼 뒤 대조하면 경로가 실행마다 달라 목록에 적을 수 없다.
-public enum RunArguments {
-    public static func substitute(_ arguments: [String], paths: [String: String]) -> [String] {
-        guard !paths.isEmpty else { return arguments }
-        return arguments.map { argument in
-            paths.reduce(argument) { text, entry in
-                text.replacingOccurrences(of: "{{\(entry.key)}}", with: entry.value)
-            }
-        }
     }
 }

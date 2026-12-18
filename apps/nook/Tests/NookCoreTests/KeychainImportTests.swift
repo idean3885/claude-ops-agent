@@ -243,8 +243,8 @@ final class KeychainImportTests: XCTestCase {
         XCTAssertEqual(try vault.load().items.map(\.name), ["other"])
     }
 
-    // 옮긴 칸은 모두 비밀 칸이고, 환경 변수 이름은 칸 이름의 기본 이름을 쓴다(#1468).
-    func test_키체인_서비스에서_옮긴_칸은_비밀_칸이고_환경_변수_이름은_기본_이름이다() throws {
+    // 옮긴 칸은 모두 비밀 칸이다.
+    func test_키체인_서비스에서_옮긴_칸은_비밀_칸이다() throws {
         let vault = try setUpVault(at: url)
         let source = MemoryKeychain()
         source.put(service: service, account: "example/dev/api-key", data: Data(fixtureValue(101).utf8))
@@ -258,7 +258,6 @@ final class KeychainImportTests: XCTestCase {
         let resolved = try contents.resolvedFields(of: item)
         XCTAssertEqual(resolved.map(\.value), [fixtureValue(101), fixtureValue(102)])
         XCTAssertTrue(resolved.allSatisfy(\.isSecret))
-        XCTAssertEqual(item.fields.map(\.effectiveEnvironmentName), ["API_KEY", "API_SECRET"])
     }
 
     // 화면에서 고친 환경이 저장된 항목에 들어가야 한다. 미리보기 뒤 새로 생긴 키도 세어 원래 키 수가 지금 키체인과 맞는다.

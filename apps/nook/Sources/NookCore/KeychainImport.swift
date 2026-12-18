@@ -80,7 +80,7 @@ public struct KeyFailure: Equatable {
         case orphanRepair
         /// 같은 항목의 다른 키가 실패해 항목째 옮기지 않았다.
         case otherKeyFailed
-        /// 항목 검사를 통과하지 못했다(환경 변수 이름이 겹치는 칸 등).
+        /// 항목 검사를 통과하지 못했다(필드 이름이 겹치는 칸 등).
         case rejected(VaultItem.Rejection)
     }
 

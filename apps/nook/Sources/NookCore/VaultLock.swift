@@ -54,7 +54,7 @@ public final class VaultLock: MasterKeySource {
         return try openWithFingerprint(header, reason: nil)
     }
 
-    /// 윈도우 안이어도 지문을 묻는다. 에이전트 승인(#1468)이 쓴다: 항목 승인이 없으면 금고가 열려 있어도 사람이 확인한다.
+    /// 윈도우 안이어도 지문을 묻는다. 에이전트의 쓰기 요청 · 인증 방식 저장이 쓴다: 금고가 열려 있어도 사람이 확인한다.
     /// 확인되면 금고 윈도우도 이 시각부터 다시 연다. 잠겨 있었으면 이 한 번으로 금고를 연다.
     public func confirm(_ header: VaultHeader, reason: String) throws {
         expireIfDue()

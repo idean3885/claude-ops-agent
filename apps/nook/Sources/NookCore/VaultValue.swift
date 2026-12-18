@@ -15,7 +15,7 @@ public struct VaultValue: Equatable, Codable, Identifiable {
     /// 파일 키의 원래 파일 이름. 텍스트는 nil 이다.
     public var fileName: String?
 
-    /// 값의 종류. 텍스트는 타이핑 · 복사 · 환경 변수 값으로 쓰고, 파일은 실행 동안만 임시 파일로 꺼내 그 경로를 쓴다.
+    /// 값의 종류. 텍스트는 타이핑 · 복사 · 어댑터가 대상에 건네는 값으로 쓰고, 파일은 SSH 어댑터가 실행 동안만 임시 파일로 꺼내 그 경로를 쓴다.
     public enum Kind: String, Codable {
         case text
         case file
@@ -80,8 +80,6 @@ public struct ResolvedField: Equatable {
 
     public var name: String { field.name }
     public var purpose: Purpose { field.purpose }
-    public var environmentName: String? { field.environmentName }
-    public var effectiveEnvironmentName: String? { field.effectiveEnvironmentName }
     public var isFile: Bool { stored.isFile }
     public var isSecret: Bool { stored.isSecret }
     public var value: String { stored.value }
@@ -101,16 +99,16 @@ public struct ItemDraft: Equatable {
     }
 
     /// 새 단독 값을 만들어 필드로 붙인다. 값에 이름이 없으면 필드 이름을 값 이름으로 쓴다.
-    public mutating func addField(_ name: String, purpose: Purpose, value: VaultValue, environmentName: String? = nil) {
+    public mutating func addField(_ name: String, purpose: Purpose, value: VaultValue) {
         var value = value
         if !value.hasName { value.name = name }
         values.append(value)
-        item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: value.id, environmentName: environmentName))
+        item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: value.id))
     }
 
     /// 금고에 있는 값을 참조하는 필드를 붙인다. 값을 복사하지 않는다.
-    public mutating func addReference(_ name: String, purpose: Purpose, valueID: UUID, environmentName: String? = nil) {
-        item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: valueID, environmentName: environmentName))
+    public mutating func addReference(_ name: String, purpose: Purpose, valueID: UUID) {
+        item.fields.append(VaultItem.Field(name: name, purpose: purpose, valueID: valueID))
     }
 }
 

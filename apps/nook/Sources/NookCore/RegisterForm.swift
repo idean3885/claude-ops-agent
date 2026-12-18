@@ -2,7 +2,7 @@ import Foundation
 
 /// 등록 · 편집 화면의 입력 값 (#1426, #1466, #1472, #1479, #1485). 값은 화면 입력으로만 받는다.
 /// 편집 화면은 이름 · 필드 줄 N개(텍스트 · 파일 키, 필드마다 용도 · 순서) · 메모 · 어댑터 · 인증 방식 · 터널 ·
-/// 어댑터별 AI 위임 · 직접 지정(허용 명령 · 환경 변수 이름)을 받는다 (#1485). 다른 항목의 값을 가리키는 필드는 조회 화면의
+/// 어댑터별 AI 위임을 받는다 (#1485). 다른 항목의 값을 가리키는 필드는 조회 화면의
 /// 「참조 추가」가 더한다(ReferenceBoard, #1507).
 /// 환경 · 목적지 · 입력 순서는 화면에서 정하지 않고, 수정이면 저장돼 있던 것을 그대로 저장한다.
 /// 줄은 금고의 값을 참조한다(#1485). 줄에 새로 넣은 값의 이름은 필드 이름이고, 수정으로 연 줄은 값 이름을 그대로 둔다(#1507).
@@ -27,8 +27,6 @@ public struct RegisterForm: Equatable {
     private var unorderedFieldNames: Set<String>
     /// 호스트 같은 부가 정보를 적는 자유 텍스트.
     public var memo: String
-    /// 허용 목록의 입력 줄 (#1468). 인자 앞부분은 공백으로 나눈 한 줄로 받는다.
-    public var allowedCommands: [CommandDraft]
     /// 어댑터별 위임 (#1483, #1485). 수정으로 열면 저장돼 있던 것이다. 저장할 때 이 항목에서 뜻이 있는 어댑터(delegationTargets)의
     /// 위임만 쓰고, 뜻이 없어진 SSH 위임은 지운다. 쓰기는 화면이 Touch ID 를 받은 뒤 requestWrite 로만 켠다.
     public private(set) var delegations: [AdapterKind: Delegation]
@@ -65,7 +63,6 @@ public struct RegisterForm: Equatable {
         public var kind: VaultValue.Kind
         /// 파일 키의 원래 파일 이름. 텍스트 줄은 nil 이다.
         public var fileName: String?
-        public var environmentName: String?
         /// 용도. nil 이면 저장할 때 종류 · 비밀 여부 · 이름으로 정한다(Purpose.inferred).
         public var purpose: Purpose?
         /// 수정으로 연 줄이 참조하던 값. 새 줄은 nil 이다.
@@ -73,13 +70,12 @@ public struct RegisterForm: Equatable {
         /// 수정으로 열 때의 필드 이름. 이름을 고쳐도 그대로다. 새 줄은 nil 이다.
         fileprivate var loadedName: String?
 
-        public init(name: String, value: String, isSecret: Bool, environmentName: String? = nil) {
+        public init(name: String, value: String, isSecret: Bool) {
             self.name = name
             self.value = value
             self.isSecret = isSecret
             kind = .text
             fileName = nil
-            self.environmentName = environmentName
             purpose = nil
             valueID = nil
             loadedName = nil
@@ -100,7 +96,6 @@ public struct RegisterForm: Equatable {
             isSecret = stored.isSecret
             kind = stored.kind
             fileName = stored.fileName
-            environmentName = field.environmentName
             purpose = field.purpose
             valueID = stored.id
             loadedName = field.name
@@ -116,30 +111,6 @@ public struct RegisterForm: Equatable {
 
     /// 파일 키 크기 상한. PEM · 인증서 키는 수 KiB 이다. 큰 파일은 금고와 백업 사본을 함께 불린다.
     public static let fileKeyLimit = 64 * 1024
-
-    /// 허용 명령 한 줄의 입력 값. 실행 파일은 절대 경로, 인자 앞부분은 공백으로 나눈다(따옴표는 해석하지 않는다).
-    public struct CommandDraft: Equatable {
-        public var executable: String
-        public var argumentPrefix: String
-
-        public init(executable: String = "", argumentPrefix: String = "") {
-            self.executable = executable
-            self.argumentPrefix = argumentPrefix
-        }
-
-        public init(_ command: AllowedCommand) {
-            executable = command.executable
-            argumentPrefix = command.argumentPrefix.joined(separator: " ")
-        }
-
-        public var command: AllowedCommand {
-            AllowedCommand(executable: executable.trimmingCharacters(in: .whitespaces),
-                           argumentPrefix: argumentPrefix.split(whereSeparator: \.isWhitespace).map(String.init))
-        }
-
-        /// 셸 · env 를 넣으려 하면 등록 화면이 경고한다. 그 명령이 인자로 받은 아무 명령이나 실행하기 때문이다.
-        public var runsArbitraryCommands: Bool { command.runsArbitraryCommands }
-    }
 
     /// 금고의 회전 보류 한 칸. 값은 넣기 전까지 화면에 나오지 않는다.
     public struct PendingSlot: Equatable {
@@ -164,7 +135,7 @@ public struct RegisterForm: Equatable {
     public static var new: RegisterForm {
         RegisterForm(title: "항목 등록", editingID: nil, environment: "", name: "", destination: .none,
                      fields: [Self.newTextKey], inputOrder: [], unorderedFieldNames: [], memo: "",
-                     allowedCommands: [], delegations: [:], authSchemeDraft: nil, loadedAuthScheme: nil, adapter: nil, tunnel: nil,
+                     delegations: [:], authSchemeDraft: nil, loadedAuthScheme: nil, adapter: nil, tunnel: nil,
                      valueUsers: [:], loadedReference: "", pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
     }
 
@@ -195,7 +166,6 @@ public struct RegisterForm: Equatable {
         form.inputOrder = item.inputOrder
         form.unorderedFieldNames = Set(item.fields.map(\.name)).subtracting(item.inputOrder.fieldNames)
         form.memo = item.memo ?? ""
-        form.allowedCommands = item.allowedCommands.map(CommandDraft.init)
         form.delegations = item.delegations
         form.authSchemeDraft = item.authScheme.map(AuthSchemeDraft.init)
         form.loadedAuthScheme = item.authScheme
@@ -217,11 +187,10 @@ public struct RegisterForm: Equatable {
     /// 수정으로 연 줄의 값이 그대로면(비밀 텍스트를 비워 둔 줄 포함) 값을 넣지 않고 참조만 남긴다.
     public func build() throws -> ItemDraft {
         var values: [VaultValue] = []
-        // 키 이름을 비워 두면 줄 순서로 「키N」을 쓴다. 환경 변수 이름을 비워 두면 기본 이름(키 이름에서 만든 것)을 쓴다.
+        // 키 이름을 비워 두면 줄 순서로 「키N」을 쓴다.
         let named = fields.enumerated().map { offset, row -> VaultItem.Field in
             let trimmed = row.name.trimmingCharacters(in: .whitespaces)
             let name = trimmed.isEmpty ? Self.placeholderName(at: offset) : trimmed
-            let environmentName = row.environmentName?.trimmingCharacters(in: .whitespaces) ?? ""
             let purpose = row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret, name: name)
             let loaded = loadedValue(at: offset)
             let valueID: UUID
@@ -235,10 +204,8 @@ public struct RegisterForm: Equatable {
                 values.append(value)
                 valueID = value.id
             }
-            return VaultItem.Field(name: name, purpose: purpose, valueID: valueID,
-                                   environmentName: environmentName.isEmpty ? nil : environmentName)
+            return VaultItem.Field(name: name, purpose: purpose, valueID: valueID)
         }
-        let commands = allowedCommands.map(\.command).filter { !$0.executable.isEmpty }
         let trimmedMemo = memo.trimmingCharacters(in: .whitespacesAndNewlines)
         var saved = delegations
         let targets = delegationTargets
@@ -246,7 +213,7 @@ public struct RegisterForm: Equatable {
         if !targets.contains(.ssh) { saved[.ssh] = nil }
         var item = VaultItem(id: editingID ?? UUID(), environment: environment.trimmingCharacters(in: .whitespaces),
                              name: name.trimmingCharacters(in: .whitespaces), destination: destination,
-                             fields: named, inputOrder: completedInputOrder(named), allowedCommands: commands,
+                             fields: named, inputOrder: completedInputOrder(named),
                              memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
                              adapter: adapter, tunnel: try resolvedTunnel(),
                              inPasswordsApp: inPasswordsApp && offersPasswordsApp)
@@ -461,7 +428,7 @@ public struct RegisterForm: Equatable {
         return pickedFiles.contains { $0.encoded == fields[index].value }
     }
 
-    /// 수정으로 연 파일 키 줄의 원본이 아직 디스크에 남아 있다(「원본 남음」). 그 키로 nook run 이 성공하면 지울지 묻는다.
+    /// 수정으로 연 파일 키 줄의 원본이 아직 디스크에 남아 있다(「원본 남음」). 그 키로 에이전트 요청이 성공하면 지울지 묻는다.
     public func originalRemains(at index: Int) -> Bool {
         guard fields.indices.contains(index), fields[index].isFile, !isNewlyPicked(at: index) else { return false }
         return carriedOriginals.contains { $0.fieldName == fields[index].name }
@@ -554,21 +521,26 @@ private extension Array where Element == VaultItem.InputStep {
 }
 
 /// 편집 화면의 인증 방식 입력 (#1485). 기본 주소와 자리 목록(용도 · 헤더/경로/질의 · 이름 · 헤더 접두)이다. 값은 담지 않는다.
+/// 토큰 발급(ADR-0059 결정 3)은 편집 화면에서 고치지 않고 연 그대로 저장한다. 에이전트 제안으로 들어와 사람이 확인해 저장한 것이다.
 public struct AuthSchemeDraft: Equatable {
     public var baseURL: String
     public var placements: [AuthScheme.Placement]
+    /// 연 인증 방식의 토큰 발급. 「지우기」로 인증 방식 전체를 지울 때만 사라진다.
+    public private(set) var token: AuthScheme.TokenIssue?
 
     public init(baseURL: String = "", placements: [AuthScheme.Placement] = []) {
         self.baseURL = baseURL
         self.placements = placements
+        token = nil
     }
 
     public init(_ scheme: AuthScheme) {
         self.init(baseURL: scheme.baseURL, placements: scheme.placements)
+        token = scheme.token
     }
 
     public var isEmpty: Bool {
-        baseURL.trimmingCharacters(in: .whitespaces).isEmpty && placements.isEmpty
+        baseURL.trimmingCharacters(in: .whitespaces).isEmpty && placements.isEmpty && token == nil
     }
 
     /// 앞뒤 공백을 걷고, 헤더가 아닌 자리 · 빈 접두는 접두 없음으로 둔다. 검사는 저장할 때 항목 검사가 한다.
@@ -579,7 +551,7 @@ public struct AuthSchemeDraft: Equatable {
             return AuthScheme.Placement(purpose: placement.purpose, location: placement.location,
                                         name: placement.name.trimmingCharacters(in: .whitespaces),
                                         prefix: placement.location == .header && !prefix.isEmpty ? prefix : nil)
-        })
+        }, token: token)
     }
 }
 

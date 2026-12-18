@@ -103,6 +103,8 @@ public enum AdapterRejection: Error, Equatable {
     case outsideTarget
     /// 터널을 열 수 없는 어댑터이거나 터널이 열리지 않았다.
     case tunnelFailed
+    /// 토큰 발급(ADR-0059 결정 3)이 2xx 가 아니거나 응답에서 토큰을 꺼내지 못했다. 사유에는 HTTP 상태 · 종료 코드만 적고 값 · 응답 본문은 싣지 않는다.
+    case tokenIssueFailed(String)
     /// 실행하지 못했다.
     case launchFailed
 }
@@ -113,8 +115,9 @@ public protocol CredentialAdapter: AnyObject {
     /// 동작이 읽기인지 쓰기인지. 모르는 동작 · 형식이 틀린 인자 · 인증 방식 없음은 여기서 거부한다(사람에게 묻기 전).
     func access(of request: DeliveryRequest) throws -> Access
     /// 대상에 건넨다. 출력은 값을 가려 넘기고, 끝나면 completion 을 한 번 부른다. 손잡이로 끝낼 수 있다.
+    /// 시작하기 전에 알 수 있는 거부는 던지고, 시작한 뒤에야 알 수 있는 거부(토큰 발급 실패 등)는 completion 의 실패로 알린다.
     func deliver(_ request: DeliveryRequest, context: DeliveryContext, output: @escaping (AgentOutputStream, Data) -> Void,
-                 completion: @escaping (DeliveryOutcome) -> Void) throws -> CommandHandle
+                 completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) throws -> CommandHandle
 }
 
 /// 터널을 여는 어댑터 (docs/design/secrets.md 「흐름」 에이전트 요청: 터널 너머 API). 연 동안 127.0.0.1 의 로컬 포트가 원격 대상으로 이어진다.
@@ -247,7 +250,7 @@ public final class AdapterPort: CredentialDeliveryPort {
                        _ output: @escaping (AgentOutputStream, Data) -> Void,
                        _ completion: @escaping (Result<DeliveryOutcome, AdapterRejection>) -> Void) -> CommandHandle? {
         do {
-            return try adapter.deliver(plan.request, context: context, output: output) { completion(.success($0)) }
+            return try adapter.deliver(plan.request, context: context, output: output, completion: completion)
         } catch {
             completion(.failure(Self.rejection(error)))
             return nil

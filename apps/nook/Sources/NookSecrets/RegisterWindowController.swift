@@ -38,7 +38,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let model = RegisterModel()
     /// 「생성」이 쓰는 규칙 (#1458). 생성 버튼 옆 메뉴에서 고른다.
     private let rules: RuleSelection
-    /// 저장할 때 고른 파일 키의 원본 경로를 「원본 남음」으로 적는다. 원본을 지울지는 nook run 이 처음 성공한 뒤 묻는다 (#1479).
+    /// 저장할 때 고른 파일 키의 원본 경로를 「원본 남음」으로 적는다. 원본을 지울지는 그 파일 키로 에이전트 요청이 처음 성공한 뒤 묻는다 (#1479).
     private let originals: RemainingOriginals
     /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 인증 방식 저장에 쓴다.
     private let confirmTouchID: (String) throws -> Void
@@ -188,7 +188,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// 저장: 항목 검사 → (인증 방식을 새로 넣거나 바꿨으면) Touch ID → 금고에 쓴다.
-    /// 저장 직후에는 원본을 지울지 묻지 않는다. 고른 파일의 원본 경로를 「원본 남음」으로 적고, 그 키로 nook run 이 처음 성공하면 묻는다 (#1479).
+    /// 저장 직후에는 원본을 지울지 묻지 않는다. 고른 파일의 원본 경로를 「원본 남음」으로 적고, 그 키로 에이전트 요청이 처음 성공하면 묻는다 (#1479).
     private func save() {
         let draft: ItemDraft
         do {
@@ -295,10 +295,6 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .duplicateFieldName: return "필드 이름이 겹칩니다. 입력 순서가 필드를 이름으로 가리킵니다."
             case .unknownFieldInOrder: return "입력 순서에 없는 필드가 있습니다."
             case .fileFieldInOrder: return "입력 순서에 파일 키가 있습니다. 파일 키는 타이핑하지 않습니다."
-            case .invalidEnvironmentName: return "환경 변수 이름은 영문 대문자 · 숫자 · 밑줄이고 숫자로 시작하지 않습니다 (예: API_TOKEN)."
-            case .duplicateEnvironmentName: return "두 필드의 환경 변수 이름이 같습니다. 한 값이 다른 값을 덮습니다."
-            case .missingEnvironmentName: return "허용 명령이 있으면 모든 필드에 환경 변수 이름이 있어야 합니다. 「직접 지정」에서 넣거나 필드 이름을 영문으로 바꿔 주세요."
-            case .relativeCommandPath: return "허용 명령의 실행 파일은 /usr/bin/curl 처럼 절대 경로로 넣습니다."
             case .missingValue: return "필드가 가리키는 값이 금고에 없습니다."
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
@@ -316,6 +312,10 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .ambiguousPurpose: return "인증 방식 자리가 가리키는 용도의 필드가 둘 이상입니다. 필드의 용도를 나눠 주세요."
             case .invalidPrefix: return "헤더 접두는 헤더 자리에만, 줄바꿈 없이 넣습니다."
             case .invalidBasic: return "Basic 인증은 계정과 암호에 서로 다른 용도의 필드를 골라 주세요."
+            case .invalidTokenRequest: return "토큰 발급 주소는 http · https 로 시작하는 절대 주소이고, 메서드는 POST 처럼 HTTP 메서드 이름입니다."
+            case .invalidTokenSource: return "토큰 위치는 응답 JSON 위치(/로 시작) · 응답 헤더 이름 중 하나만 정합니다."
+            case .unknownPlaceholder: return "토큰 발급 본문 틀의 {{ }} 안에는 용도 이름(account · password · appKey · secret 등)만 씁니다."
+            case .invalidTokenBody: return "토큰 발급 본문 틀이 JSON 이 아닙니다. 자리 표시는 따옴표 안에 둡니다."
             }
         default:
             return unknown
@@ -323,8 +323,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// 등록 · 편집 화면 (#1472, #1479, #1483, #1485). 이름 · 종류 · 어댑터 → 필드 → AI 위임 → 인증 방식 · 터널(API) → 메모 → 직접 지정.
-/// 「직접 지정」(마지막 수단 run 의 허용 명령 · 환경 변수 이름)은 맨 뒤에 접어 두고 시트에서 넣는다. 팝오버와 같은 토큰 · 카드를 쓴다.
+/// 등록 · 편집 화면 (#1472, #1479, #1483, #1485). 이름 · 종류 · 어댑터 → 필드 → AI 위임 → 인증 방식 · 터널(API) → 메모.
+/// 팝오버와 같은 토큰 · 카드를 쓴다.
 private struct RegisterView: View {
     @ObservedObject var model: RegisterModel
     @ObservedObject var rules: RuleSelection
@@ -338,9 +338,6 @@ private struct RegisterView: View {
     static let width: CGFloat = 520
     /// 메모 입력란 높이. 네댓 줄이 보인다.
     static let memoHeight: CGFloat = 72
-    /// 직접 지정 시트의 폭.
-    static let commandsSheetWidth: CGFloat = 460
-    @State private var editingCommands = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.section) {
@@ -354,7 +351,6 @@ private struct RegisterView: View {
                 GlassCard { tunnelEditor }
             }
             GlassCard { memoEditor }
-            GlassCard { directSummary }
             HStack {
                 Spacer()
                 Button("저장", action: save)
@@ -371,7 +367,6 @@ private struct RegisterView: View {
                 .onChange(of: proxy.size) { sizeChanged($0) }
         })
         .frame(maxHeight: .infinity, alignment: .top)
-        .sheet(isPresented: $editingCommands) { commandsSheet }
     }
 
     // MARK: 항목
@@ -672,6 +667,16 @@ private struct RegisterView: View {
             ForEach((model.form.authSchemeDraft?.placements ?? []).indices, id: \.self) { index in
                 placementRow(index)
             }
+            if let token = model.form.authSchemeDraft?.token {
+                LabeledRow("토큰 발급") {
+                    Text("\(token.effectiveMethod) \(token.url) → \(token.header)")
+                        .textStyle(.codeSmall)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("요청마다 발급 주소에서 토큰을 받아 이 헤더에 넣습니다. 여기서는 고치지 않고 그대로 저장합니다")
+                    .textStyle(.fine)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("용도별 값을 대상 요청의 어디에 어떤 이름으로 넣을지입니다. 값은 여기 넣지 않습니다. 새로 넣거나 바꾸면 저장할 때 Touch ID 를 받습니다")
                 .textStyle(.fine)
                 .fixedSize(horizontal: false, vertical: true)
@@ -777,7 +782,7 @@ private struct RegisterView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: 메모 · 직접 지정
+    // MARK: 메모
 
     /// 호스트 · 접속 방법 같은 부가 정보를 적는 자유 텍스트.
     @ViewBuilder
@@ -788,104 +793,7 @@ private struct RegisterView: View {
             .frame(height: Self.memoHeight)
             .overlay(RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
                 .strokeBorder(Palette.cardBorder, lineWidth: Palette.cardBorderWidth))
-        Text("메모는 AI 가 nook list 로 읽습니다. 비밀 값은 적지 않습니다")
+        Text("메모는 AI 가 nook secrets list 로 읽습니다. 비밀 값은 적지 않습니다")
             .textStyle(.fine)
-    }
-
-    /// 마지막 수단 run 의 허용 명령 · 환경 변수 이름. 맨 뒤에 접어 두고 「직접 지정」 시트에서 넣는다.
-    private var directSummary: some View {
-        VStack(alignment: .leading, spacing: Space.row) {
-            HStack(spacing: Space.row) {
-                Text("직접 지정 (마지막 수단 nook run): \(allowedSummary)")
-                    .textStyle(.note)
-                Spacer()
-                Button("직접 지정") { editingCommands = true }
-                    .buttonKind(.secondary)
-                    .help("위 어댑터로 안 되는 경우에만 씁니다. 허용 명령과 필드의 환경 변수 이름을 직접 넣습니다")
-            }
-            if model.form.allowedCommands.contains(where: \.runsArbitraryCommands) {
-                Label("셸 · env 가 들어 있습니다. 허용 목록이 사실상 전부 허용이 됩니다", systemImage: "exclamationmark.triangle")
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// 적은 명령이 없으면 파일 키 항목은 ssh 가 기본이고(#1479), 그 밖은 거부다(디폴트 디나이).
-    private var allowedSummary: String {
-        let written = model.form.allowedCommands.filter { !$0.executable.trimmingCharacters(in: .whitespaces).isEmpty }
-        if !written.isEmpty { return "허용 명령 \(written.count)개" }
-        return model.form.hasFileKey ? "ssh (기본)" : "없음 — nook run 거부"
-    }
-
-    /// 「직접 지정」 시트: 허용 명령 줄과 필드의 환경 변수 이름. 닫아도 저장 버튼을 눌러야 금고에 적용된다.
-    private var commandsSheet: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            HStack {
-                SectionTitle("허용 명령")
-                Spacer()
-                Button("명령 추가") { model.form.allowedCommands.append(.init()) }
-                    .buttonKind(.secondary)
-            }
-            ForEach(model.form.allowedCommands.indices, id: \.self) { index in
-                commandRow(index)
-            }
-            Text("절대경로 · 인자 앞부분(비우면 모든 인자) · 출력의 값은 ***로 가립니다")
-                .textStyle(.fine)
-                .fixedSize(horizontal: false, vertical: true)
-            SectionTitle("환경 변수 이름")
-            ForEach(model.form.fields.indices, id: \.self) { index in
-                environmentRow(index)
-            }
-            HStack {
-                Spacer()
-                Button("완료") { editingCommands = false }
-                    .buttonKind(.primary)
-            }
-        }
-        .textFieldStyle(.roundedBorder)
-        .padding(Space.screen)
-        .frame(width: Self.commandsSheetWidth)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func environmentRow(_ index: Int) -> some View {
-        let fieldName = model.form.fields.indices.contains(index) ? model.form.fields[index].name : ""
-        let shown = fieldName.isEmpty ? RegisterForm.placeholderName(at: index) : fieldName
-        return LabeledRow(shown) {
-            TextField(EnvironmentName.defaultName(for: shown) ?? "API_TOKEN",
-                      text: Binding(get: { model.form.fields.indices.contains(index) ? model.form.fields[index].environmentName ?? "" : "" },
-                                    set: { if model.form.fields.indices.contains(index) { model.form.fields[index].environmentName = $0 } }))
-                .textStyle(.codeSmall)
-        }
-    }
-
-    private func commandRow(_ index: Int) -> some View {
-        let commands = model.form.allowedCommands
-        let draft = commands.indices.contains(index) ? commands[index] : RegisterForm.CommandDraft()
-        let executable = Binding(
-            get: { model.form.allowedCommands.indices.contains(index) ? model.form.allowedCommands[index].executable : "" },
-            set: { if model.form.allowedCommands.indices.contains(index) { model.form.allowedCommands[index].executable = $0 } })
-        let prefix = Binding(
-            get: { model.form.allowedCommands.indices.contains(index) ? model.form.allowedCommands[index].argumentPrefix : "" },
-            set: { if model.form.allowedCommands.indices.contains(index) { model.form.allowedCommands[index].argumentPrefix = $0 } })
-        return VStack(alignment: .leading, spacing: Space.hairline) {
-            HStack(spacing: Space.row) {
-                TextField(model.form.hasFileKey ? "/usr/bin/ssh" : "/usr/bin/curl", text: executable)
-                    .textStyle(.codeSmall)
-                TextField("인자 앞부분", text: prefix)
-                    .textStyle(.codeSmall)
-                    .frame(width: 130)
-                IconButton(.delete, help: "명령 삭제") {
-                    if model.form.allowedCommands.indices.contains(index) { model.form.allowedCommands.remove(at: index) }
-                }
-            }
-            if draft.runsArbitraryCommands {
-                Label("셸 · env 는 인자로 받은 아무 명령이나 실행합니다. 넣으면 허용 목록이 사실상 전부 허용이 되고 값을 찍어 낼 수 있습니다",
-                      systemImage: "exclamationmark.triangle")
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 }

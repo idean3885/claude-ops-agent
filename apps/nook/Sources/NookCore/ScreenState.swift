@@ -432,7 +432,9 @@ public enum AuthSchemePrompt {
             if let password = place.basicPassword { return "\(place.purpose.label) · \(password.label) → Basic 인증" }
             return "\(place.purpose.label) → \(locationLabel(place.location)) \(place.name)"
         }.joined(separator: ", ")
-        return "이 인증 방식을 저장할까요: \(item) · \(scheme.baseURL) · \(places)"
+        // 토큰 발급은 값(암호 등)을 발급 주소로 보낸다. 사람이 그 주소를 보고 확인하게 주소 · 넣을 헤더를 함께 보인다(ADR-0059 남는 위험).
+        let token = scheme.token.map { " · 토큰 발급 \($0.effectiveMethod) \($0.url) → \($0.header)" } ?? ""
+        return "이 인증 방식을 저장할까요: \(item) · \(scheme.baseURL) · \(places)\(token)"
     }
 
     public static func locationLabel(_ location: AuthScheme.Location) -> String {

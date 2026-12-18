@@ -10,9 +10,6 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var destination: Destination
     public var fields: [Field]
     public var inputOrder: [InputStep]
-    /// 마지막 수단 `nook run` 이 이 항목의 칸을 환경 변수로 넣어 실행할 수 있는 명령 (ADR-0053 「도메인」 허용 목록, #1468).
-    /// 비어 있으면 어떤 명령도 실행하지 않는다(디폴트 디나이).
-    public var allowedCommands: [AllowedCommand]
     /// 호스트 같은 부가 정보를 적는 자유 텍스트 (#1472). 금고 안에 항목과 함께 암호화된다.
     /// 값이 아니라 가리지 않지만 로그 · 문자열 출력에는 싣지 않는다.
     public var memo: String?
@@ -31,7 +28,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public internal(set) var deletedAt: Date?
 
     public init(id: UUID = UUID(), environment: String, name: String, destination: Destination,
-                fields: [Field], inputOrder: [InputStep], allowedCommands: [AllowedCommand] = [], memo: String? = nil,
+                fields: [Field], inputOrder: [InputStep], memo: String? = nil,
                 delegations: [AdapterKind: Delegation] = [:], authScheme: AuthScheme? = nil,
                 adapter: AdapterKind? = nil, tunnel: Tunnel? = nil, inPasswordsApp: Bool = false) {
         self.id = id
@@ -40,7 +37,6 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         self.destination = destination
         self.fields = fields
         self.inputOrder = inputOrder
-        self.allowedCommands = allowedCommands
         self.memo = memo
         self.delegations = delegations
         self.authScheme = authScheme
@@ -50,8 +46,10 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         deletedAt = nil
     }
 
+    /// 이전 금고 본문의 allowedCommands(마지막 수단 실행의 허용 목록, ADR-0059 에서 제거)는 키를 두지 않아 읽을 때 무시한다.
+    /// 금고 형식 버전은 그대로다. 이전 앱은 이 키가 없으면 빈 목록으로 읽는다.
     enum CodingKeys: String, CodingKey {
-        case id, environment, name, destination, fields, inputOrder, allowedCommands, memo, delegations, authScheme, adapter, tunnel, inPasswordsApp, deletedAt
+        case id, environment, name, destination, fields, inputOrder, memo, delegations, authScheme, adapter, tunnel, inPasswordsApp, deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,7 +60,6 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         destination = try container.decode(Destination.self, forKey: .destination)
         fields = try container.decode([Field].self, forKey: .fields)
         inputOrder = try container.decode([InputStep].self, forKey: .inputOrder)
-        allowedCommands = try container.decodeIfPresent([AllowedCommand].self, forKey: .allowedCommands) ?? []
         memo = try container.decodeIfPresent(String.self, forKey: .memo)
         delegations = try container.decodeIfPresent([AdapterKind: Delegation].self, forKey: .delegations) ?? [:]
         authScheme = try container.decodeIfPresent(AuthScheme.self, forKey: .authScheme)
@@ -101,28 +98,20 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     }
 
     /// 항목 안에서 용도 하나와 값 하나를 잇는 자리 (ADR-0053 「도메인」 필드, #1485). 값은 복사하지 않고 id 로 참조한다.
+    /// 이전 금고 본문의 environmentName(마지막 수단 실행의 환경 변수 이름, ADR-0059 에서 제거)은 읽을 때 무시한다.
     public struct Field: Equatable, Codable {
         public var name: String
         public var purpose: Purpose
         public var valueID: UUID
-        /// 마지막 수단 `nook run` 에서 이 칸 값을 넣을 환경 변수 이름. nil 이면 칸 이름에서 만든 기본 이름을 쓴다(#1468).
-        public var environmentName: String?
 
-        public init(name: String, purpose: Purpose, valueID: UUID, environmentName: String? = nil) {
+        public init(name: String, purpose: Purpose, valueID: UUID) {
             self.name = name
             self.purpose = purpose
             self.valueID = valueID
-            self.environmentName = environmentName
         }
 
         /// 파일 키 칸. 파일 키 용도의 칸만 파일 값을 참조한다(VaultContents.save 가 맞춰 본다).
         public var isFile: Bool { purpose == .fileKey }
-
-        /// 실행에 쓰는 환경 변수 이름. 정한 이름이 있으면 그것, 없으면 칸 이름의 기본 이름이다. 둘 다 없으면 nil.
-        public var effectiveEnvironmentName: String? {
-            if let environmentName, !environmentName.isEmpty { return environmentName }
-            return EnvironmentName.defaultName(for: name)
-        }
     }
 
     /// 터널: viaItemID 의 SSH 자격 증명 항목으로 remoteHost:remotePort 에 이르는 로컬 포워딩을 연다. 주소 · 포트는 값이 아니다.
@@ -146,7 +135,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         static let hostCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
     }
 
-    /// 에이전트 요청(nook connect)에 쓸 어댑터: 정해 둔 것, 없으면 항목 종류(SSH 자격 증명 → SSH, API 자격 증명 → API 통신).
+    /// 에이전트 요청(nook secrets connect)에 쓸 어댑터: 정해 둔 것, 없으면 항목 종류(SSH 자격 증명 → SSH, API 자격 증명 → API 통신).
     /// 로그인 · 일반 항목은 에이전트가 쓸 어댑터가 없다. 타이핑은 단축키 입력이 쓴다.
     public var deliveryAdapter: AdapterKind? {
         adapter ?? credentialKind.deliveryAdapter
@@ -171,14 +160,6 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         case unknownFieldInOrder
         /// 입력 순서가 파일 키를 가리킨다. 파일 키는 타이핑하지 않는다 (#1479).
         case fileFieldInOrder
-        /// 정한 환경 변수 이름이 [A-Z_][A-Z0-9_]* 가 아니다.
-        case invalidEnvironmentName
-        /// 두 칸이 같은 환경 변수로 들어간다. 한 값이 다른 값을 덮는다.
-        case duplicateEnvironmentName
-        /// 허용 명령이 있는데 환경 변수 이름이 없는 칸이 있다(기본 이름을 만들 수 없는 칸 이름).
-        case missingEnvironmentName
-        /// 허용 명령의 실행 파일이 절대 경로가 아니다.
-        case relativeCommandPath
         /// 터널의 원격 주소 · 포트가 형식 밖이거나 자기 자신을 가리킨다 (#1485).
         case invalidTunnel
         /// 칸이 가리키는 값이 금고에 없다 (#1485).
@@ -216,23 +197,8 @@ public struct VaultItem: Equatable, Codable, Identifiable {
             guard let field = field(named: fieldName) else { throw Rejection.unknownFieldInOrder }
             guard !field.isFile else { throw Rejection.fileFieldInOrder }
         }
-        try validateAgentSettings()
         if let tunnel, !tunnel.isValid || tunnel.viaItemID == id { throw Rejection.invalidTunnel }
         try authScheme?.validate(purposes: fields.map(\.purpose))
-    }
-
-    /// 에이전트 실행 설정 검사 (#1468). 정한 환경 변수 이름은 형식을 지키고 칸끼리 겹치지 않으며,
-    /// 허용 명령이 있으면 모든 칸이 환경 변수 이름을 가져야 한다. 허용 명령은 절대 경로다.
-    private func validateAgentSettings() throws {
-        for field in fields {
-            if let explicit = field.environmentName, !explicit.isEmpty, !EnvironmentName.isValid(explicit) {
-                throw Rejection.invalidEnvironmentName
-            }
-        }
-        let environmentNames = fields.compactMap(\.effectiveEnvironmentName)
-        guard Set(environmentNames).count == environmentNames.count else { throw Rejection.duplicateEnvironmentName }
-        guard allowedCommands.allSatisfy({ $0.executable.hasPrefix("/") }) else { throw Rejection.relativeCommandPath }
-        if !allowedCommands.isEmpty, environmentNames.count != fields.count { throw Rejection.missingEnvironmentName }
     }
 }
 
@@ -256,7 +222,7 @@ private let masked = "<masked>"
 extension VaultItem: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
         let fieldList = fields.map(\.description).joined(separator: ", ")
-        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)], allowedCommands: \(allowedCommands.count), deletionPending: \(deletedAt != nil))"
+        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)], deletionPending: \(deletedAt != nil))"
     }
 
     public var debugDescription: String { description }

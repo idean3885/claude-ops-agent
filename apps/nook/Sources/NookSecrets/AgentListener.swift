@@ -6,7 +6,7 @@ import Security
 /// 에이전트 요청을 받는 XPC 리스너 (ADR-0053 「컨테이너 다이어그램」, 실측 3, #1468).
 ///
 /// launchd 가 이 앱을 띄웠을 때만 Mach 서비스가 등록된다(install.sh 의 LaunchAgent). 연결 서명 요건은
-/// 앱 자신을 서명한 잎 인증서의 SHA-1 로 만든다. 같은 인증서로 서명한 nook 만 붙고, 다른 프로그램은 연결부터 거부된다.
+/// 앱 자신을 서명한 잎 인증서의 SHA-1 로 만든다. 같은 인증서로 서명한 nook(명령줄 도구)만 붙고, 다른 프로그램은 연결부터 거부된다.
 /// 애드혹 서명이면 인증서가 없어 요건을 만들 수 없으므로 리스너를 열지 않는다(모든 연결 거부).
 final class AgentListener: NSObject, NSXPCListenerDelegate {
     enum StartResult {
@@ -61,7 +61,7 @@ final class AgentListener: NSObject, NSXPCListenerDelegate {
     }
 }
 
-/// 연결 하나의 요청 처리. 금고 · 지문 · 승인은 메인 큐에서 다룬다(팝오버 · 단축키와 같은 자리).
+/// 연결 하나의 요청 처리. 금고 · 지문은 메인 큐에서 다룬다(팝오버 · 단축키와 같은 자리).
 /// 지문 확인 대화상자를 기다리는 동안 메인 큐가 멈추는 것은 팝오버의 「지문으로 열기」와 같다.
 final class AgentSession: NSObject, NookAgentService {
     private let service: AgentService
@@ -72,26 +72,6 @@ final class AgentSession: NSObject, NookAgentService {
     init(service: AgentService, connection: NSXPCConnection) {
         self.service = service
         self.connection = connection
-    }
-
-    func run(_ request: Data, reply: @escaping (Int32, String?) -> Void) {
-        guard let decoded = try? JSONDecoder().decode(AgentRunRequest.self, from: request) else {
-            reply(AgentExitCode.usage, "요청을 읽지 못했다")
-            return
-        }
-        let callerPID = connection?.processIdentifier ?? 0
-        let output = connection?.remoteObjectProxy as? NookAgentOutput
-        DispatchQueue.main.async { [self] in
-            guard !cancelled else { return }
-            running = service.run(decoded, callerPID: callerPID, output: { stream, data in
-                output?.write(data, stream: stream.rawValue)
-            }, completion: { result in
-                switch result {
-                case .success(let exitCode): reply(exitCode, nil)
-                case .failure(let denial): reply(AgentExitCode.denied, denial.message)
-                }
-            })
-        }
     }
 
     /// 항목 보기 (#1485). 값 없는 AgentShownItem 만 답한다.
