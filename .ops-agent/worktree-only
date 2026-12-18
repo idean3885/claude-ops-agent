@@ -1,0 +1,2 @@
+# 워크트리 전용 레포 (ADR-0060, #1542). 첫 줄은 워크트리를 만드는 명령이고 차단 메시지가 그대로 보인다
+bash ~/.claude/ops-agent/current/scripts/gh-issue.sh start <이슈 번호> --worktree

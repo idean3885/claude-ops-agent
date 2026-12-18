@@ -49,7 +49,7 @@ echo "📦 동기 대상 버전: $NEW_VERSION"
 # --- 워킹 카피 실행이면 워킹 카피를 맞추고 끝낸다 (ADR-0055) ---
 # 로컬 디렉토리 마켓플레이스로 설치하면 플러그인이 그 폴더를 그대로 읽는다. 캐시를 받을 것이 없고,
 # 아래 캐시 단계는 실행 경로를 다시 캐시로 돌릴 수 있다. 워킹 카피의 main 을 머지 결과로 맞춘다.
-# 아직 올리지 않은 로컬 커밋(다음 일과 마무리 몫)은 그 위로 다시 쌓는다.
+# main 은 커밋하지 않는 자리라(ADR-0060) fast-forward 만 한다.
 FOLDER=$(claude plugin list --json 2>/dev/null | python3 -c "
 import json,sys
 try: d=json.load(sys.stdin)
@@ -61,24 +61,17 @@ if [ -n "$FOLDER" ]; then
   BRANCH=$(git -C "$FOLDER" branch --show-current)
   [ "$BRANCH" = "main" ] || { echo "✘ 워킹 카피가 main 이 아닙니다 ($BRANCH): $FOLDER" >&2; exit 1; }
   if ! git -C "$FOLDER" diff --quiet || ! git -C "$FOLDER" diff --cached --quiet; then
-    echo "✘ 워킹 카피에 커밋하지 않은 변경이 있습니다. 로컬 커밋한 뒤 다시 실행합니다: $FOLDER" >&2; exit 1
+    echo "✘ 워킹 카피에 커밋하지 않은 변경이 있습니다. 워크트리로 옮긴 뒤 다시 실행합니다: $FOLDER" >&2; exit 1
   fi
+  # main 워킹 카피에는 커밋하지 않는다 (ADR-0060). 올리지 않은 커밋이 있으면 다시 쌓지 않고 멈춘다.
+  # 다시 쌓으면 다른 세션의 커밋까지 릴리즈 위로 옮겨지고 체인지로그 되돌림 커밋이 main 에 생긴다 (2026-12-18 사례)
   if git -C "$FOLDER" merge --ff-only --quiet origin/main 2>/dev/null; then
     echo "✔ 워킹 카피를 origin/main 으로 맞춤"
-  elif git -C "$FOLDER" rebase --quiet origin/main; then
-    echo "✔ 올리지 않은 로컬 커밋을 origin/main 위로 다시 쌓음"
-    # 다시 쌓으면 로컬 커밋의 체인지로그 항목이 방금 끊긴 릴리즈 절 아래로 갈 수 있다. Unreleased 로 되돌린다
-    ENTRIES=$(git -C "$FOLDER" diff origin/main..HEAD -- CHANGELOG.md | sed -n 's/^+\(\* .*\)$/\1/p')
-    if [ -n "$ENTRIES" ]; then
-      MOVED=$(ROOT_DIR="$FOLDER" ENTRIES="$ENTRIES" python3 "$FOLDER/scripts/changelog.py" requeue)
-      if [ "${MOVED:-0}" -gt 0 ]; then
-        git -C "$FOLDER" commit --quiet -m "chore: 다시 쌓은 체인지로그 항목을 Unreleased 로 되돌린다" -- CHANGELOG.md
-        echo "✔ 체인지로그 항목 ${MOVED}건을 Unreleased 로 되돌림"
-      fi
-    fi
   else
-    git -C "$FOLDER" rebase --abort 2>/dev/null || true
-    echo "✘ 로컬 커밋이 머지 결과와 부딪힙니다. 워킹 카피는 그대로 두었습니다: $FOLDER" >&2; exit 1
+    echo "✘ main 워킹 카피에 올리지 않은 커밋이 있어 맞추지 못했습니다. 워킹 카피는 그대로 두었습니다: $FOLDER" >&2
+    echo "  main 에는 커밋하지 않습니다 (ADR-0060). 그 커밋을 워크트리 브랜치로 옮겨 PR 로 올린 뒤 main 을 origin/main 으로 맞춥니다:" >&2
+    git -C "$FOLDER" log --oneline origin/main..HEAD >&2 || true
+    exit 1
   fi
   LOCAL_VERSION=$(cat "$FOLDER/VERSION")
   [ "$LOCAL_VERSION" = "$NEW_VERSION" ] || { echo "✘ 버전 불일치 — 워킹 카피: $LOCAL_VERSION, 기대: $NEW_VERSION" >&2; exit 1; }
