@@ -238,15 +238,11 @@ const SCOPE_GATE_CASES = [
   ['+src:dst 강제 푸시는 닫힘', 'deny', 'git push origin +HEAD:feature/x', null],
   ['+기본 브랜치 refspec 은 git-force 만으로 닫힘', 'deny', 'git push origin +HEAD:main', ['git-force']],
   ['+기본 브랜치 refspec 은 두 갈래가 열리면 통과', 'pass', 'git push origin +HEAD:main', ['git-force', 'git-default-push']],
-  // 대화 기록이 없으면 이슈 생성은 차단된다. 갈래를 열면 통과하고 all 로는 열리지 않는다 (#1510 · #1516)
-  ['gh-issue.sh create 는 차단', 'deny', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', null],
-  ['issue-create.sh 는 차단', 'deny', 'bash ~/.claude/toolkits/x/scripts/issue-create.sh --payload p.json --no-start x --place 없음', null],
-  ['경로 없는 issue-create.sh 도 차단', 'deny', 'issue-create.sh --payload p.json', null],
-  ['issue-create 는 all 로 열리지 않음', 'deny', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', ['all']],
-  ['issue-create 갈래가 생성을 연다', 'pass', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', ['issue-create']],
-  ['issue-create 갈래가 어댑터 생성을 연다', 'pass', 'bash scripts/issue-create.sh --payload p.json', ['issue-create']],
-  ['gh-issue.sh start 는 생성이 아니라 통과', 'pass', 'bash scripts/gh-issue.sh start 12', null],
-  ['이슈 생성 뒤에 붙은 머지는 닫힘', 'deny', 'bash scripts/issue-create.sh --payload p.json && gh release create v1', null],
+  // 이슈 생성은 게이트 대상이 아니다 (#1545)
+  ['gh-issue.sh create 는 통과', 'pass', 'bash scripts/gh-issue.sh create --title t --body-file b.md --type feat --no-start x', null],
+  ['issue-create.sh 는 통과', 'pass', 'bash ~/.claude/toolkits/x/scripts/issue-create.sh --payload p.json --no-start x --place 없음', null],
+  ['gh-issue.sh start 는 통과', 'pass', 'bash scripts/gh-issue.sh start 12', null],
+  ['이슈 생성 뒤에 붙은 릴리즈는 닫힘', 'deny', 'bash scripts/issue-create.sh --payload p.json && gh release create v1', null],
 ];
 for (const [name, want, command, scopes] of SCOPE_GATE_CASES) scopeGateCase(name, want, command, scopes);
 
@@ -790,9 +786,9 @@ rmSync(reviewDir, { recursive: true, force: true });
 // 이슈 생성 가드 (#696). 직접 호출은 거부하고 어댑터(gh-issue.sh)는 통과한다. 어댑터 호출의 제목 · 본문 파일은
 // 대외비 가드가 직접 호출과 같이 본다. 키워드 · 사내 호스트는 임시 설정으로 주입한다 (사용자 로컬 설정에 기대지 않는다).
 const issueHome = mkdtempSync(join(tmpdir(), 'issue-guard-selftest-'));
-// 이 묶음은 이슈 생성 가드(직접 호출 거부 · 사내 용어 · 로드맵 알림)를 본다. issue-create 갈래는 all 로 열리지 않으므로 마커로 함께 연다 (#1510)
+// 이 묶음은 이슈 생성 가드(직접 호출 거부 · 사내 용어 · 로드맵 알림)를 본다
 mkdirSync(join(issueHome, '.claude', 'ops-agent', '.cache'), { recursive: true });
-writeFileSync(join(issueHome, '.claude', 'ops-agent', '.cache', 'action-gate-allow.json'), JSON.stringify({ expiresAt: Date.now() + 3600000, scopes: ['all', 'issue-create'] }));
+writeFileSync(join(issueHome, '.claude', 'ops-agent', '.cache', 'action-gate-allow.json'), JSON.stringify({ expiresAt: Date.now() + 3600000, scopes: ['all'] }));
 const issueCfg = join(issueHome, 'confidential.json');
 writeFileSync(issueCfg, JSON.stringify({
   externalOnly: { keywords: ['SELFTEST_INTERNAL_WORD'] },

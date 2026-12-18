@@ -209,7 +209,7 @@ main ────────────────●─────
           if v!=sorted(v): print(p,k,v)
   "
   ```
-- [ ] **`scripts/pre-tool-use.mjs` · `scripts/forbidden-words.mjs`(금지 표현 가드의 대조. `selftest-forbidden-surface.mjs` 가 검사) · `scripts/session-start.mjs`(경로 요약) · `scripts/gh-issue.sh` · `scripts/what-fingerprint.sh`(시작 어댑터 · 최종 점검이 같이 쓰는 What 지문) · `scripts/final-check.sh` · `scripts/issue-body-rules.mjs` · `scripts/repo-allowlist-rules.mjs` · `scripts/access-targets-rules.mjs` · `scripts/issue-request-rules.mjs` · `scripts/action-gate-allow.sh` · `scripts/action-gate-prompt.mjs` · `scripts/git-guard-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 존재가 드러나므로 무력화되면 신호가 없다.
+- [ ] **`scripts/pre-tool-use.mjs` · `scripts/forbidden-words.mjs`(금지 표현 가드의 대조. `selftest-forbidden-surface.mjs` 가 검사) · `scripts/session-start.mjs`(경로 요약) · `scripts/gh-issue.sh` · `scripts/what-fingerprint.sh`(시작 어댑터 · 최종 점검이 같이 쓰는 What 지문) · `scripts/final-check.sh` · `scripts/issue-body-rules.mjs` · `scripts/repo-allowlist-rules.mjs` · `scripts/access-targets-rules.mjs` · `scripts/action-gate-allow.sh` · `scripts/action-gate-prompt.mjs` · `scripts/git-guard-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 존재가 드러나므로 무력화되면 신호가 없다.
   ```bash
   node scripts/selftest-action-gate.mjs
   node scripts/selftest-issue-adapter.mjs
@@ -223,7 +223,6 @@ main ────────────────●─────
   node scripts/selftest-action-gate-prompt.mjs
   node scripts/selftest-git-guard-rules.mjs
   node scripts/selftest-gate-wait.mjs
-  node scripts/selftest-issue-request.mjs
   ```
 - [ ] **`scripts/worktree-only-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 드러나, 무너지면 main 워킹 카피에 다른 세션의 작업이 다시 섞여도 신호가 없다.
   ```bash
