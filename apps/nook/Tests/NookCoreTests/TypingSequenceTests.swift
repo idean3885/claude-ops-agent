@@ -30,7 +30,7 @@ final class TypingSequenceTests: XCTestCase {
         private func send(_ step: TypingStep) -> Bool {
             advance()
             switch step {
-            case .text(let text):
+            case .text(let text), .paste(let text):
                 fields[current] = selected ? text : fields[current] + text
                 selected = false
             case .tab:

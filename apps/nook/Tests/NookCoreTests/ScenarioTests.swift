@@ -631,7 +631,7 @@ private final class LoginScreen {
     func receive(_ steps: [TypingStep]) -> TypingSequence.Outcome {
         TypingSequence.run(steps, send: { step in
             switch step {
-            case .text(let value): fields[cursor] = value
+            case .text(let value), .paste(let value): fields[cursor] = value
             case .tab: if tabMoves { cursor = min(cursor + 1, fields.count - 1) }
             case .enter: break
             }

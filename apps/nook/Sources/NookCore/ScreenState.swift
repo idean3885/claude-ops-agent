@@ -493,7 +493,7 @@ public enum ItemLabel {
 
 /// 관리 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
 public enum InputButton: Equatable {
-    /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 타이핑할 텍스트 필드가 없다(파일 키만 있는 항목 등).
+    /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 입력할 필드가 없다.
     case hidden
     /// 윈도우를 단축키로 열었는지 탭 · Finder 로 열었는지 구분하지 않고 켠다. 입력란에 커서를 두는 것은 사람 몫이다.
     case enabled
@@ -502,12 +502,12 @@ public enum InputButton: Equatable {
         item.deletedAt == nil && typesAnyField(item) ? .enabled : .hidden
     }
 
-    /// 입력 순서가 가리키는 텍스트 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
-    /// 파일 키는 입력 순서에 들 수 없지만(VaultItem.validate) 여기서도 세지 않는다.
+    /// 입력 순서가 가리키는 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
+    /// 파일 키만 있는 항목은 그 키를 붙여 넣는다(VaultItem.deliveryOrder, #1544).
     private static func typesAnyField(_ item: VaultItem) -> Bool {
-        item.inputOrder.contains { step in
-            guard case .field(let name) = step, let field = item.field(named: name) else { return false }
-            return !field.isFile
+        item.deliveryOrder.contains { step in
+            guard case .field(let name) = step else { return false }
+            return item.field(named: name) != nil
         }
     }
 

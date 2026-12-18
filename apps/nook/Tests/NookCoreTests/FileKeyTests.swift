@@ -82,7 +82,39 @@ final class FileKeyModelTests: XCTestCase {
         var typed = item
         typed.inputOrder = [.field(name: "키2")]
         XCTAssertThrowsError(try typed.validate()) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }
-        XCTAssertThrowsError(try contents.typingSteps(for: typed)) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileFieldInOrder) }
+        // 글이 아닌 바이트가 든 키는 붙여 넣지 않는다 (#1544).
+        XCTAssertThrowsError(try contents.typingSteps(for: typed)) { XCTAssertEqual($0 as? VaultItem.Rejection, .fileKeyNotText) }
+    }
+
+    // 상황: 키 파일 없이 암호 관리 도구 항목을 통째로 복사해 「붙여 넣기로 추가」한다. 앞뒤에 호스트 · 계정 메모 줄이 있고 줄 끝이 CRLF 다.
+    // 기대: 키 블록만 파일 키로 담는다(#1544). 메모 줄까지 담으면 ssh 가 키로 읽지 못한다.
+    func test_붙여_넣은_글에서_키_블록만_파일_키로_담는다() throws {
+        let block = "-----BEGIN TEST KEY-----\n\(fixtureValue(4))\n\(fixtureValue(5))\n-----END TEST KEY-----\n"
+        let pasted = "host-memo\tuser-memo\r\n  " + block.replacingOccurrences(of: "\n", with: "\r\n") + "trailing-memo"
+        var form = RegisterForm.new
+        form.name = "server"
+        try form.addPastedFileKey(pasted)
+        XCTAssertEqual(form.fields.count, 1)
+        XCTAssertEqual(form.fields[0].fileContents, Data(block.utf8))
+        XCTAssertEqual(form.fields[0].fileName, RegisterForm.pastedFileName)
+        XCTAssertTrue(form.isNewlyPicked(at: 0))
+
+        // 원본 파일이 없어 「원본 남음」 기억은 없다.
+        let draft = try form.build()
+        let contents = try vaultContents(draft)
+        let stored = try XCTUnwrap(contents.item(id: draft.item.id))
+        XCTAssertEqual(form.remainingOriginals(stored: stored, in: contents), [])
+    }
+
+    // 상황: 붙여 넣은 글에 키 블록이 없거나(END 가 잘림) 둘 이상이다(인증서 + 키).
+    // 기대: 담지 않는다. 어느 블록이 키인지 고르면 엉뚱한 블록이 키가 된다.
+    func test_키_블록이_없거나_둘_이상이면_담지_않는다() {
+        let one = "-----BEGIN TEST KEY-----\n\(fixtureValue(6))\n-----END TEST KEY-----\n"
+        for text in ["", fixtureValue(7), "-----BEGIN TEST KEY-----\n\(fixtureValue(6))\n", one + one,
+                     "-----BEGIN TEST KEY-----\n-----END TEST KEY-----\n"] {
+            var form = RegisterForm.new
+            XCTAssertThrowsError(try form.addPastedFileKey(text)) { XCTAssertEqual($0 as? RegisterForm.FileKeyRejection, .noKeyBlock) }
+        }
     }
 
     // 새 항목의 빈 첫 줄에 파일 키를 더하면 그 줄을 바꿔 끼워 빈 줄이 남지 않는다. 값이 있는 줄은 남긴다 (#1479).

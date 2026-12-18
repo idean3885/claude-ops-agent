@@ -49,6 +49,8 @@ public struct RegisterForm: Equatable {
     private var generatedValues: Set<String>
     /// 이번에 고른 파일. 저장하면 원본 경로를 「원본 남음」으로 기억한다 (#1479).
     public private(set) var pickedFiles: [PickedFile]
+    /// 이번에 붙여 넣은 파일 키 값(내용 바이트의 base64, #1544). 원본 파일이 없어 「원본 남음」 기억은 남기지 않는다.
+    private var pastedValues: [String] = []
     /// 수정으로 열 때 이 항목의 「원본 남음」 기억. 칸 이름을 바꾸면 따라가고, 줄을 지우면 빠진다.
     private var carriedOriginals: [RemainingOriginal]
     /// 줄마다 수정으로 열 때 그 줄이 참조하던 값. 비밀 텍스트는 화면에 내지 않고, 그 줄을 비워 저장하면 이 값을 그대로 참조한다.
@@ -129,7 +131,12 @@ public struct RegisterForm: Equatable {
     public enum FileKeyRejection: Error, Equatable {
         /// 파일이 크기 상한(fileKeyLimit)보다 크다.
         case tooLarge
+        /// 붙여 넣은 글에 키 블록(-----BEGIN ~ -----END)이 없거나 둘 이상이다 (#1544).
+        case noKeyBlock
     }
+
+    /// 붙여 넣은 파일 키 줄에 보이는 이름. 원본 파일이 없다.
+    public static let pastedFileName = "붙여 넣은 키"
 
     /// 「항목 등록」: 빈 이름과 빈 텍스트 키 한 줄로 연다. 환경은 빈 값, 목적지는 없음이다.
     public static var new: RegisterForm {
@@ -415,6 +422,18 @@ public struct RegisterForm: Equatable {
         pickedFiles.append(PickedFile(source: source, fileName: fileName, size: contents.count, encoded: field.value))
     }
 
+    /// 「붙여 넣기로 추가」 (#1544): 키 파일 없이 암호 관리 도구 등에서 복사한 글의 키 블록을 파일 키 한 줄로 더한다.
+    /// 블록 앞뒤의 메모 줄은 버린다. 블록이 없거나 둘 이상이면 · 상한보다 크면 더하지 않는다.
+    public mutating func addPastedFileKey(_ text: String) throws {
+        guard let contents = FileKeyPaste.extract(text) else { throw FileKeyRejection.noKeyBlock }
+        guard contents.count <= Self.fileKeyLimit else { throw FileKeyRejection.tooLarge }
+        for index in fields.indices.reversed() where isBlankTextRow(at: index) { removeField(at: index) }
+        let field = Row.file(name: "", contents: contents, fileName: Self.pastedFileName)
+        fields.append(field)
+        loadedValues.append(nil)
+        pastedValues.append(field.value)
+    }
+
     /// 이름 · 값이 모두 비고 저장된 값도 없는 텍스트 줄.
     private func isBlankTextRow(at index: Int) -> Bool {
         let field = fields[index]
@@ -425,7 +444,7 @@ public struct RegisterForm: Equatable {
     /// 이번에 고른 파일 키 줄인가. 아니면(수정으로 연 파일 키) 「저장됨」으로 보인다.
     public func isNewlyPicked(at index: Int) -> Bool {
         guard fields.indices.contains(index), fields[index].isFile else { return false }
-        return pickedFiles.contains { $0.encoded == fields[index].value }
+        return pickedFiles.contains { $0.encoded == fields[index].value } || pastedValues.contains(fields[index].value)
     }
 
     /// 수정으로 연 파일 키 줄의 원본이 아직 디스크에 남아 있다(「원본 남음」). 그 키로 에이전트 요청이 성공하면 지울지 묻는다.

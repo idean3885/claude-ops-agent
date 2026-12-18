@@ -166,11 +166,23 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         case missingValue
         /// 파일 키 용도의 칸이 텍스트 값을, 다른 용도의 칸이 파일 값을 가리킨다 (#1485).
         case purposeKindMismatch
+        /// 붙여 넣을 파일 키가 글(UTF-8)이 아니다. 바이너리 키는 붙여 넣지 않는다 (#1544).
+        case fileKeyNotText
     }
 
     /// 실제로 타이핑하는 순서. 화면에 보이는 필드 순서대로 치고, Tab · Enter 의 자리와 타이핑하지 않는 필드는 저장된 대로 둔다.
     /// 저장된 inputOrder 를 그대로 치면, 편집 화면에서 줄을 옮긴 항목이 이전 순서로 쳐져 암호가 아이디 입력란에 들어간다.
     /// 같은 필드를 두 번 치거나 없는 필드를 가리키는 순서는 맞춰 채울 수 없어 저장된 그대로다(없는 필드는 치기 전에 걸린다).
+    /// 「입력」이 보내는 순서. 저장된 입력 순서(typingOrder)이고, 텍스트 칸 없이 파일 키만 있는 항목은 첫 파일 키 하나를 붙여 넣는다 (#1544).
+    /// 키 입력 프롬프트에 PEM 을 넣는 항목이다. 텍스트 칸과 섞인 항목은 붙여 넣은 키가 다음 입력란에 들어가므로 붙여 넣지 않는다.
+    /// 저장하는 입력 순서에는 넣지 않는다. 파일 키는 입력 순서에 들 수 없다(validate).
+    public var deliveryOrder: [InputStep] {
+        if inputOrder.isEmpty, !fields.contains(where: { !$0.isFile }), let key = fields.first(where: \.isFile) {
+            return [.field(name: key.name)]
+        }
+        return typingOrder
+    }
+
     public var typingOrder: [InputStep] {
         let slots = inputOrder.compactMap { step -> String? in
             if case .field(let name) = step { return name }
@@ -205,6 +217,8 @@ public struct VaultItem: Equatable, Codable, Identifiable {
 /// 타이핑 단계. 키 입력기가 이 순서대로 보낸다.
 public enum TypingStep: Equatable {
     case text(String)
+    /// 클립보드에 잠깐 올려 붙여 넣는 글. 파일 키(PEM)만 이 단계로 보낸다 (#1544).
+    case paste(String)
     case tab
     case enter
 }
@@ -247,6 +261,7 @@ extension TypingStep: CustomStringConvertible, CustomDebugStringConvertible, Cus
     public var description: String {
         switch self {
         case .text: return "text(\(masked))"
+        case .paste: return "paste(\(masked))"
         case .tab: return "tab"
         case .enter: return "enter"
         }

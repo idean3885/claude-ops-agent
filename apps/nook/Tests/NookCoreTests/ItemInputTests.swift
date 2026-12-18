@@ -29,14 +29,29 @@ final class ItemInputTests: XCTestCase {
         XCTAssertEqual(InputButton.of(deleted), .hidden)
     }
 
-    // 상황: PEM 같은 파일 키만 담은 항목이 목록에 있다.
-    // 기대: 타이핑할 텍스트 필드가 없어 「입력」이 없다. 파일 키 내용은 앞 앱에 타이핑하지 않는다(#1479).
-    func test_파일_키만_있는_항목에는_입력이_없다() throws {
+    // 상황: PEM 같은 파일 키만 담은 항목이 목록에 있다(입력 순서는 비어 있다). 키 입력 프롬프트에 키를 넣으려 한다.
+    // 기대: 「입력」이 있고 그 키를 붙여 넣는다(#1544). 없으면 키 파일이 없는 사람은 키를 프롬프트에 넣을 길이 없다.
+    func test_파일_키만_있는_항목은_입력으로_키를_붙여_넣는다() throws {
+        let pem = "-----BEGIN TEST KEY-----\n\(fixtureValue(3))\n-----END TEST KEY-----"
         var draft = ItemDraft(item: VaultItem(environment: "", name: "server", destination: .none, fields: [], inputOrder: []))
+        draft.addFile("키1", contents: Data(pem.utf8), fileName: "server.pem")
+        let contents = try vaultContents(draft)
+        let item = try XCTUnwrap(contents.item(id: draft.item.id))
+        XCTAssertEqual(InputButton.of(item), .enabled)
+        // 마지막 줄바꿈이 없던 키도 줄바꿈을 붙여 보낸다. 줄 단위로 읽는 프롬프트가 END 줄을 받는다.
+        XCTAssertEqual(try contents.typingSteps(for: item), [.paste(pem + "\n")])
+    }
+
+    // 상황: 텍스트 칸과 파일 키가 함께 있는 항목을 「입력」한다.
+    // 기대: 파일 키는 붙여 넣지 않는다. 붙이면 키가 다음 입력란(웹 로그인 칸 등)에 들어간다.
+    func test_텍스트_칸과_섞인_파일_키는_입력하지_않는다() throws {
+        var draft = ItemDraft(item: VaultItem(environment: "", name: "server", destination: .none, fields: [],
+                                              inputOrder: [.field(name: "user")]))
+        draft.addText("user", fixtureValue(1))
         draft.addFile("키1", contents: dummyKeyFile(), fileName: "server.pem")
         let contents = try vaultContents(draft)
         let item = try XCTUnwrap(contents.item(id: draft.item.id))
-        XCTAssertEqual(InputButton.of(item), .hidden)
+        XCTAssertEqual(try contents.typingSteps(for: item), [.text(fixtureValue(1))])
     }
 
     // 상황: 입력 순서에 Tab · Enter 만 남은 항목이 있다(필드를 지워 순서에서 빠졌다).

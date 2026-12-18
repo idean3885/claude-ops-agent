@@ -34,16 +34,18 @@ public final class TypingAdapter: CredentialAdapter {
         return Typed()
     }
 
-    /// 입력 순서 · 필드 하나를 타이핑 단계로. 파일 키는 타이핑하지 않는다(#1479). 가리키는 필드가 없으면 아무것도 치지 않는다.
+    /// 입력 순서 · 필드 하나를 타이핑 단계로. 파일 키는 붙여 넣는다(#1544). 가리키는 필드가 없으면 아무것도 치지 않는다.
     public static func steps(_ request: DeliveryRequest, fields: [ResolvedField]) throws -> [TypingStep] {
         func text(_ name: String) throws -> TypingStep {
             guard let field = fields.first(where: { $0.name == name }) else { throw AdapterRejection.badArguments("필드가 없다") }
-            guard !field.field.isFile, !field.isFile else { throw AdapterRejection.unsafeValue(.fileKey) }
-            return .text(field.value)
+            guard field.field.isFile == field.isFile else { throw AdapterRejection.unsafeValue(.fileKey) }
+            guard field.isFile else { return .text(field.value) }
+            guard let text = FileKeyPaste.pasteText(base64: field.value) else { throw AdapterRejection.unsafeValue(.fileKey) }
+            return .paste(text)
         }
         switch request.action {
         case "type":
-            return try request.item.typingOrder.map { step in
+            return try request.item.deliveryOrder.map { step in
                 switch step {
                 case .field(let name): return try text(name)
                 case .tab: return .tab
