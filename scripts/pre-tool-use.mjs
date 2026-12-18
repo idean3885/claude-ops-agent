@@ -76,6 +76,7 @@ import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
 import { remainingIssueRequests } from './issue-request-rules.mjs';
+import { worktreeOnlyViolation } from './worktree-only-rules.mjs';
 import {
   ALLOWLIST_FILE_RE, DENY_HEADER as ALLOWLIST_DENY_HEADER, registerHint, checkRepoAllowlist, loadAllowlist, runsRegisterScript,
 } from './repo-allowlist-rules.mjs';
@@ -402,6 +403,23 @@ if (!CRED_URL_GUARD_DISABLE) {
         permissionDecisionReason: `[ops-agent 자격 가드 · 차단] ${reason}.\n`
           + '만료 경로가 있는 권한에는 정적 자격을 쓰지 않습니다 (ADR-0052). 자격 종류 점검: bash ~/.claude/ops-agent/current/scripts/credential-check.sh\n'
           + '이 가드는 하한이라 해제 변수가 없습니다 (docs/action-gate.md 「자격 가드」).' },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── 워크트리 전용 (#1542) ───
+// 레포가 .ops-agent/worktree-only 로 선언하면 main 워킹 카피의 파일 편집과 이력을 쌓는 git 명령을 막는다.
+// 다른 가드의 비활성 플래그와 무관하게 돈다. 표지 파일을 찾은 경우에만 git 을 부른다.
+if (process.env.OPS_AGENT_WORKTREE_ONLY_DISABLE !== '1') {
+  let reason = null;
+  try {
+    const hookInput = JSON.parse(input);
+    reason = worktreeOnlyViolation(hookInput.tool_name || '', hookInput.tool_input, hookInput.cwd);
+  } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
+  if (reason) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
     }));
     process.exit(0);
   }

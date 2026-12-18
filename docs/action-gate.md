@@ -17,6 +17,7 @@
 | 플로우 진입 | 플로우 가이드를 읽지 않은 세션의 `gh pr create` · 이슈 시작(시작 어댑터 · 생성과 함께 시작) | 가이드를 읽습니다. 상세는 [hooks-config.md](hooks-config.md) 「플로우 진입 지표」 |
 | 레포 허용 목록 | 사용자가 등록하지 않은 레포의 클론 · 읽기 · 쓰기, 읽기 전용 레포의 쓰기 | 사용자가 목록 파일에 등록합니다 (#969) |
 | 접근 대상 허용 목록 | 등록하지 않은 클러스터 · 원격 호스트 · DB 를 겨냥한 명령(조회 포함), 범위만 허용한 대상의 범위 밖 · 범위 미지정 조회 | 사용자가 목록 파일에 등록합니다. 긴급 조회는 사용자가 `access-emergency` 갈래를 엽니다 (#1327) |
+| 워크트리 전용 | `.ops-agent/worktree-only` 를 둔 레포의 main 워킹 카피에서 편집 도구 호출 · 이력을 쌓는 git 명령(commit · cherry-pick · revert · am) | 표지 파일의 명령으로 워크트리를 만들어 그 안에서 고칩니다 (#1542, ADR-0060) |
 | 가드 해제 대입 차단 | 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하는 Bash 호출 | 대입을 뺍니다. 해제가 필요하면 사람이 세션 환경에서 켭니다 (#1142) |
 | 인증 URL 출력 차단 | 인증(`-u` · `--user` · URL userinfo)을 붙인 `curl` 이 `-w` 형식에서 `%{redirect_url}` · `%{url_effective}` 를 출력하는 Bash 호출 | 상태 코드(`%{http_code}`)만 출력합니다 (#1359). |
 
@@ -764,6 +765,7 @@ bash ~/.claude/ops-agent/current/scripts/credential-check.sh   # 호스트마다
 | 접근 대상 허용 목록 | 없음 | 플래그 없음. 목록 파일이 없으면 판정하지 않습니다 |
 | 가드 해제 대입 차단 | 없음 | `OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1` (세션 환경에서만. 명령 앞 대입은 이 판정이 막습니다) |
 | 인증 URL 출력 차단 | 없음 | `OPS_AGENT_CRED_URL_GUARD_DISABLE=1` |
+| 워크트리 전용 | 없음 | `OPS_AGENT_WORKTREE_ONLY_DISABLE=1` (세션 환경에서만) |
 | 개방 요청 뒤 대기 | 없음 | `OPS_AGENT_GATE_WAIT_DISABLE=1` |
 
 새 키워드를 등록할 때는 드라이런으로 먼저 돌려 오탐을 확인합니다.

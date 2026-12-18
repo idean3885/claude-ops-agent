@@ -16,6 +16,8 @@ Thumbs.db
 !.ops-agent/repo-type.json
 # 설계 원천 선언도 커밋 대상이다. 무시하면 워크트리 · 새 클론에서 기본값(docs/adr/)만 보고 주장 검증 필수를 놓친다 (#1493).
 !.ops-agent/design-sources
+# 워크트리 전용 선언도 커밋 대상이다. 훅이 main 워킹 카피에서 이 파일을 읽으므로 무시하면 선언이 사라진다 (#1542).
+!.ops-agent/worktree-only
 # 대외비 가드의 레포 선언도 같은 이유로 커밋 대상이다.
 # 무시하면 머신을 옮길 때 제외 경로가 사라져 같은 커밋이 다시 막힌다.
 !.ops-agent/confidential.json

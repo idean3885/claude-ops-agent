@@ -150,7 +150,7 @@ main ────────────────●─────
 - PR 타겟: `main` 직접
 - 이슈 플로우 동일 적용: `/flow` 단일 진입 (issue → spec → 구현 → commit → pr)
 
-반영 경로: 워킹 카피(main)에서 고치고 `bump-version.sh add` 와 함께 What · Why 로컬 커밋을 남긴다(각 60자 이내, How 는 선택). 모든 세션이 이 워킹 카피를 실행하므로 고친 내용은 바로 반영된다. 일과 마무리에 원격에 없는 커밋을 브랜치 하나로 묶어 PR → 웹 머지 → 릴리즈 워크플로(`.github/workflows/release.yml`). main 직접 push 는 하지 않는다. 릴리즈 PR 은 만들지 않는다 ([ADR-0055](docs/adr/0055-issue-flow-lightweight-live-working-copy.md)).
+반영 경로: 고치는 일은 워크트리에서만 한다. 세션 묶음 브랜치(`gh-issue.sh start <번호> --worktree`)에서 고치고 `bump-version.sh add` 와 함께 이슈마다 What · Why 커밋을 남긴다(각 60자 이내, How 는 선택). PR → 웹 머지 → 릴리즈 워크플로(`.github/workflows/release.yml`)가 반영 시점이다. main 워킹 카피는 모든 세션이 싣는 실행 · 동기화 자리라 편집 · 커밋하지 않고, 훅이 막는다(`.ops-agent/worktree-only`). main 직접 push 는 하지 않는다. 릴리즈 PR 은 만들지 않는다 ([ADR-0060](docs/adr/0060-edit-in-worktree-reflect-at-merge.md), ADR-0055 결정 5 대체).
 
 **사람의 판단 자리는 세션마다 둘이다** ([ADR-0040](docs/adr/0040-human-designs-and-decides-ai-ships-fast.md)). 세션에서 처리할 이슈 목록(열린 이슈 중 고른 것 + 이번 세션에서 나온 갭)을 한 번 제시하고 착수 승인을 받는다. 승인 뒤에는 이슈마다 진행을 묻지 않는다. 머지 직전 보고는 「대신 정한 것」(사람에게 묻지 않고 AI 가 고른 설계 · 낱말 · 범위) 목록으로 한다. 묻지 않고 고르는 범위는 되돌릴 수 있는 결정이다. 되돌릴 수 없는 행위 · 공개 표면 · 원칙 · ADR 신설과 번복 · 레포 경계 · 보안은 사람이 판단한다 (ADR-0040 결정 7). 사람이 이슈 하나를 반려하면 그 커밋을 묶음에서 제외한다.
 
@@ -160,7 +160,7 @@ main ────────────────●─────
 
 머지 직전에는 `scripts/final-check.sh <PR번호> --notes <파일>` 의 통과 기록이 있어야 한다. 없으면 훅이 `gh pr merge` 를 막는다 (#612, [docs/action-gate.md](docs/action-gate.md) 「최종 점검 통과 기록」). 이 레포는 사상 유형이라 병합은 사람이 웹에서 하고, 어시스턴트는 상황 보고에 통과 기록 경로를 첨부한다 (ADR-0028 · ADR-0029).
 
-머지 후 `./scripts/post-merge-sync.sh` 로 로컬을 맞춘다. 워킹 카피로 실행 중이면 워킹 카피를 머지 결과로 맞추고 올리지 않은 로컬 커밋을 그 위로 다시 쌓는다(체인지로그 항목은 Unreleased 로 되돌린다). 원격 마켓플레이스 설치면 릴리즈 잡 대기 + 마켓플레이스 update + 활성 세션 경로 복원이다. 실행은 어시스턴트가 한다. 실행 자리는 flow 머지 후 정리 단계다 (`skills/flow/SKILL.md` 「머지 안전장치」).
+머지 후 `./scripts/post-merge-sync.sh` 로 로컬을 맞춘다. 워킹 카피로 실행 중이면 워킹 카피를 머지 결과로 맞춘다. 원격 마켓플레이스 설치면 릴리즈 잡 대기 + 마켓플레이스 update + 활성 세션 경로 복원이다. 실행은 어시스턴트가 한다. 실행 자리는 flow 머지 후 정리 단계다 (`skills/flow/SKILL.md` 「머지 안전장치」).
 
 한 세션에서 잡은 이슈는 몇 개든 PR 하나로 묶는다. 이슈마다 커밋 하나를 두고 커밋 제목에 이슈 번호를 적는다. 막힌 이슈는 묶음에서 제외하고 열어 둔다. 실패는 롤포워드로 고친다 ([ADR-0039](docs/adr/0039-session-bundle-one-commit-per-issue.md) · [ADR-0038](docs/adr/0038-one-purpose-one-pr-roll-forward.md)).
 
@@ -224,6 +224,10 @@ main ────────────────●─────
   node scripts/selftest-git-guard-rules.mjs
   node scripts/selftest-gate-wait.mjs
   node scripts/selftest-issue-request.mjs
+  ```
+- [ ] **`scripts/worktree-only-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 드러나, 무너지면 main 워킹 카피에 다른 세션의 작업이 다시 섞여도 신호가 없다.
+  ```bash
+  node scripts/selftest-worktree-only.mjs
   ```
 - [ ] **`scripts/han-intrusion.mjs` 를 고쳤으면 자체 점검을 실행한다.** 섞임 판정이 무너지면 한자로 바뀐 글자가 신호 없이 트래커 · 커밋 · PR 로 나간다.
   ```bash

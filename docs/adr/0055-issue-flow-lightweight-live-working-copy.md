@@ -1,6 +1,6 @@
 # ADR-0055: 이슈 플로우를 가볍게 하고, 고친 내용은 모든 세션에 바로 반영한다
 
-- 상태: accepted (2026-12-18 결정 7 은 [ADR-0058](0058-doc-expert-tiers-light-by-default.md) 이 대체한다. 경유 기록을 없앤다, #1534)
+- 상태: accepted (2026-12-18 결정 7 은 [ADR-0058](0058-doc-expert-tiers-light-by-default.md) 이 대체한다. 경유 기록을 없앤다, #1534. 2026-12-18 결정 5 는 [ADR-0060](0060-edit-in-worktree-reflect-at-merge.md) 이 대체한다. 고치는 일은 워크트리에서, 반영은 머지 시점, #1542)
 - 일시: 2026-12-14
 - 관련: #1492, [ADR-0043](0043-doc-structure-change-routes-through-expert.md)(결정 2 · 4 대체), [ADR-0040](0040-human-designs-and-decides-ai-ships-fast.md), #1493, #1494
 
