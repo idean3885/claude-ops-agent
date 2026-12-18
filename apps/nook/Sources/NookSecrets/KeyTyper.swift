@@ -3,7 +3,7 @@ import Carbon
 import CoreGraphics
 import NookCore
 
-/// 키 입력기. 문자를 키보드 이벤트에 실어 보낸다. 클립보드는 쓰지 않는다.
+/// 키 입력기. 문자를 키보드 이벤트에 실어 보낸다. 파일 키만 클립보드에 잠깐 올려 ⌘V 로 붙여 넣는다 (#1544).
 enum KeyTyper {
     enum Outcome: String {
         case typed
@@ -39,6 +39,9 @@ enum KeyTyper {
     private static func post(_ step: TypingStep, source: CGEventSource) -> Bool {
         switch step {
         case .text(let text): return text.allSatisfy { post(character: $0, source: source) }
+        case .paste:
+            SecretClipboard.placeForPaste(step)
+            return post(virtualKey: CGKeyCode(kVK_ANSI_V), source: source, flags: .maskCommand)
         case .tab: return post(virtualKey: CGKeyCode(kVK_Tab), source: source)
         case .enter: return post(virtualKey: CGKeyCode(kVK_Return), source: source)
         }
@@ -77,10 +80,10 @@ enum KeyTyper {
         return true
     }
 
-    private static func post(virtualKey: CGKeyCode, source: CGEventSource) -> Bool {
+    private static func post(virtualKey: CGKeyCode, source: CGEventSource, flags: CGEventFlags = []) -> Bool {
         for keyDown in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: keyDown) else { return false }
-            event.flags = []
+            event.flags = flags
             event.post(tap: .cghidEventTap)
         }
         usleep(interKeyDelayMicroseconds)

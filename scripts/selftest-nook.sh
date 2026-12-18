@@ -108,8 +108,9 @@ else
 fi
 
 # 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
-#    입구는 허용 목록 셋이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488).
-#    팝오버 회전이 없어져 보류 값 복사(copyPending)는 뺐다(#1472). 그 자리는 숨김 표시를 달고 지우며, 클립보드를 읽지 않는다.
+#    입구는 허용 목록이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488) ·
+#    입력 흐름의 파일 키 붙여 넣기(placeForPaste, 2초 뒤 지움) · 등록 화면의 「붙여 넣기로 추가」(takeFileKeyText, 읽은 뒤 지움) (#1544).
+#    팝오버 회전이 없어져 보류 값 복사(copyPending)는 제외했다(#1472). 그 자리는 숨김 표시를 달고 지운다. 읽기는 takeFileKeyText 한 줄뿐이다.
 CLIP="$SOURCES/NookSecrets/SecretClipboard.swift"
 #    화면 캡처는 이미지만 쓴다(NookCaptureKit/CaptureOutput.swift 한 자리, setData 하나 · 읽기 없음, #1488). 금고를 쓰는 코드와 프로세스가 달라 비밀 값에 닿지 않는다.
 PASTEBOARD="$(grep -rln --include='*.swift' 'NSPasteboard' "$SOURCES" | grep -vE '/NookSecrets/SecretClipboard.swift$|/NookCaptureKit/CaptureOutput.swift$' || true)"
@@ -117,16 +118,19 @@ CAPTURE_CLIP="$SOURCES/NookCaptureKit/CaptureOutput.swift"
 CAPTURE_WRITES="$(grep -cE 'setData\(png, forType: \.png\)' "$CAPTURE_CLIP" 2>/dev/null || true)"
 CAPTURE_OTHER="$(grep -nE 'setString|writeObjects|string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CAPTURE_CLIP" 2>/dev/null || true)"
 CAPTURE_IMPORTS="$(grep -rnE --include='*.swift' 'import Nook(Core|Keychain)' "$SOURCES/NookCapture" "$SOURCES/NookCaptureKit" || true)"
-CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CLIP" 2>/dev/null || true)"
+CLIP_READ="$(grep -nE 'string\(forType|readObjects|data\(forType|propertyList\(forType|pasteboardItems' "$CLIP" 2>/dev/null | grep -vxE '[0-9]+:        guard let text = board\.string\(forType: \.string\), !text\.isEmpty else \{ return nil \}' || true)"
+# 읽은 자리 바로 다음 줄이 지우기여야 한다. 읽기만 하고 남기면 키가 클립보드에 그대로 있다.
+CLIP_TAKE="$(grep -A1 -E 'guard let text = board\.string\(forType: \.string\)' "$CLIP" 2>/dev/null | grep -c 'board.clearContents()' || true)"
 # 문자열을 받는 함수는 private 이어야 한다. 화면에 입력 중인 값(String)을 넘길 길이 없게 한다.
 CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
 # private 이 아닌 함수의 시그니처가 허용 목록과 같아야 한다. 입구가 하나 더 생기면 여기서 걸린다.
 CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 's/^[[:space:]]+//; s/[[:space:]]*\{.*$//' | sort | tr '\n' '|')"
-EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|'
+EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|static func placeForPaste(_ step: TypingStep)|static func takeFileKeyText() -> String?|'
 if [ -z "$PASTEBOARD$CAPTURE_OTHER$CAPTURE_IMPORTS" ] && [ "$CAPTURE_WRITES" = "1" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
-  && [ -z "$CLIP_READ" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
-  ok "클립보드는 허용한 세 입구만 (새 암호 · 금고 필드 · 새 복구 코드, 숨김 표시 · 지움 · 읽기 없음), 캡처는 이미지만 쓰고 금고 코드와 떨어져 있음"
+  && grep -q 'clearAfterPaste: TimeInterval = 2' "$CLIP" \
+  && [ -z "$CLIP_READ" ] && [ "$CLIP_TAKE" = "1" ] && [ -z "$CLIP_OPEN" ] && [ "$CLIP_ENTRIES" = "$EXPECTED_CLIP_ENTRIES" ]; then
+  ok "클립보드는 허용한 입구만 (새 암호 · 금고 필드 · 새 복구 코드 · 파일 키 붙여 넣기 · 붙여 넣기로 추가, 숨김 표시 · 지움 · 읽은 뒤 지움), 캡처는 이미지만 쓰고 금고 코드와 떨어져 있음"
 else
   fail "클립보드 사용이 예외 밖이다: entries=$CLIP_ENTRIES"; echo "$PASTEBOARD$CLIP_READ$CLIP_OPEN$CAPTURE_OTHER$CAPTURE_IMPORTS"
 fi

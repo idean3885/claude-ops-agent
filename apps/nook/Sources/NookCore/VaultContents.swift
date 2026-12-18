@@ -114,14 +114,16 @@ public struct VaultContents: Equatable, Codable {
 
     /// 입력 순서를 타이핑 단계로 바꾼다. 순서가 가리키는 필드나 값이 없으면 아무것도 타이핑하지 않도록 실패한다.
     public func typingSteps(for item: VaultItem) throws -> [TypingStep] {
-        try item.typingOrder.map { step in
+        try item.deliveryOrder.map { step in
             switch step {
             case .field(let fieldName):
                 guard let field = item.field(named: fieldName) else { throw VaultItem.Rejection.unknownFieldInOrder }
                 let resolved = try resolved(field)
-                // 파일 키는 타이핑하지 않는다. 내용(PEM 등)을 앞 앱에 쳐 넣으면 값이 화면 · 입력 기록에 남는다 (#1479).
-                guard !field.isFile, !resolved.isFile else { throw VaultItem.Rejection.fileFieldInOrder }
-                return .text(resolved.value)
+                // 파일 키는 한 글자씩 치지 않고 붙여 넣는다 (#1544). 수 KiB 를 치면 느리고 받는 앱이 글자를 놓친다.
+                guard field.isFile == resolved.isFile else { throw VaultItem.Rejection.purposeKindMismatch }
+                guard resolved.isFile else { return .text(resolved.value) }
+                guard let text = FileKeyPaste.pasteText(base64: resolved.value) else { throw VaultItem.Rejection.fileKeyNotText }
+                return .paste(text)
             case .tab: return .tab
             case .enter: return .enter
             }

@@ -61,6 +61,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         let view = RegisterView(model: model, rules: rules,
                                 generate: { [weak self] index in self?.generate(fieldAt: index) },
                                 pickFile: { [weak self] in self?.pickFileKey() },
+                                pasteFile: { [weak self] in self?.pasteFileKey() },
                                 requestWrite: { [weak self] adapter, name in self?.requestWrite(adapter, name: name) },
                                 save: { [weak self] in self?.save() },
                                 sizeChanged: { [weak self] size in self?.requestFit(contentSize: size) })
@@ -187,6 +188,24 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// 「붙여 넣기로 추가」 (#1544): 클립보드의 키 글에서 키 블록을 꺼내 파일 키 줄로 더하고 클립보드를 지운다. 키 파일이 없어도 등록된다.
+    private func pasteFileKey() {
+        let limitText = ByteCountFormatter.string(fromByteCount: Int64(RegisterForm.fileKeyLimit), countStyle: .file)
+        guard let text = SecretClipboard.takeFileKeyText() else {
+            warn("클립보드가 비어 있습니다.", detail: "키 내용(-----BEGIN 줄부터 -----END 줄까지)을 복사한 뒤 누릅니다.")
+            return
+        }
+        do {
+            try model.form.addPastedFileKey(text)
+            AppLog.result("file-key-paste", host: nil, code: "ok")
+        } catch RegisterForm.FileKeyRejection.tooLarge {
+            warn("파일 키로 담을 수 없습니다.", detail: "키가 \(limitText) 보다 큽니다.")
+        } catch {
+            AppLog.result("file-key-paste", host: nil, code: "no-key-block")
+            warn("키를 찾지 못했습니다.", detail: "복사한 내용에 -----BEGIN 줄부터 -----END 줄까지의 키 하나가 있어야 합니다. 클립보드는 지웠습니다.")
+        }
+    }
+
     /// 저장: 항목 검사 → (인증 방식을 새로 넣거나 바꿨으면) Touch ID → 금고에 쓴다.
     /// 저장 직후에는 원본을 지울지 묻지 않는다. 고른 파일의 원본 경로를 「원본 남음」으로 적고, 그 키로 에이전트 요청이 처음 성공하면 묻는다 (#1479).
     private func save() {
@@ -294,7 +313,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .emptyFieldName: return "필드 이름을 넣어 주세요."
             case .duplicateFieldName: return "필드 이름이 겹칩니다. 입력 순서가 필드를 이름으로 가리킵니다."
             case .unknownFieldInOrder: return "입력 순서에 없는 필드가 있습니다."
-            case .fileFieldInOrder: return "입력 순서에 파일 키가 있습니다. 파일 키는 타이핑하지 않습니다."
+            case .fileFieldInOrder: return "입력 순서에 파일 키가 있습니다. 파일 키는 텍스트 필드가 없는 항목에서만 입력합니다."
+            case .fileKeyNotText: return "파일 키가 글이 아니라 붙여 넣을 수 없습니다."
             case .missingValue: return "필드가 가리키는 값이 금고에 없습니다."
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
@@ -330,6 +350,7 @@ private struct RegisterView: View {
     @ObservedObject var rules: RuleSelection
     let generate: (Int) -> Void
     let pickFile: () -> Void
+    let pasteFile: () -> Void
     /// 쓰기 체크를 켜려 할 때(어댑터 · 화면 이름). Touch ID 를 받은 뒤 폼에 켠다.
     let requestWrite: (AdapterKind, String) -> Void
     let save: () -> Void
@@ -425,6 +446,9 @@ private struct RegisterView: View {
             Button("파일 키 추가", action: pickFile)
                 .buttonKind(.secondary)
                 .help("PEM 같은 로컬 파일을 골라 그 내용을 파일 키로 담습니다. 어댑터가 실행 동안만 임시 파일로 꺼냅니다")
+            Button("붙여 넣기로 추가", action: pasteFile)
+                .buttonKind(.secondary)
+                .help("복사해 둔 키 내용(-----BEGIN 줄부터 -----END 줄까지)을 파일 키로 담습니다. 앞뒤 메모 줄은 버리고, 읽은 뒤 클립보드를 지웁니다")
             Spacer()
         }
         if let notice = rules.notice {

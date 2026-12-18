@@ -53,7 +53,9 @@ public enum TypingSequence {
 
 private extension TypingStep {
     var isText: Bool {
-        if case .text = self { return true }
-        return false
+        switch self {
+        case .text, .paste: return true
+        case .tab, .enter: return false
+        }
     }
 }
