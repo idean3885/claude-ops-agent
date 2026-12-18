@@ -206,7 +206,7 @@
 - 호출 경로 · 응답 코드 · 식별자 같은 디테일은 받는 사람이 원인을 찾아야 하는 글에만
 - 요청하는 입장이면 사실을 늘어놓지 않고 담백하게 물음. 이미 해 본 것은 한 줄로 보임
 - 묻지 않은 보완 · 정당화 문장은 넣지 않음
-- 같은 판정을 글은 기술 커뮤니케이션 전문가([`experts/tech-comm.md`](../experts/tech-comm.md)) TC3 · TC7, 문서는 style-rules [`base/purpose.md`](../config/style-rules/base/purpose.md) PU1 · PU3, 대화는 글로벌 지침 「보고」 · 「판단 재료」가 둠
+- 같은 판정을 글은 문서 전문가([`experts/tech-comm.md`](../experts/tech-comm.md)) TC3 · TC7, 문서는 style-rules [`base/purpose.md`](../config/style-rules/base/purpose.md) PU1 · PU3, 대화는 글로벌 지침 「보고」 · 「판단 재료」가 둠
 
 **배경.** 아직 없는 기능의 제공 일정을 묻는 댓글에 통신 구간 디테일을 넣어 노이즈와 압박이 됐고, 걷어 내면서는 항목 하나를 빠뜨렸다. 이어서 묻지 않은 「이 필드는 쓰지 않는다」가 계약 축소 신호로 읽혔다 (#921).
 

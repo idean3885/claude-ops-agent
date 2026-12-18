@@ -159,18 +159,15 @@ function routeStart(home, files) {
 const jl = rs => rs.map(r => JSON.stringify(r) + '\n').join('');
 withHome(home => {
   const out = routeStart(home, {
-    'metrics/expert-route-2026-11.jsonl': jl([
-      { ts: daysAgo(1), verdict: 'via' }, { ts: daysAgo(1), verdict: 'missed' }, { ts: daysAgo(2), verdict: 'missed' },
-      { ts: daysAgo(3), verdict: 'unknown' }, { ts: daysAgo(9), verdict: 'missed' }]),
-    'metrics/expert-route-2026-10.jsonl': jl([{ ts: daysAgo(2), verdict: 'via' }]),
+    'metrics/expert-route-2026-11.jsonl': jl([{ ts: daysAgo(1), verdict: 'missed' }]),
     'metrics/flow-entry.jsonl': jl([
       { ts: daysAgo(1), actions: ['commit'], flow: 'missed' }, { ts: daysAgo(1), actions: ['push'], flow: 'missed' },
       { ts: daysAgo(1), actions: ['pr'], flow: 'missed' }, { ts: daysAgo(1), actions: ['commit'], flow: 'loaded' },
       { ts: daysAgo(10), actions: ['commit'], flow: 'missed' }]),
   });
   const m = out.match(ROUTE_LINE);
-  check('경로 요약: 원천들을 한 줄로 낸다',
-    m && m[0] === '[경로 · 최근 7일] 공유 표면 쓰기 경유 2 · 누락 2 · 판정 불가 1 / 플로우 진입 누락 2건(커밋 · push)', m ? m[0] : out.slice(-300));
+  check('경로 요약: 원천들을 한 줄로 낸다 (남은 전문가 경유 기록은 읽지 않는다)',
+    m && m[0] === '[경로 · 최근 7일] 플로우 진입 누락 2건(커밋 · push)', m ? m[0] : out.slice(-300));
 });
 withHome(home => {
   const out = routeStart(home, {});
@@ -182,9 +179,9 @@ withHome(home => {
   check('경로 요약: 원천이 없는 항목은 빼고 낸다', m && m[0] === '[경로 · 최근 7일] 플로우 진입 누락 1건(커밋 · push)', m ? m[0] : out.slice(-300));
 });
 withHome(home => {
-  const out = routeStart(home, { 'metrics/expert-route-2026-11.jsonl': '깨진 줄\n' + jl([{ ts: daysAgo(1), verdict: 'missed' }]) });
+  const out = routeStart(home, { 'metrics/flow-entry.jsonl': '깨진 줄\n' + jl([{ ts: daysAgo(1), actions: ['push'], flow: 'missed' }]) });
   const m = out.match(ROUTE_LINE);
-  check('경로 요약: 깨진 줄은 건너뛴다', m && m[0] === '[경로 · 최근 7일] 공유 표면 쓰기 경유 0 · 누락 1 · 판정 불가 0', m ? m[0] : out.slice(-300));
+  check('경로 요약: 깨진 줄은 건너뛴다', m && m[0] === '[경로 · 최근 7일] 플로우 진입 누락 1건(커밋 · push)', m ? m[0] : out.slice(-300));
 });
 
 console.log(failed ? `\n실패 ${failed}건` : '\n전부 통과');

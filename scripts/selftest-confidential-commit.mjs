@@ -96,7 +96,7 @@ function run(hookPath, where, command, opts) {
         ...process.env, HOME: home, PATH: bin ? `${bin}:${process.env.PATH}` : process.env.PATH,
         OPS_AGENT_CONFIDENTIAL_DISABLE: '', OPS_AGENT_CONFIDENTIAL_DRYRUN: '', OPS_AGENT_HOOK_BUDGET_MS: opts.budget ? String(opts.budget) : '',
         OPS_AGENT_WHAT_GUARD_DISABLE: '1', OPS_AGENT_ACTION_GATE_DISABLE: '1',
-        OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_EXPERT_ROUTE_DISABLE: '1',
+        OPS_AGENT_FINAL_CHECK_DISABLE: '1', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_FORBIDDEN_WORDS_DISABLE: '1',
         OPS_AGENT_HAN_GUARD_DISABLE: '1',
       },
     });

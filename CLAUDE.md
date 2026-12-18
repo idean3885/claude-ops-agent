@@ -209,13 +209,13 @@ main ────────────────●─────
           if v!=sorted(v): print(p,k,v)
   "
   ```
-- [ ] **`scripts/pre-tool-use.mjs` · `scripts/push-scope.mjs`(경유 지표의 push 인자 해석) · `scripts/expert-route-probe.mjs`(경유 지표 판별 도구) · `scripts/body-hash.mjs`(경유 지표의 판정본 해시. `selftest-expert-route.mjs` 가 검사) · `scripts/session-start.mjs`(경로 요약) · `scripts/gh-issue.sh` · `scripts/what-fingerprint.sh`(시작 어댑터 · 최종 점검이 같이 쓰는 What 지문) · `scripts/final-check.sh` · `scripts/issue-body-rules.mjs` · `scripts/repo-allowlist-rules.mjs` · `scripts/access-targets-rules.mjs` · `scripts/issue-request-rules.mjs` · `scripts/action-gate-allow.sh` · `scripts/action-gate-prompt.mjs` · `scripts/git-guard-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 존재가 드러나므로 무력화되면 신호가 없다.
+- [ ] **`scripts/pre-tool-use.mjs` · `scripts/forbidden-words.mjs`(금지 표현 가드의 대조. `selftest-forbidden-surface.mjs` 가 검사) · `scripts/session-start.mjs`(경로 요약) · `scripts/gh-issue.sh` · `scripts/what-fingerprint.sh`(시작 어댑터 · 최종 점검이 같이 쓰는 What 지문) · `scripts/final-check.sh` · `scripts/issue-body-rules.mjs` · `scripts/repo-allowlist-rules.mjs` · `scripts/access-targets-rules.mjs` · `scripts/issue-request-rules.mjs` · `scripts/action-gate-allow.sh` · `scripts/action-gate-prompt.mjs` · `scripts/git-guard-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 존재가 드러나므로 무력화되면 신호가 없다.
   ```bash
   node scripts/selftest-action-gate.mjs
   node scripts/selftest-issue-adapter.mjs
   node scripts/selftest-build-guard.mjs
   node scripts/selftest-flow-entry.mjs
-  node scripts/selftest-expert-route.mjs
+  node scripts/selftest-forbidden-surface.mjs
   node scripts/selftest-confidential-commit.mjs
   node scripts/selftest-skill-use.mjs
   node scripts/selftest-repo-allowlist.mjs
@@ -248,7 +248,7 @@ main ────────────────●─────
   ```bash
   python3 scripts/selftest-tells-count.py
   ```
-- [ ] **`config/style-rules/metrics/readability_count.py` 를 고쳤으면 자체 점검을 실행한다.** 물결표 취소선은 렌더해야 보이는 결함이라 검출이 무너져도 신호가 없다. 글 판정 가드와 이슈 어댑터가 이 카운터로 본문을 막으므로, 검출이 무너지면 머리말 불릿이 신호 없이 트래커로 전송된다.
+- [ ] **`config/style-rules/metrics/readability_count.py` 를 고쳤으면 자체 점검을 실행한다.** 물결표 취소선은 렌더해야 보이는 결함이라 검출이 무너져도 신호가 없다. 글 판정 가드와 이슈 어댑터가 이 카운터로 본문 · 이슈 제목을 막으므로, 검출이 무너지면 서술어 불릿 · 머리말 불릿이 신호 없이 트래커로 전송된다.
   ```bash
   python3 scripts/selftest-readability-count.py
   node scripts/selftest-action-gate.mjs

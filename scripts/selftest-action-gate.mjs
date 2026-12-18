@@ -456,7 +456,7 @@ pushCase('선언 없음 일반 push 는 닫힘', 'deny', null, 'git push origin 
 pushCase('storage 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push --force origin main');
 pushCase('storage +refspec 강제 push 는 닫힘', 'deny', '{"type": "storage"}', 'git push origin +HEAD:main');
 // S4: 개방 스크립트 경고. 개방은 막지 않는다.
-// 긴급 모드 갈래 (#1471): 전문가 경유 게이트만 풀린다. 한시 권한 갈래(머지)는 그대로다.
+// 긴급 모드 갈래 (#1471): 금지 표현 가드만 풀린다. 한시 권한 갈래(머지)는 그대로다.
 function emergencyGateCase(name, want, command, { scopes = ['emergency'], expiresIn = 600000, env = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'emergency-gate-'));
   const cache = join(home, '.claude', 'ops-agent', '.cache');
@@ -949,11 +949,13 @@ const HAN_CASES = [
 ];
 for (const [name, want, command, opts] of HAN_CASES) issueCase(name, want, command, { ...opts, label: HAN_DENY, env: { OPS_AGENT_FLOW_ENTRY_DISABLE: '1', ...(opts?.env || {}) } });
 
-// 글 판정 가드 (#1112). 트래커 · PR 본문이 문서 규칙의 확정 항목(L9 불릿 안 머리말 · PN8 · PN9)에 걸리면 거부한다.
+// 글 판정 가드 (#1112 · #1534). 트래커 · PR 본문이 문서 규칙의 확정 항목(L7 서술어 불릿 · L9 불릿 안 머리말 · PN8 · PN9)에,
+// 이슈 제목이 서술어 종결(ISS2)에 걸리면 거부한다.
 // 고친 본문 · 형식이 정한 키(기존 기록) · 제목 · 본문 쓰기가 아닌 명령은 통과한다. 플로우 진입 가드는 끈다.
 const LINT_DENY = '글 판정 가드';
 const labelBody = bodyOf('label.md', '## 결과\n\n- 확인: 스테이징에서 재현되지 않는다\n- 원인: 캐시 만료가 짧다\n');
-const fixedBody = bodyOf('fixed.md', '## 결과\n\n### 확인\n\n- 스테이징에서 재현되지 않는다\n\n### 원인\n\n- 캐시 만료가 짧다\n');
+const fixedBody = bodyOf('fixed.md', '## 결과\n\n### 확인\n\n- 스테이징 재현 안 됨\n\n### 원인\n\n- 짧은 캐시 만료\n');
+const sentenceBody = bodyOf('sentence.md', '## 결과\n\n- 스테이징에서 재현되지 않는다.\n- 짧은 캐시 만료\n');
 const recordBody = bodyOf('record.md', '## Why\n\n- 기존 기록: 없음 · 찾은 자리\n- 배경 사실 하나\n');
 const LINT_CASES = [
   ['이슈 본문 갱신 --body-file', 'deny', `gh issue edit 3 --body-file ${labelBody}`, { reasonHas: LINT_DENY }],
@@ -961,6 +963,11 @@ const LINT_CASES = [
   ['PR 본문 -F', 'deny', `gh pr create --draft --title "x" -F ${labelBody}`, { reasonHas: LINT_DENY }],
   ['PR 코멘트 heredoc (--body-file -)', 'deny', "gh pr comment 3 --body-file - <<'EOF'\n- 영향: 없음\nEOF", { reasonHas: LINT_DENY }],
   ['차단 안내에 판단 재료 점검', 'deny', `gh pr edit 3 --body-file ${labelBody}`, { reasonHas: 'tech-comm TC5 · TC6' }],
+  ['L7 서술어로 끝나는 불릿', 'deny', `gh issue edit 3 --body-file ${sentenceBody}`, { reasonHas: '[L7]' }],
+  ['ISS2 서술어로 끝나는 이슈 제목', 'deny', 'gh issue edit 3 --title "캐시 만료를 늘린다"', { reasonHas: '[ISS2]' }],
+  ['개조식 이슈 제목은 통과', 'pass', 'gh issue edit 3 --title "캐시 만료 연장"'],
+  ['PR 제목은 보지 않는다 (커밋 제목 형식)', 'pass', 'gh pr edit 3 --title "fix: 캐시 만료를 늘린다"'],
+  ['히어닥 본문 안의 제목 예문은 제목이 아니다', 'pass', "python3 - <<'EOF'\nprint('gh issue edit 3 --title \"캐시를 늘린다\"')\nEOF"],
   ['PN8 물결표 취소선', 'deny', 'gh pr comment 3 --body "범위 1~2 와 3~4"', { reasonHas: '[PN8]' }],
   ['PN9 정정 취소선', 'deny', 'gh issue comment 3 --body "~~사용률이 0 이다~~ (정정: 기존 컬럼)"', { reasonHas: '[PN9]' }],
   ['고친 본문은 통과', 'pass', `gh issue edit 3 --body-file ${fixedBody}`],

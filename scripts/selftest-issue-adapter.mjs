@@ -186,6 +186,10 @@ adapterCase('본문 검사 실패는 생성하지 않는다', ['create', '--titl
   const labelBody = join(sandbox, 'label.md');
   writeFileSync(labelBody, ISS5_OK.replace('- 사실 1\n', '- 원인: 캐시 만료가 짧다\n'));
   adapterCase('불릿 안 머리말은 생성하지 않는다 (L9)', ['create', '--title', 't', '--body-file', labelBody, '--type', 'feat', '--no-start', 'x'], 1, { logNot: ['gh issue create'], json: { step: 'body-lint' } });
+  const sentenceBody = join(sandbox, 'sentence.md');
+  writeFileSync(sentenceBody, ISS5_OK.replace('- 사실 1\n', '- 캐시 만료가 짧다\n'));
+  adapterCase('서술어로 끝나는 불릿은 생성하지 않는다 (L7)', ['create', '--title', 't', '--body-file', sentenceBody, '--type', 'feat', '--no-start', 'x'], 1, { logNot: ['gh issue create'], json: { step: 'body-lint' } });
+  adapterCase('서술어로 끝나는 제목은 생성하지 않는다 (ISS2)', ['create', '--title', '캐시 만료를 늘린다', '--body-file', okBody, '--type', 'feat', '--no-start', 'x'], 1, { logNot: ['gh issue create'], json: { step: 'body-lint' } });
   adapterCase('글 판정 비활성은 생성한다', ['create', '--title', 't', '--body-file', labelBody, '--type', 'feat', '--no-start', 'x'], 0, { env: { OPS_AGENT_BODY_LINT_DISABLE: '1' }, logHas: ['gh issue create'] });
 }
 {

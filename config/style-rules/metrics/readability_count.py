@@ -6,16 +6,18 @@
 
 커버 (자동 판별 `가능`):
   P2 문단 2-4문장 · P4 산문 사이 단문 문단 · P7 산문 5문단 연속
-  V2 시각 요소 없이 15-20문장 · L1 목록 3-7항목 · L4 테이블 열 5 이하 · L9 불릿 안 머리말
+  V2 시각 요소 없이 15-20문장 · L1 목록 3-7항목 · L4 테이블 열 5 이하 · L7 서술어로 끝나는 불릿 · L9 불릿 안 머리말
   H1 단일 H1 · H2 레벨 건너뛰기 · C1 코드 언어 명시
   PN7 서술 문장 종결 부호 · PN8 물결표 취소선 · PN9 의도한 취소선 (정본은 `base/punctuation.md`)
 
 미커버 (`부분`·`불가`): P1 P3 P5 P8 P10 P11 H4 L2 L3 C2 V1 V3 V4 CJ3
+  L7 은 서술어 종결(「~다」 · 「~니까」, 부호 유무 무관)만 센다. 연결어미로 끝난 불릿 · 한 불릿 두 문장은 보지 않는다.
   기계가 의도를 읽어야 하는 항목이다. 구현하면 과검출로 신뢰가 떨어진다.
 
 사용:
   python3 readability_count.py README.md docs/*.md
-  python3 readability_count.py --only L9,PN8 body.md   # 지정한 규칙만 낸다 (보내기 전 글 판정)
+  python3 readability_count.py --only L7,L9,PN8 body.md   # 지정한 규칙만 낸다 (보내기 전 글 판정)
+  python3 readability_count.py --title "이슈 제목"         # 제목이 서술어로 끝나는가 (issue ISS2)
 종료 코드: 검출 0 이면 0, 있으면 1.
 """
 import re
@@ -315,10 +317,39 @@ def l9(bs):
             for ln, key in found if len(blocks_of[key]) < 2]
 
 
+def ends_with_predicate(text):
+    """인용 · 코드 · 링크 주소를 지우고 끝의 마침표 · 강조를 걷은 뒤 서술어로 끝나는가 (L7 · ISS2)."""
+    t = UNQUOTE.sub("", text).strip()
+    t = re.sub(r"[.。]+$", "", t).rstrip()
+    return bool(PREDICATE_END.search(t))
+
+
+def l7(bs):
+    """서술어로 끝나는 불릿(L7). 이어지는 줄까지 한 항목으로 보고 끝을 본다. 제목(H1) 바로 아래 메타 목록은 제외한다."""
+    found = []
+    for idx, (kind, line, body, _) in enumerate(bs):
+        if kind != "list":
+            continue
+        if idx > 0 and bs[idx - 1][0] == "heading" and re.match(r"^#\s", bs[idx - 1][2][0].strip()):
+            continue
+        items = []
+        for off, b in enumerate(body):
+            m = LIST_MARK.match(b)
+            if m:
+                items.append([line + off, b[m.end():]])
+            elif items:
+                items[-1][1] += " " + b.strip()
+        for ln, t in items:
+            t = re.sub(r"^\[[ xX]\]\s+", "", t)
+            if ends_with_predicate(t):
+                found.append((ln, "L7", "불릿이 서술어(「~다」)로 끝난다. 명사형 · 종결 생략으로 닫는다 (readability L7)"))
+    return found
+
+
 def check(path):
     text = pathlib.Path(path).read_text()
     bs = blocks(text)
-    hits, prose_run, since_visual, h1, prev_level = pn8(text) + pn9(text) + l9(bs), 0, 0, 0, 0
+    hits, prose_run, since_visual, h1, prev_level = pn8(text) + pn9(text) + l9(bs) + l7(bs), 0, 0, 0, 0
 
     for idx, (kind, line, body, lang) in enumerate(bs):
         if kind == "heading":
@@ -382,6 +413,12 @@ def check(path):
 
 
 def main(argv):
+    if argv[:1] == ["--title"]:
+        title = " ".join(argv[1:])
+        if ends_with_predicate(title):
+            print(f"title:1 [ISS2] 제목이 서술어(「~다」)로 끝난다. 개조식으로 닫는다 (issue ISS2)")
+            return 1
+        return 0
     only = None
     if argv[:1] == ["--only"] and len(argv) > 1:
         only, argv = set(argv[1].split(",")), argv[2:]

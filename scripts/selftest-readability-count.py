@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""readability_count.py PN8(물결표 취소선) · PN9(의도한 취소선) · L9(불릿 안 머리말) 자체 점검.
+"""readability_count.py PN8(물결표 취소선) · PN9(의도한 취소선) · L9(불릿 안 머리말) · L7(서술어 불릿) · 제목 자체 점검.
 
 PN8 은 소스에서는 보이지 않고 렌더해야 드러나는 결함이라, 검출이 무너지면 신호가 없다.
 예문의 기댓값은 GitHub 마크다운 API(gfm 모드)가 <del> 을 내는지로 정했다 (#823).
@@ -93,6 +93,20 @@ DOCS = {
 }
 
 
+# L7: (예문, 검출 줄 수). 서술어 종결은 부호 유무와 상관없이 잡고, 명사형 · 인용 · 코드 · 제목 아래 메타 목록은 넘긴다 (#1534).
+L7_DOCS = {
+    'sentence': ('- 캐시 만료가 짧다\n', 1),
+    'sentence_period': ('- 캐시 만료가 짧다.\n', 1),
+    'checkbox': ('- [ ] 만료를 늘린다\n', 1),
+    'paren_tail': ('- 임시 배포 (선택 시 표시된다)\n', 0),  # 괄호 속 보충은 본문 종결이 아니다
+    'noun': ('- 짧은 캐시 만료\n- 임시 배포 (선택 시 표시)\n', 0),
+    'quote': ('- 「~한다」 표현 금지\n- 인용 「만료한다」\n', 0),
+    'code': ('- 명령 `a다`\n', 0),
+    'meta_under_h1': ('# 제목\n- 작성: 만든다\n', 0),
+    'prose': ('문장은 다로 끝난다.\n', 0),
+}
+TITLES = {'캐시 만료를 늘린다': True, '캐시 만료를 늘린다.': True, '캐시 만료 연장': False, '「~다」 금지 규칙': False}
+
 # PN9: (예문, 검출 줄 수). 겹 물결표 취소선은 잡고, 코드 · 이스케이프 · 홑 물결표 범위 · 링크 주소는 넘긴다.
 PN9_DOCS = {
     'correction': ('## Why\n\n* ~~사용률이 전 기간 0 이다~~ (정정: 쓰지 않는 컬럼 값)\n', 1),
@@ -137,6 +151,19 @@ def main() -> int:
     os.unlink(f.name)
     if lines != [3, 4]:
         fails.append(f"check() 진입점: PN8 줄 {lines} (기대 [3, 4])")
+    # L7: check() 진입점으로 파일을 읽어 검출 줄 수를 본다
+    for name, (doc, want) in L7_DOCS.items():
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write(doc)
+        got = sum(1 for _, rule, _ in rc.check(f.name) if rule == "L7")
+        os.unlink(f.name)
+        if got != want:
+            fails.append(f"L7 {name}: {got} (기대 {want})")
+    for title, want in TITLES.items():
+        if rc.ends_with_predicate(title) != want:
+            fails.append(f"제목 {title}: {not want} (기대 {want})")
+        if (rc.main(["--title", title]) == 1) != want:
+            fails.append(f"--title {title}: 종료 코드 (기대 {int(want)})")
     # L9: check() 진입점으로 파일을 읽어 검출 줄 수를 본다. --only 로 고른 규칙만 내는지도 본다.
     for k, (doc, want) in L9_DOCS.items():
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:

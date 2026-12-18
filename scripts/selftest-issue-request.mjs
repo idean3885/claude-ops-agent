@@ -60,7 +60,7 @@ function run(name, rows, want, { command = CREATE, extra = {} } = {}) {
   const res = spawnSync('node', [hook], {
     input: JSON.stringify({ tool_name: 'Bash', cwd: home, session_id: 'selftest', tool_use_id: 'now', transcript_path: transcript, tool_input: { command }, ...extra }),
     encoding: 'utf8', timeout: 30000,
-    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '', OPS_AGENT_CLUSTER_WRITE_ALLOW: '', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_EXPERT_ROUTE_DISABLE: '1' },
+    env: { ...process.env, HOME: home, OPS_AGENT_ACTION_GATE_ALLOW: '', OPS_AGENT_CLUSTER_WRITE_ALLOW: '', OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_FORBIDDEN_WORDS_DISABLE: '1' },
   });
   let hs = {};
   try { hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput || {}; } catch { /* 출력 없음 */ }

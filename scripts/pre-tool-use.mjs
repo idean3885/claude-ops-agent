@@ -41,16 +41,13 @@
  *    ~/.claude/ops-agent/access-targets.local.json 과 대조한다. 미등록이면 조회도, 범위만 허용한 대상은 범위 밖 · 범위 미지정 조회를 막는다.
  *    긴급 갈래 access-emergency(all 에 포함되지 않음)가 열려 있으면 통과. 목록 파일은 사람이 쓴다. 파일이 없으면 판정하지 않는다.
  *    다른 가드의 비활성 플래그와 무관하게 돈다. 규칙은 access-targets-rules.mjs.
- * 8. 글 판정 가드 (#1112): 이슈 · PR 본문 · 코멘트를 보내기 전에 문서 규칙 카운터로 확정 항목(L9 · PN8 · PN9)을 판정해
- *    걸리면 차단한다. 비활성 OPS_AGENT_BODY_LINT_DISABLE=1.
+ * 8. 글 판정 가드 (#1112 · #1534): 이슈 · PR 본문 · 코멘트를 보내기 전에 문서 규칙 카운터로 확정 항목(L7 · L9 · PN8 · PN9)을,
+ *    이슈 제목은 서술어 종결(ISS2)을 판정해 걸리면 차단한다. 비활성 OPS_AGENT_BODY_LINT_DISABLE=1.
  * 9. 가드 해제 대입 차단 (#1142): Bash 명령 글자에서 이름이 `_DISABLE` 로 끝나는 변수를 대입하면(명령 머리 · env · export
  *    · declare -x) 차단한다. 비활성 변수는 모두 사람이 세션 환경에서 켠다. 비활성 OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1.
- * 10. 전문가 경유 (#1154 · #1400, ADR-0043): 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, gh api 댓글 · 리뷰, 범위 안 md 를 미는 push, 오버레이가 더한 도구)가
- *    다른 가드를 통과하면 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 경유 · 누락 · 판정 불가로 남긴다.
- *    누락 · 인라인(메인 세션의 전문가 파일 직접 읽기) · 마지막 판정 revise · hold 는 막는다. 판정 불가는 기록만 한다.
- *    경유는 전문가 호출 결과의 첫 줄 pass 표식뿐이다. 메인 텍스트의 표식 · 전문가 파일 직접 읽기는 경유가 아니다.
- *    본문을 얻을 수 있는 표면은 올리는 본문의 해시가 그 판정 결과의 판정본 해시 표식에 있어야 경유다 (#1402).
- *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (기록과 차단 모두).
+ * 10. 금지 표현 (#1442 · #1534): 공유 표면 쓰기(이슈 · PR 생성 · 본문 편집 · 댓글, PR 리뷰, gh api 댓글 · 리뷰, 오버레이가 더한 도구)의
+ *    본문을 금지 표현 사전(config/style-rules/forbidden-words.json)과 대조해 걸리면 막는다. 다른 가드를 모두 통과한 뒤에 본다.
+ *    오버레이 ~/.claude/ops-agent/route-surfaces.local.json. 비활성 OPS_AGENT_FORBIDDEN_WORDS_DISABLE=1.
  * 11. 인증 URL 출력 차단 (#1359): curl 에 -u · --user 또는 URL userinfo 가 있고 -w 형식에 %{redirect_url} · %{url_effective} 가
  *    있으면 차단한다. 그 출력에는 자격이 URL 에 그대로 들어간다. 비활성 OPS_AGENT_CRED_URL_GUARD_DISABLE=1.
  * 12. 자격 가드 (#1448, ADR-0052): 도구 입력의 GitHub 토큰 값, 토큰 환경 변수 대입, 정적 토큰 로그인 · 평문 보관 · 만료 끄기,
@@ -75,8 +72,6 @@ import { changesOf, scanBuildScriptChange } from './build-guard-rules.mjs';
 import { dbClientNotice } from './db-client-boundary.mjs';
 import { findCredentialViolation } from './credential-guard-rules.mjs';
 import { changelogVerdict } from './changelog-guard-rules.mjs';
-import { analyzePushes } from './push-scope.mjs';
-import { bodyHash, checkboxNeutralHash } from './body-hash.mjs';
 import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
@@ -155,7 +150,9 @@ const HEREDOC_RE = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n([\s\S]*?)\n
 // 차단은 기계로 확정되는 규칙(BODY_LINT_RULES)만 한다. 대상 · 영향 근거 같은 판단 재료는 차단 안내에 점검 질문으로 싣는다.
 const BODY_LINT_DISABLE = process.env.OPS_AGENT_BODY_LINT_DISABLE === '1';
 const BODY_WRITE_RE = /\bgh\s+(?:issue\s+(?:create|edit|comment)|pr\s+(?:create|edit|comment|review))\b/;
-const BODY_LINT_RULES = 'L9,PN8,PN9';
+const BODY_LINT_RULES = 'L7,L9,PN8,PN9';
+// 이슈 제목은 개조식으로 닫는다 (issue ISS2, #1534). PR 제목은 커밋 제목 형식이라 보지 않는다.
+const ISSUE_TITLE_WRITE_RE = /\bgh\s+issue\s+(?:create|edit)\b/;
 const BODY_LINT_COUNTER = join(dirname(fileURLToPath(import.meta.url)), '..', 'config', 'style-rules', 'metrics', 'readability_count.py');
 
 // 이슈 생성 가드 (#696): 어시스턴트의 `gh issue create` · `gh api …/issues` 직접 호출을 거부하고
@@ -227,16 +224,13 @@ const FLOW_ACTION_RES = [
 const FLOW_SCRIPT_RE = /^(?:(?:bash|sh)\s+)?(\S+)(?:\s+([\s\S]*))?$/;
 const flowEntryConfigPath = () => join(homedir(), '.claude', 'ops-agent', 'flow-entry.local.json');
 const FLOW_SCAN_CHUNK = 4 << 20;
-// 전문가 경유 (#1154 · #1400). 판정 상수도 훅 본문보다 위에 둔다 (초기화 전 접근 방지).
-// 판정 · 기록 · 차단은 다른 가드를 모두 통과한 호출의 respondContinue 안에서만 한다. 다른 가드에 막힌 쓰기를 세면 재시도가 두 번 남는다.
-// 이 가드가 막은 쓰기는 blocked 로 남긴다(막힌 수가 다시 열 조건 「첫 쓰기 지연 · 오탐」의 원천이다). 막힌 쓰기는 흔적을 소비하지 않는다.
-const EXPERT_ROUTE_DISABLE = process.env.OPS_AGENT_EXPERT_ROUTE_DISABLE === '1';
-// 경유 누락은 기록만 하고 막지 않는다 (#1492). 차단은 OPS_AGENT_EXPERT_ROUTE_BLOCK=1 일 때만이다. 전문가 경유의 재검토는 #1494.
-const EXPERT_ROUTE_BLOCK = process.env.OPS_AGENT_EXPERT_ROUTE_BLOCK === '1';
+// 금지 표현 가드 (#1442 · #1534). 상수도 훅 본문보다 위에 둔다 (초기화 전 접근 방지).
+// 대조는 다른 가드를 모두 통과한 호출의 respondContinue 안에서만 한다.
+const FORBIDDEN_WORDS_DISABLE = process.env.OPS_AGENT_FORBIDDEN_WORDS_DISABLE === '1';
 const ROUTE_OVERLAY_FILE = () => join(homedir(), '.claude', 'ops-agent', 'route-surfaces.local.json');
 const ROUTE_GH = String.raw`^(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?(?:\S*\/)?gh\s+`;
 const ROUTE_REPO_OPT = String.raw`(?:(?:-R|--repo)(?:=\S+|\s+\S+)\s+)*`;
-// [표면 이름, 세그먼트 정규식, 본문 인자가 있어야 하는가]. 대상은 전문가 파일 「범위」 표의 글이다(ADR-0043 결정 1).
+// [표면 이름, 세그먼트 정규식, 본문 인자가 있어야 하는가]. 대상은 다른 사람이 읽는 이슈 · PR 글이다.
 // 본문 인자가 없는 편집 · 댓글 · 리뷰(제목만 편집, 승인만, 댓글 삭제)는 글을 쓰지 않으므로 뺀다.
 // 이슈 생성 어댑터는 세그먼트 머리에서 실행될 때만 센다(직접 실행 · bash 같은 셸로 실행). 출력(echo · printf)에 든 이름은 쓰기가 아니다.
 const ROUTE_BUILTIN = [
@@ -271,55 +265,12 @@ const ROUTE_API_REVIEW_EVENT_PATH_RE = /(?:^|\/)pulls\/\d+\/reviews(?:\/\d+\/eve
 const ROUTE_API_REVIEW_EVENT_MUTATION_RE = /\b(?:addPullRequestReview|submitPullRequestReview)\b/;
 const ROUTE_API_COMMENTS_FIELD_RE = /(?:^|\s)(?:-f|--raw-field|-F|--field)(?:=|\s+)["']?comments\[/;
 const ROUTE_API_INPUT_RE = /(?:^|\s)--input(?:=|\s+)(\S+)/g;
-// 판정본 대조의 본문 인자 (#1402). 상단 실행 중 쓰이므로 여기 둔다(초기화 전 접근 방지).
+// 금지 표현 대조의 본문 인자. 상단 실행 중 쓰이므로 여기 둔다(초기화 전 접근 방지).
 const ROUTE_BODY_ARG_RE = /(?:^|\s)(?:--body|-b)(?:=|\s+)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g;
 const ROUTE_BODY_FILE_RE = /(?:^|\s)(?:--body-file|-F)(?:=|\s+)(\S+)/g;
-// 레포 문서는 초고 쓰기(Write · Edit)가 판정보다 먼저 와서, 「판정 뒤 보낸다」를 다른 사람이 읽게 되는 push 시점에 본다(push-md, #1400).
-// 커밋은 보지 않는다. 같은 판정 뒤 문서 커밋을 나눠도 push 하나가 판정 하나를 쓴다.
-// 변경 기록은 커밋 메시지와 같은 장르라 범위 표 「다루지 않는다」를 따라 뺀다.
-const ROUTE_DOC_RE = /\.md$/i;
-const ROUTE_BLOCK_VALUES = new Set(['revise', 'hold']);
-const ROUTE_DENY_HEADER = '[ops-agent 전문가 경유 · 차단]';
-// pass 만으로는 통과하지 못한다. 판정본 해시 표식까지 남기게 하는 안내는 모든 거부에 붙는다 (#1402)
-const ROUTE_HASH_GUIDE = '전문가에게 올릴 본문 파일을 판정받고, 판정 첫 줄 뒤에 [tech-comm-body: sha256=<값>] 줄을 남기게 합니다. 값은 node ~/.claude/ops-agent/current/scripts/body-hash.mjs <본문 파일> 이 냅니다.';
-// 흔적 종류. 서브에이전트 자기 기록은 전문가 파일 직접 읽기(read)를 흔적으로 세지 않는다 (#1400)
-const TRACE_KINDS = ['via', 'agent', 'read', 'skill'];
-const SUBAGENT_TRACE_KINDS = ['via', 'agent', 'skill'];
-// 변경 기록의 이름은 둘로 나눈다. CHANGELOG 는 대소문자를 가리지 않고(changelog.md), CHANGES · HISTORY · NEWS ·
-// RELEASES · RELEASE_NOTES 는 대문자일 때만 본다(docs/history.md 같은 소문자 이름은 레포 문서다).
-// 접미는 언어 코드(.ko · .zh-Hant-TW) · 판 번호(-v2 · .1.2) · 보관(.old · -archive)만 받는다(changelog-guide.md 는 레포 문서다).
-// 변경 기록 디렉토리(changelog/ · changelogs/ · .changeset/) 아래 md 도 뺀다.
-const CHANGELOG_SUFFIX = String.raw`(?:\.[a-z]{2}(?:-[A-Za-z]{2,4}){0,2}|[-.]v?\d[\w.]*|[-.](?:old|archive))?\.md$`;
-const ROUTE_DOC_EXCLUDED = [
-  new RegExp(String.raw`(?:^|/)changelog` + CHANGELOG_SUFFIX, 'i'),
-  new RegExp(String.raw`(?:^|/)(?:CHANGES|HISTORY|NEWS|RELEASES|RELEASE[-_]NOTES)` + CHANGELOG_SUFFIX),
-  /(?:^|\/)(?:changelogs?|\.changeset)\//i,
-];
-const isChangelogDoc = path => ROUTE_DOC_EXCLUDED.some(re => re.test(path));
-// 흔적 후보 줄만 문자열로 고르고 JSON 으로 풀어 확인한다. 플로우 진입과 같은 방식이다 (#1116).
-// Write 는 판정본의 작성 주체를 가르려고 본다(메인 세션이 쓴 글의 해시, #1402).
-const EXPERT_CANDIDATE_RE_G = /experts\/tech-comm\.md|tech-comm-verdict|agentId|"skill":"(?:ops-agent:)?expert"|"subtype":"compact_boundary"|"name":"Write"/g;
-const EXPERT_FILE_SUFFIX = '/experts/tech-comm.md';
-const EXPERT_SKILL_RE = /^(?:ops-agent:)?expert$/;
-const EXPERT_VERDICT_RE = /^\[tech-comm-verdict: (pass|revise|hold)\]/;
-// 판정본 해시 표식 (#1402). 판정 표식 첫 줄 뒤 아무 줄에 하나 이상. 본문 여럿을 판정하면 본문마다 한 줄이다. 해시는 body-hash.mjs 의 정규화 해시다.
-const EXPERT_BODY_HASH_RE = /^\[tech-comm-body: sha256=([0-9a-f]{64})\]$/;
-// 메인 세션 Write 해시를 모으는 개수 상한. 캐시 파일에 남으므로 최근 것만 둔다.
-const MAIN_WRITE_LIMIT = 32;
-const AGENT_ID_TEXT_RE = /agentId: ([A-Za-z0-9_-]{1,128})/;
-// 완료 알림은 문자열이 알림으로 시작할 때만 본다(사용자가 붙여 넣은 글 중간의 알림 형식은 세지 않는다). 한 문자열에 알림이 여럿일 수 있다.
-const TASK_NOTE_START_RE = /^<task-notification>/;
-// 알림 하나는 여는 태그부터 닫는 태그(또는 다음 알림 · 끝)까지다. 그 안에서만 호출 번호와 결과를 찾는다(결과 없는 알림이 뒤 알림의 결과를 가져가지 않게).
-const TASK_NOTE_RE_G = /<task-notification>([\s\S]*?)(?:<\/task-notification>|(?=<task-notification>)|$)/g;
-const NOTE_ID_RE = /<tool-use-id>([^<]+)<\/tool-use-id>/;
-const NOTE_RESULT_RE = /<result>([\s\S]*?)<\/result>/;
-// 결과를 넘김(SubagentHandback)으로 받으면 결과 자리에는 안내만 있고, 보고는 이 틀로 따로 온다. 하네스가 보고의 줄마다 들여쓴다.
-// 한 내용에 넘김 틀이 여럿일 수 있다. 보고는 닫는 태그 · 다음 틀 · 끝 중 먼저 오는 자리까지다.
-// 넘김 틀 하나는 여는 태그부터 닫는 태그(또는 다음 틀 · 끝)까지다. 보고는 그 안의 「The report follows:」 뒤다(보고 없는 틀이 뒤 틀의 보고를 가져가지 않게).
-const HANDBACK_RE_G = /<agent-message from="([A-Za-z0-9_-]{1,128})">([\s\S]*?)(?:<\/agent-message>|(?=<agent-message from=)|$)/g;
-const HANDBACK_REPORT_RE = /The report follows:\n([\s\S]*)/;
-// 공유 표면 쓰기를 기록할 호출 입력. 가드를 모두 통과한 뒤 respondContinue 가 판정한다.
-let routeInput = null;
+const SURFACE_DENY_HEADER = '[ops-agent 금지 표현 · 차단]';
+// 금지 표현을 대조할 호출 입력. 가드를 모두 통과한 뒤 respondContinue 가 대조한다.
+let surfaceInput = null;
 const FLOW_START_DENY = '[ops-agent 플로우 진입 · 차단] 이 세션은 플로우 가이드를 읽지 않고(또는 압축 뒤 다시 읽지 않고) 이슈를 시작합니다 (#1348).\n'
   + '시작 어댑터만 부르면 착수 읽기(상위 · 형제)와 착수 검증(처방 · 원인 근거 판정)이 빠집니다. 먼저 읽고 「/issue start」 순서대로 시작합니다:\n'
   + '  ~/.claude/ops-agent/current/skills/flow/guides/issue.md\n'
@@ -365,8 +316,6 @@ const DIFF_SCAN_LIMIT = 256 * 1024;
 // `git log --grep commit` 같은 조회 명령을 오인하지 않는다.
 const GIT_GLOBAL_OPT = String.raw`(?:-[cC]\s+\S+|--(?:git-dir|work-tree|namespace|exec-path)(?:=\S+|\s+\S+)|--no-pager|--no-replace-objects|--bare|--literal-pathspecs|-p|--paginate)`;
 const GIT_COMMIT_RE = new RegExp(String.raw`\bgit\s+(?:${GIT_GLOBAL_OPT}\s+)*commit\b`);
-// push 가 든 명령인가(전문가 경유 push-md). 걸리면 셸 해석(push-scope.mjs)으로 push 인자를 읽는다.
-const ROUTE_PUSH_RE = new RegExp(String.raw`\bgit\s+(?:${GIT_GLOBAL_OPT}\s+)*push\b`);
 const VALUE_FLAGS = new Set([
   '-n', '--namespace', '--context', '--cluster', '--user', '--kubeconfig',
   '-o', '--output', '-l', '--selector', '--field-selector', '-f', '--filename',
@@ -580,14 +529,13 @@ function transcriptTail(transcriptPath) {
   }
 }
 
-// 전문가 경유 지표: 입력만 잡아 두고 판정 · 기록은 통과할 때 한다. 가드 예산을 대화 기록 읽기에 먼저 쓰지 않는다.
-// 지표는 가드가 아니라 대외비 가드를 끈 세션에서도 기록한다. 끄는 것은 경유 지표 비활성 변수 하나다.
+// 금지 표현 가드: 입력만 잡아 두고 대조는 통과할 때 한다. 대외비 가드를 끈 세션에서도 돈다.
 try {
   const hookInput = JSON.parse(input);
-  // 긴급 갈래(emergency)가 열려 있으면 경유 기록과 차단을 모두 건너뛴다 (#1471). 사람만 연다. 대외비 · 한시 권한 가드는 그대로다.
-  if (!EXPERT_ROUTE_DISABLE && !emergencyOpen(hookInput.session_id)
-    && /^(?:Bash|mcp__.+)$/.test(hookInput.tool_name || '')) routeInput = hookInput;
-} catch { /* 입력을 읽지 못하면 기록할 호출이 없다 */ }
+  // 긴급 갈래(emergency)가 열려 있으면 건너뛴다 (#1471). 사람만 연다.
+  if (!FORBIDDEN_WORDS_DISABLE && !emergencyOpen(hookInput.session_id)
+    && /^(?:Bash|mcp__.+)$/.test(hookInput.tool_name || '')) surfaceInput = hookInput;
+} catch { /* 입력을 읽지 못하면 대조할 호출이 없다 */ }
 
 if (!DISABLE) {
   try {
@@ -765,7 +713,7 @@ if (!DISABLE) {
         if (lintHits.length) {
           const msg = `[ops-agent 글 판정 가드 · 차단] 보낼 본문이 문서 규칙에 걸립니다:\n`
             + lintHits.map(h => `  - (${h.source}) ${h.line}행 [${h.rule}] ${h.message}`).join('\n') + '\n\n'
-            + `해결: 머리말이 필요하면 소제목 줄로 올리고 그 아래 불릿은 내용만 씁니다 (readability L9). 물결표는 역슬래시로 이스케이프합니다 (punctuation PN8). 정정은 취소선 없이 본문을 그 자리에서 고칩니다 (punctuation PN9).\n`
+            + `해결: 불릿과 이슈 제목은 명사형 · 종결 생략으로 닫습니다 (readability L7 · issue ISS2). 머리말이 필요하면 소제목 줄로 올리고 그 아래 불릿은 내용만 씁니다 (readability L9). 물결표는 역슬래시로 이스케이프합니다 (punctuation PN8). 정정은 취소선 없이 본문을 그 자리에서 고칩니다 (punctuation PN9).\n`
             + `고치는 김에 받는 사람의 판단 재료를 봅니다 (tech-comm TC5 · TC6): 무엇이 대상인지 이 글만으로 알 수 있는가, 「영향 없음」 · 「문제없음」에 근거를 함께 적었는가.\n`
             + `범위: gh issue create · edit · comment 와 gh pr create · edit · comment · review 의 본문만 봅니다. 이슈 생성 어댑터는 스스로 같은 판정을 합니다.\n`
             + `비활성: 사람이 세션 환경에서 OPS_AGENT_BODY_LINT_DISABLE=1 (형식이 키를 정한 정의 목록이 걸릴 때만. 명령 앞 대입은 차단)`;
@@ -1065,7 +1013,7 @@ respondContinue();
 // 세션 컨텍스트는 SessionStart 훅이 1회 주입한다 (scripts/session-start.mjs).
 // 이 훅은 가드 판정만 담당한다. 통과 시 추가 컨텍스트는 도구 경계 조치 한 줄(passNotice)뿐이다.
 function respondContinue() {
-  const routeDeny = recordExpertRoute();
+  const routeDeny = checkForbiddenWords();
   if (routeDeny) {
     const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: routeDeny } };
     if (truncationNotice) out.systemMessage = truncationNotice;
@@ -1483,7 +1431,7 @@ function resolveCommandCwd(command, fallbackCwd, relativeToCwd = false) {
   if (/[$`*?]/.test(raw)) {
     return { cwd: fallbackCwd, ok: false, source, reason: `${source} 인자에 미확장 셸 표현: ${raw}` };
   }
-  // relativeToCwd: 상대 경로를 명령의 작업 디렉토리 기준으로 푼다. 전문가 경유 지표만 쓴다
+  // relativeToCwd: 상대 경로를 명령의 작업 디렉토리 기준으로 푼다. 금지 표현 가드만 쓴다
   const path = relativeToCwd ? resolvePath(fallbackCwd || process.cwd(), expandHome(raw)) : expandHome(raw);
   if (!existsSync(path)) {
     return { cwd: fallbackCwd, ok: false, source, reason: `${source} 경로 없음: ${path}` };
@@ -1654,7 +1602,7 @@ function ghApiCreatesIssue(segment) {
 }
 
 // gh api 세그먼트의 경로(쿼리스트링 · 끝 슬래시 제외)와 실제 메서드. gh api 가 아니면 null.
-// 이슈 생성 가드와 전문가 경유 지표(댓글 · 리뷰 쓰기)가 같은 판정을 쓴다.
+// 이슈 생성 가드와 금지 표현 가드(댓글 · 리뷰 쓰기)가 같은 판정을 쓴다.
 function parseGhApi(segment) {
   const tokens = segment.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) || [];
   const apiIdx = tokens.findIndex(t => /^(?:\S*\/)?gh$/.test(t));
@@ -1791,6 +1739,21 @@ function runHanIntrusionGuard(command) {
 // 카운터를 부르지 못하면(파이썬 없음 · 시간 초과) 판정하지 못한 사실을 알리고 통과시킨다. 미검사를 통과로 숨기지 않는다.
 function runBodyLintGuard(command) {
   if (!BODY_WRITE_RE.test(command)) return [];
+  const hits = [];
+  // 히어닥 본문은 명령이 아니라 입력 글이다. 그 안의 예문을 제목으로 읽지 않게 빈칸으로 바꾼 명령에서 찾는다
+  const scan = blankHeredocBodies(command);
+  if (ISSUE_TITLE_WRITE_RE.test(scan) && existsSync(BODY_LINT_COUNTER)) {
+    const titles = [];
+    extractOption(scan, 'title', titles);
+    extractShortOption(scan, 't', titles);
+    for (const t of titles) {
+      try {
+        execFileSync('python3', [BODY_LINT_COUNTER, '--title', t.value], { encoding: 'utf8', timeout: budgeted(800), stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch (e) {
+        if (e.status === 1) hits.push({ source: 'title', line: 1, rule: 'ISS2', message: '이슈 제목이 서술어(「~다」)로 끝난다. 개조식으로 닫는다' });
+      }
+    }
+  }
   const texts = [];
   extractOption(command, 'body', texts);
   extractShortOption(command, 'b', texts);
@@ -1799,9 +1762,8 @@ function runBodyLintGuard(command) {
   if (STDIN_BODY_RE.test(command)) {
     for (const m of command.matchAll(HEREDOC_RE)) texts.push({ source: 'heredoc', value: m[3] });
   }
-  if (!texts.length || !existsSync(BODY_LINT_COUNTER)) return [];
+  if (!texts.length || !existsSync(BODY_LINT_COUNTER)) return hits;
   const dir = mkdtempSync(join(tmpdir(), 'ops-body-lint-'));
-  const hits = [];
   try {
     texts.forEach((t, i) => {
       const file = join(dir, `body-${i}.md`);
@@ -1989,7 +1951,7 @@ function needsAccessEmergency(command, cwd) {
   } catch { return false; }
 }
 
-// 긴급 모드 갈래 (#1471). all 에 포함되지 않는다: 머지 · 강제 푸시를 열려고 all 을 연 세션이 전문가 판정까지 건너뛰면
+// 긴급 모드 갈래 (#1471). all 에 포함되지 않는다: 머지 · 강제 푸시를 열려고 all 을 연 세션이 금지 표현 대조까지 건너뛰면
 // 사람이 의도하지 않은 범위가 열린다. 환경변수 전체 허용(OPS_AGENT_ACTION_GATE_ALLOW)도 이 갈래를 열지 않는다.
 // 상수로 두지 않는다: 이 함수는 파일 앞쪽의 최상위 코드가 부르므로, 뒤에 선언한 const 는 그 시점에 아직 초기화 전이다.
 function emergencyOpen(sessionId) {
@@ -2306,7 +2268,7 @@ function isGuideReadLine(line) {
     || (b.name === 'Skill' && typeof b.input.skill === 'string' && FLOW_SKILL_RE.test(b.input.skill))));
 }
 
-// 대화 기록 이어 읽기. 세션마다 읽은 위치를 캐시에 두고 그 뒤만 줄 경계까지 읽는다. 플로우 진입 · 전문가 경유가 함께 쓴다.
+// 대화 기록 이어 읽기. 세션마다 읽은 위치를 캐시에 두고 그 뒤만 줄 경계까지 읽는다. 플로우 진입이 쓴다.
 // fresh 는 첫 상태를 만드는 함수다(중첩 객체를 호출마다 새로 만든다). visit(text, 청크 시작 바이트, state) 가 상태를 고친다.
 // 예산이 모자라면 멈추고 complete false 를 돌려준다. 읽은 데까지는 캐시에 남아 다음 호출이 이어 읽는다.
 function scanTranscriptIncremental(cacheFile, transcriptPath, fresh, visit) {
@@ -2357,187 +2319,26 @@ function flowGuideLoaded(sessionId, transcriptPath) {
   return complete ? 'missed' : 'unknown';
 }
 
-// ─── 전문가 경유 (#1154 · #1400, ADR-0043 결정 2) ───
-// 공유 표면 쓰기가 다른 가드를 통과하면 그 세션의 기술 커뮤니케이션 전문가 판정 흔적을 찾아 한 줄 남기고, 누락이면 막는다.
-// 경유는 전문가 파일을 가리키는 에이전트 호출의 결과 첫 줄이 pass 표식일 때뿐이다. 결과는 세 길로 온다:
-// 도구 결과(동기 호출) · 완료 알림의 result(백그라운드 호출) · 넘김 틀(SubagentHandback, 결과 자리에는 안내만 남는다).
-// 메인 텍스트의 표식은 메인이 스스로 쓴 것이라 세지 않는다. 전문가 파일을 메인 세션이 직접 읽은 것은 인라인이고 누락과 같이 막는다.
-// 막는 것: 누락 · 인라인 · 마지막 판정 revise · hold. 기록만 하는 것: 대화 기록 없음 · 예산 부족 · 전문가 스킬만 부름 · 범위를 모르는 push.
-// 막을 때 돌려주는 거부 사유. 막지 않으면 빈 문자열.
-function recordExpertRoute() {
-  if (!routeInput) return '';
-  const hookInput = routeInput;
-  routeInput = null;
-  // 대화 기록 경로가 없는 호출(자체 점검 · 수동 실행)은 세지 않는다. 실제 하네스 입력에는 늘 있다 (플로우 진입과 같다)
-  if (!hookInput.transcript_path) return '';
+// ─── 금지 표현 (#1442 · #1534) ───
+// 공유 표면 쓰기의 본문을 금지 표현 사전과 대조한다. 걸리면 거부 사유를, 아니면 빈 문자열을 돌려준다.
+// 본문을 글자로 구할 수 없는 표면(셸이 풀어야 아는 본문 · 읽지 못한 파일)은 대조하지 않는다.
+function checkForbiddenWords() {
+  if (!surfaceInput) return '';
+  const hookInput = surfaceInput;
+  surfaceInput = null;
   try {
-    // 한 호출에 표면이 여럿이면 표면마다 한 줄이다. 판정 · 소비는 명령 순서대로 해서, 앞 표면이 소비한 흔적은 뒤 표면에서 stale 이다.
     const surfaces = detectRouteSurfaces(hookInput);
-    if (!surfaces.length) return '';
-    // 금지 표현 사전 대조 (#1442). 판정과 상관없이 결정적으로 막는다. 막힌 쓰기는 판정 흔적을 소비하지 않는다
     const forbidden = surfaces.flatMap(f => (Array.isArray(f.bodies) ? f.bodies : []).flatMap(b => findForbidden(b)));
-    if (forbidden.length) {
-      for (const found of surfaces) appendRouteLine(hookInput, found, { verdict: 'forbidden', reason: 'forbidden-words' }, true);
-      return `${ROUTE_DENY_HEADER} 공유 표면 쓰기(${surfaces[0].surface})의 본문에 금지 표현이 있습니다 (config/style-rules/forbidden-words.json):\n`
-        + `${formatForbidden(forbidden)}\n`
-        + '본문을 고친 뒤 고친 본문으로 판정받고 다시 씁니다. 판정은 소비되지 않았습니다.\n'
-        + '비활성: 사람이 세션 환경에서 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (명령 앞 대입은 차단)';
-    }
-    const lines = [];
-    const before = new Map();
-    const after = new Map();
-    for (const found of surfaces) {
-      let judged = matchJudgedBody(found, judgeExpertRoute(hookInput));
-      // 체크 칸만 다른 본문 (#1443). 이 세션에서 통과한 본문과 체크 칸 상태만 다르면 판정 없이 통과하고 흔적을 소비하지 않는다
-      const checkboxOnly = routeBlocks(found, judged) && passedCheckboxOnly(found, judged);
-      if (checkboxOnly) judged = { ...judged, verdict: 'via', reason: 'checkbox-only', bodyMatch: 'checkbox-only' };
-      lines.push({ found, judged });
-      // 범위를 모르는 push 는 표면인지 모르므로 흔적을 소비하지 않는다
-      if (found.rangeUnknown || checkboxOnly) continue;
-      for (const c of judged.consume || []) {
-        try {
-          const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
-          if (!before.has(c.cacheFile)) before.set(c.cacheFile, st.lastWrite);
-          st.lastWrite = c.offset;
-          after.set(c.cacheFile, c.offset);
-          writeFileSync(c.cacheFile, JSON.stringify(st));
-        } catch { /* 캐시가 없으면 다음 쓰기가 이 흔적을 다시 본다 */ }
-      }
-    }
-    const blocking = lines.find(l => routeBlocks(l.found, l.judged));
-    // 한 호출은 한꺼번에 막힌다. 막힌 호출의 쓰기는 하나도 나가지 않으므로 앞 표면의 소비도 되돌린다
-    if (blocking) {
-      for (const [cacheFile, lastWrite] of before) {
-        try {
-          const st = JSON.parse(readFileSync(cacheFile, 'utf8'));
-          st.lastWrite = lastWrite;
-          writeFileSync(cacheFile, JSON.stringify(st));
-        } catch { /* 되돌리지 못하면 다음 쓰기가 누락으로 막혀 판정을 다시 받는다 */ }
-      }
-    }
-    // 소비 전 위치를 호출 ID 로 남긴다 (#1447). 명령이 실패로 끝나면 PostToolUseFailure 훅이 이 기록으로 소비를 원래대로 돌린다
-    if (!blocking && before.size) rememberConsumption(hookInput.tool_use_id, before, after);
-    if (!blocking) for (const l of lines) rememberPassedBodies(l.found, l.judged);
-    for (const l of lines) appendRouteLine(hookInput, l.found, l.judged, !!blocking);
-    return blocking ? routeDenyMessage(blocking.found, blocking.judged, surfaces.length) : '';
-  } catch { return ''; /* 판정 실패가 쓰기를 막지 않는다 */ }
-}
-
-// 소비 기록 (#1447). 호출 ID 마다 [흔적 캐시, 소비 전 위치, 소비 뒤 위치] 를 남긴다. 실패 훅(post-tool-use-failure.mjs)이
-// 읽고 지운다. 성공한 호출의 기록은 실패 훅이 오지 않아 남으므로, 하루 지난 기록은 여기서 지운다
-function rememberConsumption(toolUseId, before, after) {
-  if (!toolUseId || !/^[\w-]+$/.test(toolUseId)) return;
-  try {
-    const dir = join(expertRouteBase(), '.cache', 'expert-route', 'pending');
-    mkdirSync(dir, { recursive: true });
-    const cutoff = Date.now() - 24 * 3600 * 1000;
-    for (const f of readdirSync(dir)) {
-      try { if (statSync(join(dir, f)).mtimeMs < cutoff) unlinkSync(join(dir, f)); } catch { /* 다른 호출이 지웠다 */ }
-    }
-    const entries = [...before].map(([cacheFile, lastWrite]) => [cacheFile, lastWrite, after.get(cacheFile)]);
-    writeFileSync(join(dir, `${toolUseId}.json`), JSON.stringify(entries));
-  } catch { /* 남기지 못하면 실패한 쓰기 뒤 판정을 다시 받는다 (지금까지와 같다) */ }
-}
-
-// 통과한 본문 (#1443). 흔적 캐시(세션 · 서브에이전트마다)의 passedBodies 에 [체크 칸 중립 해시, 마지막으로 쓴 본문 해시] 를
-// 최근 50개 둔다. 면제는 중립 해시가 같고 본문 해시가 마지막으로 쓴 것과 다를 때, 곧 체크 칸만 바뀌었을 때다.
-// 같은 본문을 다시 쓰는 것은 체크 칸 변경이 아니라 판정 재사용이라 면제하지 않는다(직전 쓰기 소비 규칙 그대로).
-// 상단 실행 중에 불리므로 상수를 함수 밖 const 로 두지 않는다(TDZ)
-function routeBodyPairs(found) {
-  return Array.isArray(found.bodies) && found.bodies.length ? found.bodies.map(b => [checkboxNeutralHash(b), bodyHash(b)]) : null;
-}
-
-function passedCheckboxOnly(found, judged) {
-  const pairs = routeBodyPairs(found);
-  if (!pairs || found.rangeUnknown) return false;
-  const last = new Map();
-  for (const c of judged.consume || []) {
-    try { for (const [n, h] of JSON.parse(readFileSync(c.cacheFile, 'utf8')).passedBodies || []) last.set(n, h); } catch { /* 캐시 없음 */ }
-  }
-  return pairs.every(([n, h]) => last.has(n) && last.get(n) !== h);
-}
-
-function rememberPassedBodies(found, judged) {
-  if (judged.bodyMatch !== 'match' && judged.bodyMatch !== 'checkbox-only') return;
-  const pairs = routeBodyPairs(found);
-  if (!pairs) return;
-  const neutral = pairs.map(([n]) => n);
-  for (const c of judged.consume || []) {
-    try {
-      const st = JSON.parse(readFileSync(c.cacheFile, 'utf8'));
-      st.passedBodies = [...(st.passedBodies || []).filter(([n]) => !neutral.includes(n)), ...pairs].slice(-50);
-      writeFileSync(c.cacheFile, JSON.stringify(st));
-    } catch { /* 남기지 못하면 다음 체크 변경이 판정을 다시 받는다 */ }
-  }
-}
-
-// 막는가. 판정 불가(대화 기록 없음 · 예산 · 전문가 스킬만)는 막지 않는다. 인라인만 판정 불가 가운데 막는다(ADR-0043 열린 질문 첫 항목의 결정).
-function routeBlocks(found, judged) {
-  if (!EXPERT_ROUTE_BLOCK) return false;
-  if (found.rangeUnknown) return false;
-  if (judged.verdict === 'missed') return true;
-  return judged.verdict === 'unknown' && judged.reason === 'inline';
-}
-
-function routeDenyReason(judged) {
-  if (judged.verdictValue && ROUTE_BLOCK_VALUES.has(judged.verdictValue)) {
-    return judged.verdictValue === 'revise' ? '마지막 판정이 수정 필요(revise)입니다' : '마지막 판정이 보류(hold)입니다';
-  }
-  if (judged.reason === 'body-mismatch') return '올리는 본문이 판정받은 본문과 다릅니다. 고친 본문을 다시 판정받으세요';
-  if (judged.reason === 'no-body-hash') return '판정 결과에 판정본 해시 표식이 없습니다';
-  if (judged.reason === 'inline') return '메인 세션이 전문가 파일을 직접 읽었을 뿐 판정 결과가 없습니다';
-  if (judged.stale) return '마지막 판정은 직전 쓰기가 이미 썼습니다';
-  if (judged.trace === 'agent') return '전문가 호출이 판정 표식 없이 끝났습니다';
-  return '판정 흔적이 없습니다';
-}
-
-function routeDenyMessage(found, judged, count) {
-  const bodyReason = judged.reason === 'body-mismatch' || judged.reason === 'no-body-hash';
-  return (bodyReason
-    ? `${ROUTE_DENY_HEADER} 공유 표면 쓰기(${found.surface})의 본문이 기술 커뮤니케이션 전문가가 pass 로 판정한 본문과 다릅니다: ${routeDenyReason(judged)}\n`
-      + `${ROUTE_HASH_GUIDE}\n`
-    : `${ROUTE_DENY_HEADER} 공유 표면 쓰기(${found.surface})에 기술 커뮤니케이션 전문가의 pass 판정이 없습니다: ${routeDenyReason(judged)} (ADR-0043 결정 2).\n`
-      + `기술 커뮤니케이션 전문가(~/.claude/ops-agent/current/experts/tech-comm.md)를 서브에이전트로 불러 이 글을 판정받고, 반환 첫 줄이 [tech-comm-verdict: pass] 이면 다시 씁니다. ${ROUTE_HASH_GUIDE}\n`)
-    + (count > 1 ? '판정 하나는 쓰기 하나가 씁니다. 한 호출에 쓰기가 여럿이면 쓰기마다 판정받고 나눠 실행합니다.\n' : '')
-    + '비활성: 사람이 세션 환경에서 OPS_AGENT_EXPERT_ROUTE_DISABLE=1 (명령 앞 대입은 차단)';
-}
-
-// 경유 기록의 기록 · 캐시 자리. 판별 도구(expert-route-probe.mjs)는 실제 HOME 그대로 훅을 실행하고 이 자리만 임시 디렉토리로 돌린다.
-// HOME 을 바꾸면 명령 · git 설정의 `~` 와 includeIf 조건이 다른 곳으로 풀려 실제 세션과 답이 달라진다.
-// 상단 실행 중에 불리므로 const 가 아니라 함수 선언이다(TDZ).
-function expertRouteBase() { return process.env.OPS_AGENT_EXPERT_ROUTE_DIR || join(homedir(), '.claude', 'ops-agent'); }
-
-function appendRouteLine(hookInput, found, judged, blocked) {
-  try {
-    const now = new Date();
-    const dir = join(expertRouteBase(), 'metrics');
-    mkdirSync(dir, { recursive: true });
-    const cwd = hookInput.cwd || process.cwd();
-    appendFileSync(join(dir, `expert-route-${now.toISOString().slice(0, 7)}.jsonl`), JSON.stringify({
-      ts: now.toISOString(),
-      session: hookInput.session_id || '',
-      ...(hookInput.agent_id ? { agent: hookInput.agent_id } : {}),
-      surface: found.surface,
-      tool: hookInput.tool_name,
-      repo: basename(hookInput.tool_name === 'Bash' ? resolveCommandCwd(String((hookInput.tool_input || {}).command || ''), cwd, true).cwd : cwd),
-      bodyLines: found.bodyLines,
-      ...(found.rangeUnknown ? { range: 'unknown' } : {}),
-      verdict: judged.verdict,
-      trace: judged.trace,
-      scope: judged.scope,
-      stale: judged.stale,
-      afterCompact: judged.afterCompact,
-      blocked,
-      ...(judged.reason ? { reason: judged.reason } : {}),
-      ...(judged.verdictValue ? { verdictValue: judged.verdictValue } : {}),
-      bodyMatch: judged.bodyMatch || 'n/a',
-      ...(judged.author ? { author: judged.author } : {}),
-    }) + '\n');
-  } catch { /* 기록 실패가 판정을 바꾸지 않는다 */ }
+    if (!forbidden.length) return '';
+    return `${SURFACE_DENY_HEADER} 공유 표면 쓰기(${surfaces[0].surface})의 본문에 금지 표현이 있습니다 (config/style-rules/forbidden-words.json):\n`
+      + `${formatForbidden(forbidden)}\n`
+      + '본문을 고친 뒤 다시 씁니다.\n'
+      + '비활성: 사람이 세션 환경에서 OPS_AGENT_FORBIDDEN_WORDS_DISABLE=1 (명령 앞 대입은 차단)';
+  } catch { return ''; /* 대조 실패가 쓰기를 막지 않는다 */ }
 }
 
 // 표면 오버레이: { "surfaces": [ { "name", "tool"(도구 이름 정규식), "pattern"(Bash 는 명령, 그 밖은 입력 JSON 대상 정규식), "body"?(본문 입력 필드),
-//   "bodyFile"?(Bash 표면의 본문 파일 옵션 이름, 예 "body-file". 그 파일이 판정본 대조의 본문이다, #1402) } ] }
+//   "bodyFile"?(Bash 표면의 본문 파일 옵션 이름, 예 "body-file". 그 파일이 대조할 본문이다) } ] }
 // 파일이 없으면 내장 표면만 본다. 깨졌으면 알림 한 줄을 남기고 내장 표면만 본다.
 function loadRouteSurfaces() {
   const file = ROUTE_OVERLAY_FILE();
@@ -2556,17 +2357,12 @@ function loadRouteSurfaces() {
       };
     });
   } catch (e) {
-    truncationNotice += `[ops-agent 전문가 경유 지표] 표면 오버레이를 읽지 못해 내장 표면만 판별합니다 (${file}): ${(e && e.message) || e}\n`;
+    truncationNotice += `[ops-agent 금지 표현] 표면 오버레이를 읽지 못해 내장 표면만 판별합니다 (${file}): ${(e && e.message) || e}\n`;
     return [];
   }
 }
 
-// 함수 선언으로 둔다. 기록은 모듈 끝의 respondContinue 에서 돌아 const 로 두면 초기화 전 접근이 된다.
-function countLines(text) {
-  return String(text).replace(/\n+$/, '').split('\n').length;
-}
-
-// 호출이 쓰는 공유 표면 목록(명령 순서). 본문 줄 수는 그 세그먼트의 본문 인자에서 센다.
+// 호출이 쓰는 공유 표면 목록(명령 순서)과 표면마다 대조할 본문.
 function detectRouteSurfaces(hookInput) {
   const tool = hookInput.tool_name || '';
   const toolInput = hookInput.tool_input || {};
@@ -2583,36 +2379,15 @@ function detectRouteSurfaces(hookInput) {
       if (at >= 0) cursor = at + seg.length;
       const apiSurface = ROUTE_GH_API_RE.test(seg) ? ghApiRouteSurface(seg, resolveCommandCwd(command, hookInput.cwd || process.cwd(), true).cwd) : null;
       if (apiSurface) {
-        const texts = ghApiBodyTexts(seg);
-        found.push({ pos, surface: apiSurface, bodyLines: texts.length ? Math.max(...texts.map(t => countLines(t))) : null, bodies: ghApiRouteBodies(seg, routeSegmentCwd(scan, pos, hookInput.cwd)) });
+        found.push({ pos, surface: apiSurface, bodies: ghApiRouteBodies(seg, routeSegmentCwd(scan, pos, hookInput.cwd)) });
         continue;
       }
       for (const [name, re, needsBody] of ROUTE_BUILTIN) {
         if (!re.test(seg) || (needsBody && !ROUTE_BODY_FLAG_RE.test(seg))) continue;
         if (ROUTE_HELP_SURFACES.has(name) && ROUTE_HELP_RE.test(maskShellLiterals(seg))) break;
-        const texts = [];
-        extractOption(seg, 'body', texts);
-        extractShortOption(seg, 'b', texts);
-        extractFileOption(seg, 'body-file', texts);
-        extractShortFileOption(seg, 'F', texts);
-        // 히어닥 본문은 세그먼트 밖(다음 줄들)에 있다
-        if (STDIN_BODY_RE.test(seg)) for (const m of command.matchAll(HEREDOC_RE)) texts.push({ value: m[3] });
-        found.push({ pos, surface: name, bodyLines: texts.length ? Math.max(...texts.map(t => countLines(t.value))) : null, bodies: ghRouteBodies(seg, command, routeSegmentCwd(scan, pos, hookInput.cwd)) });
+        found.push({ pos, surface: name, bodies: ghRouteBodies(seg, command, routeSegmentCwd(scan, pos, hookInput.cwd)) });
         break;
       }
-    }
-    if (ROUTE_PUSH_RE.test(command)) {
-      const cwd = resolveCommandCwd(command, hookInput.cwd || process.cwd(), true);
-      // why: 셸 변수 cd 처럼 위치를 못 구하면 훅이 받은 작업 위치로 보고 센다 (#1186)
-      const base = cwd.ok ? cwd.cwd : (hookInput.cwd || process.cwd());
-      const pushes = analyzePushes(command);
-      // 셸로 읽지 못하면 무엇을 미는지 모른다. 범위를 모르는 push 하나로 기록만 한다
-      for (const p of pushes === null ? [{ start: Infinity, uncertain: true }] : pushes) {
-        const doc = pushDocLines(p, base);
-        if (doc.unknown) found.push({ pos: p.start, surface: 'push-md', bodyLines: null, rangeUnknown: true });
-        else if (doc.lines !== null) found.push({ pos: p.start, surface: 'push-md', bodyLines: doc.lines });
-      }
-      found.sort((a, b) => a.pos - b.pos);
     }
     for (const f of found) delete f.pos;
     // 내장 표면이어도 오버레이가 깨졌으면 알린다. 깨진 채로 두면 오버레이 표면이 신호 없이 빠진다
@@ -2620,30 +2395,30 @@ function detectRouteSurfaces(hookInput) {
     if (found.length) return found;
     const hit = overlay.find(s => s.tool.test(tool) && s.pattern.test(command));
     if (!hit) return [];
-    if (!hit.bodyFile) return [{ surface: hit.name, bodyLines: null }];
-    // 오버레이가 본문 파일 옵션을 선언하면 그 파일이 본문이다 (#1402). 읽지 못하면 대조하지 않는다
+    if (!hit.bodyFile) return [{ surface: hit.name, bodies: null }];
+    // 오버레이가 본문 파일 옵션을 선언하면 그 파일이 본문이다. 읽지 못하면 대조하지 않는다
     const texts = [];
     const re = new RegExp(`--${hit.bodyFile}(?:=(\\S+)|\\s+(\\S+))`, 'g');
     for (const m of command.matchAll(re)) {
       const text = readRouteFile(m[1] || m[2] || '', routeSegmentCwd(command, m.index, hookInput.cwd));
-      if (text === null) return [{ surface: hit.name, bodyLines: null, bodies: null }];
+      if (text === null) return [{ surface: hit.name, bodies: null }];
       texts.push(text);
     }
-    return [{ surface: hit.name, bodyLines: texts.length ? Math.max(...texts.map(t => countLines(t))) : null, bodies: texts.length ? texts : null }];
+    return [{ surface: hit.name, bodies: texts.length ? texts : null }];
   }
   const target = JSON.stringify(toolInput);
   const hit = loadRouteSurfaces().find(s => s.tool.test(tool) && s.pattern.test(target));
   if (!hit) return [];
   const body = hit.body && typeof toolInput[hit.body] === 'string' ? toolInput[hit.body] : null;
-  return [{ surface: hit.name, bodyLines: body === null ? null : countLines(body), bodies: body === null ? null : [body] }];
+  return [{ surface: hit.name, bodies: body === null ? null : [body] }];
 }
 
-// ─── 판정본 대조의 본문 (#1402) ───
+// ─── 금지 표현 대조의 본문 ───
 // 올리는 본문을 글자 그대로 얻을 수 있을 때만 배열을 돌려준다. 셸이 풀어야 아는 본문(변수 · 명령 치환), 읽지 못한 파일,
-// 표준 입력이 히어닥이 아닌 경우는 null 이다. null 과 빈 배열은 대조하지 않는다(흔적 기준만 본다).
+// 표준 입력이 히어닥이 아닌 경우는 null 이다. null 과 빈 배열은 대조하지 않는다.
 
 // 명령 글자 위치 at 시점의 작업 위치. 그 앞의 cd 가 하나면 그 경로(상대면 훅 작업 위치 기준), 없으면 훅 작업 위치다.
-// cd 가 여럿이거나 경로를 정하지 못하면(셸 변수 · 없는 경로) null 이다. 판정본 대조는 null 이면 본문 파일을 읽지 않는다.
+// cd 가 여럿이거나 경로를 정하지 못하면(셸 변수 · 없는 경로) null 이다. null 이면 본문 파일을 읽지 않는다.
 function routeSegmentCwd(command, at, hookCwd) {
   const prefix = command.slice(0, Math.max(0, at));
   const fallback = hookCwd || process.cwd();
@@ -2743,84 +2518,6 @@ function blankHeredocBodies(command) {
   });
 }
 
-// push 가 미는 커밋들의 범위 안 md 추가 · 변경 줄 합 (#1400). 파일 경로는 돌려주지 않는다.
-// { lines } 범위 안 md 가 있으면 줄 합, 없으면 lines null(표면 아님). 미는 범위를 구하지 못하면 { unknown: true }.
-// 범위는 refspec 마다 「원격 추적 브랜치...미는 커밋」이다. 원격 추적 브랜치가 없으면(새 브랜치) 원격 어느 브랜치에도 없는 커밋만 본다 (#1439).
-// 원격 기본 브랜치 대비로 세면 기본 브랜치와 베이스가 다른 정상 흐름(릴리즈 → hotfix)에서 베이스에 이미 있는 커밋까지 센다.
-// 미는 커밋이 없는 push(--dry-run · --help · --delete · 지우기 refspec)는 표면이 아니다.
-function pushDocLines(push, baseCwd) {
-  if (push.noop) return { lines: null };
-  if (push.uncertain || push.many) return { unknown: true };
-  let cwd = baseCwd;
-  for (const d of push.dirs || []) cwd = resolvePath(cwd, expandHome(d));
-  const git = args => {
-    try {
-      return execFileSync('git', args, {
-        cwd, encoding: 'utf8', timeout: budgeted(800), maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-    } catch { return null; }
-  };
-  const verify = ref => git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  const current = git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  const remote = push.remote ?? ((current && git(['config', '--get', `branch.${current}.remote`])) || 'origin');
-  // 원격 자리가 이름이 아니라 주소 · 경로면 원격 추적 브랜치를 이름으로 찾지 못한다
-  const remoteName = /^[\w.-]+$/.test(remote) && git(['config', '--get', `remote.${remote}.url`]) !== null ? remote : null;
-  if (!remoteName) return { unknown: true };
-  const specs = push.refspecs && push.refspecs.length ? push.refspecs : [{ src: 'HEAD', dst: 'HEAD' }];
-  const ranges = [];
-  for (const spec of specs) {
-    const head = verify(spec.src);
-    if (!head) return { unknown: true };
-    const dst = spec.dst === 'HEAD' ? current : spec.dst.replace(/^refs\/heads\//, '');
-    let base = dst && verify(`refs/remotes/${remoteName}/${dst}`) ? `refs/remotes/${remoteName}/${dst}` : null;
-    if (base) { ranges.push(`${base}...${head}`); continue; }
-    // 새 브랜치: 원격 추적 브랜치 어디에도 없는 커밋이 미는 커밋이다. 원격 추적 브랜치가 하나도 없으면 범위를 모른다
-    if (!git(['for-each-ref', '--count=1', '--format=%(refname)', `refs/remotes/${remoteName}/`])) return { unknown: true };
-    const fresh = git(['rev-list', '--reverse', '--topo-order', head, '--not', `--remotes=${remoteName}`]);
-    if (fresh === null) return { unknown: true };
-    if (!fresh) continue; // 원격에 이미 있는 커밋만 미는 push 는 표면이 아니다
-    const first = fresh.split('\n')[0];
-    const parent = verify(`${first}^`);
-    if (!parent) return { unknown: true };
-    ranges.push(`${parent}..${head}`);
-  }
-  const lines = docLinesInRanges(ranges, cwd);
-  return lines === undefined ? { unknown: true } : { lines };
-}
-
-// 범위들의 범위 안 md 추가 · 변경 줄 합. 범위 안 md 가 없으면 null, diff 를 읽지 못하면 undefined.
-// 내용 변경 없는 파일 삭제 · 이름 변경만 든 md 는 글을 쓰지 않아 뺀다(범위 표 「다루지 않는다」).
-// 이름을 바꾸며 내용도 고친 것(R100 미만)은 두 경로를 다 넣어 --no-renames 줄 수 그대로 센다.
-function docLinesInRanges(ranges, cwd) {
-  const diff = (range, opts) => {
-    try {
-      return execFileSync('git', ['-c', 'core.quotePath=false', 'diff', range, ...opts, '--no-color'], {
-        cwd, encoding: 'utf8', timeout: budgeted(1200), maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
-      });
-    } catch { return null; }
-  };
-  const perFile = new Map();
-  const written = new Set();
-  for (const range of ranges) {
-    const numstat = diff(range, ['--numstat', '--no-renames']);
-    const status = diff(range, ['--name-status', '-M']);
-    if (numstat === null || status === null) return undefined;
-    for (const l of status.split('\n')) {
-      const [st, ...paths] = l.split('\t');
-      if (!st || !paths.length || st === 'D' || st === 'R100') continue;
-      for (const p of paths) written.add(p);
-    }
-    for (const l of numstat.split('\n')) {
-      const m = l.match(/^(\d+|-)\t(?:\d+|-)\t(.+)$/);
-      if (!m || !ROUTE_DOC_RE.test(m[2]) || isChangelogDoc(m[2])) continue;
-      perFile.set(m[2], Math.max(perFile.get(m[2]) || 0, m[1] === '-' ? 0 : Number(m[1])));
-    }
-  }
-  for (const path of perFile.keys()) if (!written.has(path)) perFile.delete(path);
-  if (!perFile.size) return null;
-  return [...perFile.values()].reduce((a, b) => a + b, 0);
-}
-
 // gh api 세그먼트가 댓글 · 리뷰를 쓰면 표면 이름, 아니면 null. GraphQL 은 경로가 graphql 이라 mutation 이름으로 본다.
 function ghApiRouteSurface(seg, cwd) {
   const api = parseGhApi(seg);
@@ -2853,204 +2550,6 @@ function ghApiHasReviewText(seg, cwd) {
     } catch { return true; }
   }
   return false;
-}
-
-// gh api 의 본문 필드: `-f body=…` · `-F body=@파일`(-F 만 @ 를 파일로 읽는다) · `--input 파일`(JSON 의 body). 줄 수만 쓴다.
-function ghApiBodyTexts(command) {
-  const texts = [];
-  for (const m of command.matchAll(ROUTE_API_BODY_FIELD_RE)) {
-    const value = m[2] ?? m[3] ?? stripQuotes(m[4]);
-    const typed = m[1] === '-F' || m[1] === '--field';
-    if (typed && value.startsWith('@')) {
-      try { texts.push(readFileSync(value.slice(1), 'utf8')); } catch { /* 읽지 못하면 줄 수 없음 */ }
-    } else {
-      texts.push(value);
-    }
-  }
-  for (const m of command.matchAll(ROUTE_API_INPUT_RE)) {
-    try {
-      const body = JSON.parse(readFileSync(stripQuotes(m[1]), 'utf8')).body;
-      if (typeof body === 'string') texts.push(body);
-    } catch { /* 표준 입력 · 깨진 JSON 은 줄 수 없음 */ }
-  }
-  return texts;
-}
-
-// 판정. 서브에이전트는 자기 기록을 먼저 보고, 그 뒤에 생긴 흔적이 없으면 상위 기록을 본다 (scope parent).
-// 서브에이전트 자기 기록의 전문가 파일 직접 읽기는 흔적으로 세지 않는다. 실무자가 기준을 보려고 읽은 것이 상위 기록의 판정을 가리지 않게 한다.
-// 인라인은 메인 세션(상위 기록)의 직접 읽기뿐이다 (ADR-0043 열린 질문 첫 항목의 결정, #1400).
-function judgeExpertRoute(hookInput) {
-  const none = reason => ({ verdict: 'unknown', trace: 'none', scope: 'self', stale: false, afterCompact: false, reason });
-  const sessionId = hookInput.session_id;
-  const parent = hookInput.transcript_path;
-  if (!sessionId || !SUBAGENT_ID_RE.test(sessionId) || !parent) return none('no-transcript');
-  const agentId = hookInput.agent_id;
-  const own = agentId && SUBAGENT_ID_RE.test(agentId) ? subagentTranscript(hookInput) : null;
-  if (own) {
-    const self = expertTraceIn(`${sessionId}--${agentId}`, own, SUBAGENT_TRACE_KINDS);
-    if (!self.complete) return none('budget');
-    if (self.fresh || !existsSync(parent)) {
-      const judged = { ...classifyExpertRoute(self, SUBAGENT_TRACE_KINDS), scope: 'self', consume: [self.consume] };
-      // 작성 주체는 메인 세션 기록의 Write 로 가른다. 서브에이전트 자기 기록의 Write 는 메인 세션의 글이 아니다
-      if (judged.verdict === 'via' && existsSync(parent)) {
-        const main = expertTraceIn(sessionId, parent);
-        if (main.complete) judged.mainWriteHashes = freshMainWrites(main.state);
-      }
-      return judged;
-    }
-    const up = expertTraceIn(sessionId, parent);
-    if (!up.complete) return none('budget');
-    if (up.fresh) return { ...classifyExpertRoute(up), scope: 'parent', consume: [self.consume, up.consume], mainWriteHashes: freshMainWrites(up.state) };
-    // 둘 다 직전 쓰기 뒤 흔적이 없다. 자기 기록에 앞선 흔적이 있으면 자기 기준, 없고 상위에만 있으면 상위 기준으로 stale 을 남긴다
-    if (!hasTrace(self.state, SUBAGENT_TRACE_KINDS) && hasTrace(up.state)) return { ...classifyExpertRoute(up), scope: 'parent', consume: [self.consume, up.consume] };
-    return { ...classifyExpertRoute(self, SUBAGENT_TRACE_KINDS), scope: 'self', consume: [self.consume] };
-  }
-  if (!existsSync(parent)) return none('no-transcript');
-  const found = expertTraceIn(sessionId, parent);
-  if (!found.complete) return none('budget');
-  return { ...classifyExpertRoute(found), scope: agentId ? 'parent' : 'self', consume: [found.consume], mainWriteHashes: freshMainWrites(found.state) };
-}
-
-// 직전 쓰기 뒤 메인 세션이 Write 로 쓴 글의 해시
-function freshMainWrites(st) {
-  return (st.mainWrites || []).filter(([, p]) => p >= 0 && p >= st.lastWrite).map(([h]) => h);
-}
-
-// 판정본 대조 (#1402). 경유(pass)일 때만 본다. 표면에서 본문을 얻었으면 본문마다 정규화 해시가 마지막 pass 판정의
-// 판정본 해시 목록에 있어야 경유다. 본문을 얻지 못한 표면(push-md · 셸 변수 본문 · 본문 필드 없는 오버레이)은 흔적 기준만 본다.
-// 작성 주체(author)는 판정본 해시가 직전 쓰기 뒤 메인 세션 Write 해시와 같으면 main, 아니면 other 다. 기록만 하고 막지 않는다.
-function matchJudgedBody(found, judged) {
-  const { viaHashes, mainWriteHashes, ...rest } = judged;
-  if (rest.verdict !== 'via') return { ...rest, bodyMatch: 'n/a' };
-  const mainHashes = mainWriteHashes || [];
-  const authorOf = hashes => (hashes.length ? { author: hashes.some(h => mainHashes.includes(h)) ? 'main' : 'other' } : {});
-  const judgedHashes = viaHashes || [];
-  const bodies = Array.isArray(found.bodies) && found.bodies.length ? found.bodies.map(b => bodyHash(b)) : null;
-  if (!bodies) return { ...rest, bodyMatch: 'n/a', ...authorOf(judgedHashes) };
-  if (!judgedHashes.length) return { ...rest, verdict: 'missed', reason: 'no-body-hash', bodyMatch: 'no-hash' };
-  if (!bodies.every(h => judgedHashes.includes(h))) return { ...rest, verdict: 'missed', reason: 'body-mismatch', bodyMatch: 'mismatch' };
-  return { ...rest, bodyMatch: 'match', ...authorOf(bodies) };
-}
-
-function hasTrace(st, kinds = TRACE_KINDS) {
-  return kinds.some(k => st[k] >= 0);
-}
-
-// 위치는 흔적이 든 청크의 시작 바이트다. 직전 쓰기(lastWrite, 그때 읽은 끝 위치)보다 뒤인지 가르는 데만 쓴다.
-function expertTraceIn(key, transcriptPath, kinds = TRACE_KINDS) {
-  const cacheFile = join(expertRouteBase(), '.cache', 'expert-route', `${key}.json`);
-  const fresh = () => ({ offset: 0, lastWrite: 0, calls: {}, agents: {}, via: -1, agent: -1, read: -1, skill: -1, compact: -1, viaHashes: [], mainWrites: [] });
-  const { state, complete } = scanTranscriptIncremental(cacheFile, transcriptPath, fresh, visitExpertTraces);
-  const isFresh = p => p >= 0 && p >= state.lastWrite;
-  return {
-    state, complete,
-    fresh: kinds.some(k => isFresh(state[k])),
-    consume: { cacheFile, offset: state.offset },
-  };
-}
-
-function visitExpertTraces(text, pos, st) {
-  let checkedLine = -1;
-  for (const m of text.matchAll(EXPERT_CANDIDATE_RE_G)) {
-    const start = text.lastIndexOf('\n', m.index) + 1;
-    if (start === checkedLine) continue;
-    checkedLine = start;
-    let end = text.indexOf('\n', m.index);
-    if (end < 0) end = text.length;
-    let rec;
-    try { rec = JSON.parse(text.slice(start, end)); } catch { continue; }
-    if (!rec || typeof rec !== 'object') continue;
-    if (rec.type === 'system' && rec.subtype === 'compact_boundary') { st.compact = pos; continue; }
-    const msg = rec.message || {};
-    const content = msg.content;
-    if (rec.type === 'assistant' || msg.role === 'assistant') {
-      if (!Array.isArray(content)) continue;
-      for (const b of content) {
-        if (!b || b.type !== 'tool_use' || !b.input) continue;
-        if ((b.name === 'Agent' || b.name === 'Task') && typeof b.input.prompt === 'string' && b.input.prompt.includes('experts/tech-comm.md') && b.id) {
-          st.calls[b.id] = 1;
-          st.agent = pos;
-        } else if (b.name === 'Read' && typeof b.input.file_path === 'string' && b.input.file_path.endsWith(EXPERT_FILE_SUFFIX)) {
-          st.read = pos;
-        } else if (b.name === 'Skill' && typeof b.input.skill === 'string' && EXPERT_SKILL_RE.test(b.input.skill)) {
-          st.skill = pos;
-        } else if (b.name === 'Write' && typeof b.input.content === 'string') {
-          // 이 기록의 어시스턴트가 쓴 글의 해시. 메인 세션 기록에서 읽을 때만 판정본의 작성 주체로 쓴다 (#1402)
-          const writes = (st.mainWrites || []).concat([[bodyHash(b.input.content), pos]]);
-          st.mainWrites = writes.slice(-MAIN_WRITE_LIMIT);
-        }
-      }
-      continue;
-    }
-    // 아래는 어시스턴트가 쓴 줄이 아니다: 도구 결과 · 완료 알림 · 넘김 틀
-    if (Array.isArray(content)) {
-      for (const b of content) {
-        if (!b || b.type !== 'tool_result' || !st.calls[b.tool_use_id]) continue;
-        const resultText = typeof b.content === 'string' ? b.content
-          : Array.isArray(b.content) ? b.content.filter(c => c && c.type === 'text').map(c => c.text || '').join('\n') : '';
-        const idMatch = resultText.match(AGENT_ID_TEXT_RE);
-        if (idMatch) st.agents[idMatch[1]] = 1;
-        if (rec.toolUseResult && typeof rec.toolUseResult.agentId === 'string' && SUBAGENT_ID_RE.test(rec.toolUseResult.agentId)) st.agents[rec.toolUseResult.agentId] = 1;
-        markVerdict(st, resultText, pos);
-      }
-    }
-    for (const s of [typeof content === 'string' ? content : null, typeof rec.content === 'string' ? rec.content : null,
-      rec.attachment && typeof rec.attachment.prompt === 'string' ? rec.attachment.prompt : null]) {
-      if (!s) continue;
-      if (TASK_NOTE_START_RE.test(s)) {
-        for (const note of s.matchAll(TASK_NOTE_RE_G)) {
-          const id = note[1].match(NOTE_ID_RE);
-          const result = note[1].match(NOTE_RESULT_RE);
-          if (id && result && st.calls[id[1].trim()]) markVerdict(st, result[1], pos);
-        }
-      }
-      for (const frame of s.matchAll(HANDBACK_RE_G)) {
-        const report = frame[2].match(HANDBACK_REPORT_RE);
-        if (report && st.agents[frame[1]]) markVerdict(st, report[1], pos);
-      }
-    }
-  }
-}
-
-// 결과 첫 줄이 판정 표식이면 경유 위치와 판정 값을 남긴다. 위치 · 값 · 판정본 해시는 마지막 판정의 것이다.
-// 판정본 해시 표식은 첫 줄 뒤 아무 줄에서 찾는다(넘김 보고는 하네스가 들여써 줄마다 앞뒤 공백을 지운다, #1402).
-function markVerdict(st, text, pos) {
-  const m = firstNonEmptyLine(text).match(EXPERT_VERDICT_RE);
-  if (!m) return;
-  st.via = pos;
-  st.viaValue = m[1];
-  const lines = String(text).split('\n');
-  const first = lines.findIndex(l => l.trim());
-  st.viaHashes = [...new Set(lines.slice(first + 1).map(l => l.trim().match(EXPERT_BODY_HASH_RE)).filter(Boolean).map(h => h[1]))];
-}
-
-function firstNonEmptyLine(text) {
-  for (const l of String(text).split('\n')) {
-    const t = l.trim();
-    if (t) return t;
-  }
-  return '';
-}
-
-// 우선순위: 판정 > 직접 읽기(inline, 메인 세션 기록만) > 표식 없는 전문가 호출(누락) > 전문가 스킬만(판정 불가) > 없음(누락).
-// 직전 쓰기 뒤 마지막 판정이 revise · hold 면 경유가 아니라 누락이다. 고친 뒤 다시 판정받아 pass 여야 쓴다 (ADR-0043 열린 질문 둘째 항목의 결정).
-// 직전 쓰기 뒤의 흔적이 없으면 누락이다. stale 은 앞선 흔적에 판정 결과가 있을 때만 붙인다.
-// 표식 없는 호출 · 전문가 스킬 · 직접 읽기만 앞에 있으면 판정을 받은 적이 없는 것이라 흔적 없음과 같다 (#1400).
-function classifyExpertRoute(found, kinds = TRACE_KINDS) {
-  const st = found.state;
-  const isFresh = p => p >= 0 && p >= st.lastWrite;
-  const afterCompact = isFresh(st.compact);
-  const base = { stale: false, afterCompact };
-  if (isFresh(st.via)) {
-    const verdictValue = st.viaValue || '';
-    if (ROUTE_BLOCK_VALUES.has(verdictValue)) return { ...base, verdict: 'missed', trace: 'agent', verdictValue };
-    return { ...base, verdict: 'via', trace: 'agent', verdictValue, viaHashes: st.viaHashes || [] };
-  }
-  if (kinds.includes('read') && isFresh(st.read)) return { ...base, verdict: 'unknown', trace: 'read', reason: 'inline' };
-  if (isFresh(st.agent)) return { ...base, verdict: 'missed', trace: 'agent' };
-  if (isFresh(st.skill)) return { ...base, verdict: 'unknown', trace: 'skill', reason: 'expert-unspecified' };
-  if (st.via >= 0) return { ...base, verdict: 'missed', trace: 'agent', stale: true };
-  return { ...base, verdict: 'missed', trace: 'none' };
 }
 
 function appendFinalCheckMetric(rec) {
