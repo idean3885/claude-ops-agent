@@ -432,7 +432,8 @@ if (process.env.OPS_AGENT_DEVTOOLS_PAGE_DISABLE !== '1') {
   let reason = null;
   try {
     const hookInput = JSON.parse(input);
-    reason = devtoolsPageViolation(hookInput.tool_name || '', hookInput.tool_input, hookInput.cwd);
+    // MCP 서버는 세션 시작 디렉토리의 등록으로 뜬다. 입력의 cwd 는 작업 중 옮긴 디렉토리를 따라가므로 시작 디렉토리를 먼저 쓴다 (#1550)
+    reason = devtoolsPageViolation(hookInput.tool_name || '', hookInput.tool_input, process.env.CLAUDE_PROJECT_DIR || hookInput.cwd);
   } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
   if (reason) {
     process.stdout.write(JSON.stringify({

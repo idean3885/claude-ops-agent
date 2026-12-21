@@ -46,11 +46,15 @@ const conf = {
 const confPath = join(base, 'claude.json');
 writeFileSync(confPath, JSON.stringify(conf));
 
+// 바깥 세션의 시작 디렉토리가 섞이지 않게 지운다. 사례마다 필요하면 넘긴다
+const baseEnv = { ...process.env };
+delete baseEnv.CLAUDE_PROJECT_DIR;
+
 function run(name, toolName, toolInput, cwd, want, mark, env = {}) {
   const res = spawnSync('node', [hook], {
     input: JSON.stringify({ tool_name: toolName, tool_input: toolInput, cwd, session_id: 'selftest', tool_use_id: 'now' }),
     encoding: 'utf8', timeout: 30000,
-    env: { ...process.env, HOME: base, CLAUDE_CONFIG_JSON: confPath, OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_FORBIDDEN_WORDS_DISABLE: '1', ...env },
+    env: { ...baseEnv, HOME: base, CLAUDE_CONFIG_JSON: confPath, OPS_AGENT_FLOW_ENTRY_DISABLE: '1', OPS_AGENT_FORBIDDEN_WORDS_DISABLE: '1', ...env },
   });
   let hs = {};
   try { hs = JSON.parse((res.stdout || '').trim()).hookSpecificOutput || {}; } catch { /* 출력 없음 */ }
@@ -91,6 +95,9 @@ run('wss 허용 패턴 안은 통과', NAV, { url: 'wss://kebab.example.io/socke
 run('ws · wss 도 허용 밖이면 차단', NAV, { url: 'wss://docs.other.com/socket' }, kebab, 'deny', OUT);
 run('ws 도 허용 밖이면 차단', NAV, { url: 'ws://docs.other.com/socket' }, kebab, 'deny', OUT);
 run('어느 범위에도 등록이 없는 서버는 판정하지 않는다', 'mcp__chrome-devtools-ja__new_page', { url: 'https://docs.other.com/' }, proj, 'pass', OUT);
+const moved = run('작업 디렉토리를 옮겨도 세션 시작 디렉토리의 등록을 쓴다', NP, { url: 'https://user.example.net/a' }, other, 'deny', OUT, { CLAUDE_PROJECT_DIR: proj });
+report(moved.includes(`--project ${proj}`), '옮긴 뒤 안내 명령의 --project 는 시작 디렉토리 등록', true, moved.includes(`--project ${proj}`));
+run('시작 디렉토리 등록 안의 주소는 옮긴 디렉토리와 무관하게 통과', NP, { url: 'https://a.example.com/x' }, other, 'pass', OUT, { CLAUDE_PROJECT_DIR: proj });
 run('DevTools 가 아닌 도구는 통과', 'mcp__other__new_page', { url: 'https://docs.other.com/', isolatedContext: 'x' }, proj, 'pass', ISO);
 run('비활성 플래그면 통과', NP, { url: 'https://a.example.com/', isolatedContext: 's1' }, proj, 'pass', ISO, { OPS_AGENT_DEVTOOLS_PAGE_DISABLE: '1' });
 run('설정 파일이 없으면 허용 URL 은 판정하지 않는다', NP, { url: 'https://docs.other.com/' }, proj, 'pass', OUT, { CLAUDE_CONFIG_JSON: join(base, 'missing.json') });
