@@ -6,7 +6,7 @@
  * 허용 URL 밖 주소는 MCP 가 페이지를 연 뒤에 막아 빈 창이 남는다. 절차 문서(docs/browser.md)는 이 둘을 정하지만
  * 문서를 건너뛰고 바로 호출하면 지켜지지 않아 호출 직전에 막는다.
  *
- * 허용 URL 은 MCP 와 같은 자리에서 읽는다: 작업 디렉토리에서 위로 올라가며 그 서버를 로컬 범위로 등록한 가장 가까운
+ * 허용 URL 은 MCP 와 같은 자리에서 읽는다: 세션 시작 디렉토리(호출자가 CLAUDE_PROJECT_DIR 을 넘김, 없으면 cwd)에서 위로 올라가며 그 서버를 로컬 범위로 등록한 가장 가까운
  * 프로젝트, 없으면 사용자 범위 등록(devtools-allow.py 의 find_entry 와 같은 순서). 대조는 MCP 와 같은 해석기(URLPattern)로 한다.
  * 등록을 찾지 못했거나 허용 패턴이 없으면 판정하지 않는다(MCP 도 막지 않는다).
  */
@@ -59,7 +59,7 @@ function allowed(url, patterns) {
  * 막을 사유 또는 null.
  * @param {string} toolName
  * @param {object} toolInput
- * @param {string} cwd 세션 작업 디렉토리
+ * @param {string} cwd 등록을 찾기 시작할 디렉토리. 세션 시작 디렉토리를 넘긴다 (#1550)
  * @param {object} [conf] 설정 (테스트용. 없으면 설정 파일을 읽는다)
  */
 export function devtoolsPageViolation(toolName, toolInput, cwd, conf) {
