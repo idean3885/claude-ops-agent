@@ -228,6 +228,10 @@ main ────────────────●─────
   ```bash
   node scripts/selftest-worktree-only.mjs
   ```
+- [ ] **`scripts/devtools-page-rules.mjs` 를 고쳤으면 자체 점검을 실행한다.** 차단은 발동할 때만 드러나, 무너지면 격리 컨텍스트로 창이 다시 늘거나 허용 밖 주소가 열려 빈 창이 남아도 신호가 없다.
+  ```bash
+  node scripts/selftest-devtools-page.mjs
+  ```
 - [ ] **`scripts/han-intrusion.mjs` 를 고쳤으면 자체 점검을 실행한다.** 섞임 판정이 무너지면 한자로 바뀐 글자가 신호 없이 트래커 · 커밋 · PR 로 나간다.
   ```bash
   python3 scripts/selftest-han-intrusion.py

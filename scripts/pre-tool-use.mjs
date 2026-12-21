@@ -76,6 +76,7 @@ import { findForbidden, formatForbidden } from './forbidden-words.mjs';
 import { hasCommitInvocation, isStandaloneCommit } from './commit-shape.mjs';
 import { harnessShapeMismatch, bashAllowRulesFrom } from './harness-rule-shape.mjs';
 import { worktreeOnlyViolation } from './worktree-only-rules.mjs';
+import { devtoolsPageViolation } from './devtools-page-rules.mjs';
 import {
   ALLOWLIST_FILE_RE, DENY_HEADER as ALLOWLIST_DENY_HEADER, registerHint, checkRepoAllowlist, loadAllowlist, runsRegisterScript,
 } from './repo-allowlist-rules.mjs';
@@ -415,6 +416,23 @@ if (process.env.OPS_AGENT_WORKTREE_ONLY_DISABLE !== '1') {
   try {
     const hookInput = JSON.parse(input);
     reason = worktreeOnlyViolation(hookInput.tool_name || '', hookInput.tool_input, hookInput.cwd);
+  } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
+  if (reason) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    }));
+    process.exit(0);
+  }
+}
+
+// ─── DevTools MCP 페이지 열기 · 이동 (#1548) ───
+// 격리 컨텍스트로 새 창을 띄우는 것과 허용 URL 밖 주소를 연 뒤에 막혀 빈 창이 남는 것을 호출 직전에 막는다.
+// DevTools 도구 이름일 때만 설정 파일을 읽는다.
+if (process.env.OPS_AGENT_DEVTOOLS_PAGE_DISABLE !== '1') {
+  let reason = null;
+  try {
+    const hookInput = JSON.parse(input);
+    reason = devtoolsPageViolation(hookInput.tool_name || '', hookInput.tool_input, hookInput.cwd);
   } catch { /* 입력을 읽지 못하면 판정할 입력이 없다 */ }
   if (reason) {
     process.stdout.write(JSON.stringify({

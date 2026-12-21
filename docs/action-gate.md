@@ -742,6 +742,7 @@ bash ~/.claude/ops-agent/current/scripts/credential-check.sh   # 호스트마다
 | 가드 해제 대입 차단 | 없음 | `OPS_AGENT_DISABLE_ASSIGN_GUARD_DISABLE=1` (세션 환경에서만. 명령 앞 대입은 이 판정이 막습니다) |
 | 인증 URL 출력 차단 | 없음 | `OPS_AGENT_CRED_URL_GUARD_DISABLE=1` |
 | 워크트리 전용 | 없음 | `OPS_AGENT_WORKTREE_ONLY_DISABLE=1` (세션 환경에서만) |
+| DevTools 페이지 열기 | 없음 | `OPS_AGENT_DEVTOOLS_PAGE_DISABLE=1`. 등록 · 허용 패턴이 없으면 허용 URL 은 판정하지 않습니다 |
 | 개방 요청 뒤 대기 | 없음 | `OPS_AGENT_GATE_WAIT_DISABLE=1` |
 
 새 키워드를 등록할 때는 드라이런으로 먼저 돌려 오탐을 확인합니다.

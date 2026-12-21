@@ -1,0 +1,97 @@
+/**
+ * devtools-page-rules.mjs — DevTools MCP 페이지 열기 · 이동 직전 판정 (#1548). pre-tool-use.mjs 가 쓴다.
+ *
+ * 세션 격리는 등록의 `--isolated` 가 맡는다(세션마다 MCP 서버가 임시 프로필로 브라우저를 따로 띄움).
+ * `new_page` 에 `isolatedContext` 를 주면 같은 브라우저에 새 브라우저 컨텍스트, 곧 새 창이 하나 더 생긴다.
+ * 허용 URL 밖 주소는 MCP 가 페이지를 연 뒤에 막아 빈 창이 남는다. 절차 문서(docs/browser.md)는 이 둘을 정하지만
+ * 문서를 건너뛰고 바로 호출하면 지켜지지 않아 호출 직전에 막는다.
+ *
+ * 허용 URL 은 MCP 와 같은 자리에서 읽는다: 작업 디렉토리에서 위로 올라가며 그 서버를 로컬 범위로 등록한 가장 가까운
+ * 프로젝트, 없으면 사용자 범위 등록(devtools-allow.py 의 find_entry 와 같은 순서). 대조는 MCP 와 같은 해석기(URLPattern)로 한다.
+ * 등록을 찾지 못했거나 허용 패턴이 없으면 판정하지 않는다(MCP 도 막지 않는다).
+ */
+import { existsSync, readFileSync } from 'fs';
+import { homedir } from 'os';
+import { dirname, join, resolve } from 'path';
+
+const TOOL = /^mcp__(chrome-devtools(?:-[a-z0-9]+)?)__(new_page|navigate_page)$/;
+// devtools-allow.py 의 FLAGS 와 같은 두 표기
+const FLAGS = ['--allowedUrlPattern', '--allowed-url-pattern'];
+const ALLOW_CMD = 'python3 ~/.claude/ops-agent/current/scripts/devtools-allow.py';
+
+function configPath() {
+  return process.env.CLAUDE_CONFIG_JSON || join(homedir(), '.claude.json');
+}
+
+/** 가장 가까운 로컬 범위 등록, 없으면 사용자 범위 등록. { dir, args } 또는 null */
+export function findRegistration(conf, start, server) {
+  const projects = conf.projects || {};
+  let d = resolve(start || '.');
+  for (;;) {
+    const entry = ((projects[d] || {}).mcpServers || {})[server];
+    if (entry) return { dir: d, args: entry.args || [] };
+    const up = dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  const entry = (conf.mcpServers || {})[server];
+  return entry ? { dir: null, args: entry.args || [] } : null;
+}
+
+export function patternsOf(args) {
+  const out = [];
+  args.forEach((a, i) => {
+    for (const f of FLAGS) {
+      if (a === f && i + 1 < args.length) out.push(args[i + 1]);
+      else if (a.startsWith(f + '=')) out.push(a.slice(f.length + 1));
+    }
+  });
+  return out;
+}
+
+function allowed(url, patterns) {
+  return patterns.some((p) => {
+    try { return new URLPattern(p).test(url); } catch { return false; }
+  });
+}
+
+/**
+ * 막을 사유 또는 null.
+ * @param {string} toolName
+ * @param {object} toolInput
+ * @param {string} cwd 세션 작업 디렉토리
+ * @param {object} [conf] 설정 (테스트용. 없으면 설정 파일을 읽는다)
+ */
+export function devtoolsPageViolation(toolName, toolInput, cwd, conf) {
+  const m = TOOL.exec(toolName || '');
+  if (!m) return null;
+  const [, server, tool] = m;
+  const input = toolInput || {};
+
+  if (tool === 'new_page' && input.isolatedContext) {
+    return '[ops-agent DevTools · 격리 컨텍스트 차단] 세션 격리는 등록의 --isolated 가 이미 맡는다. '
+      + 'isolatedContext 를 주면 같은 브라우저에 새 창이 하나 더 생긴다. '
+      + 'isolatedContext 없이 연다. 시작 때 생긴 빈 탭(about:blank)이 있으면 새 페이지 대신 navigate_page 로 그 탭에서 이동한다 (docs/browser.md)';
+  }
+
+  const url = tool === 'new_page' ? input.url : ((input.type || 'url') === 'url' ? input.url : null);
+  if (typeof url !== 'string' || !/^(?:https?|wss?):\/\//i.test(url)) return null;
+
+  if (!conf) {
+    const p = configPath();
+    if (!existsSync(p)) return null;
+    try { conf = JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
+  }
+  const reg = findRegistration(conf, cwd, server);
+  if (!reg) return null;
+  const patterns = patternsOf(reg.args);
+  if (patterns.length === 0 || allowed(url, patterns)) return null;
+
+  let suggest;
+  try { const u = new URL(url); suggest = `${u.protocol}//${u.host}/*`; } catch { return null; }
+  const project = reg.dir ? ` --project ${reg.dir}` : '';
+  const serverOpt = server === 'chrome-devtools' ? '' : ` --server ${server}`;
+  return `[ops-agent DevTools · 허용 URL 밖] ${url} 은 이 세션의 ${server} 허용 URL 에 없다. 열면 MCP 가 막고 빈 창이 남는다. `
+    + `사용자에게 아래 한 줄과 다시 연결(/mcp → ${server} → Reconnect)을 한 번에 요청한다 (docs/browser.md):\n`
+    + `! ${ALLOW_CMD}${project}${serverOpt} '${suggest}'`;
+}
