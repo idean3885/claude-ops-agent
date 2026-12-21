@@ -3,6 +3,7 @@
 원칙은 [작업 원칙](working-principles.md) 「브라우저는 DevTools MCP 로만 쓴다」다. 이 문서는 그 원칙을 따를 때의 도구 절차를 둔다.
 
 - 시작 때 생기는 빈 탭(`about:blank`)은 새 탭을 띄우지 않고 그 탭에서 이동
+- 세션 격리는 등록의 `--isolated` 가 맡음. `new_page` 에 `isolatedContext` 를 주면 같은 브라우저에 창이 하나 더 생겨 훅이 막음. 허용 URL 밖 주소도 열기 전에 훅이 막고 아래 허용 명령을 안내함 (#1548)
 - 허용 URL 밖이라 막히면 설정 파일 편집을 안내하지 않고 실행 명령 한 줄과 다시 연결(`/mcp` → chrome-devtools → Reconnect)을 한 번에 요청. 명령은 `python3 ~/.claude/ops-agent/current/scripts/devtools-allow.py --project <세션 작업 디렉토리> '<패턴>'` 이고, 다시 등록하면서 빠진 격리 인자도 넣음. 패턴은 `scheme://호스트[:포트][/경로]` 형식만 받고 호스트를 고정한다. `https://*/*` · URLPattern 그룹 · userinfo · 쿼리 · 해시 같은 표기는 스크립트가 거부하고, `https://*.example.com/*` 는 받음. 비 ASCII 도메인은 punycode 로 씀. 형식을 통과한 패턴도 DevTools MCP 와 같은 해석기(node 의 URLPattern)로 만들어 보고 예외 · 다른 해석이면 거부. 패턴은 작은따옴표로 감싸 건넨다(셸이 끝의 `*` 를 지우므로). 끝이 `/` 인 패턴은 `*` 가 지워진 것으로 보고 거부한다. http 패턴이 목록에 있으면 Chrome 의 https 자동 전환을 끄는 인자(`--chromeArg=--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable`)도 함께 등록한다. `!` 를 실행하지 않는 대화창에서는 사람이 같은 한 줄을 메시지로 입력하면 사용자 입력 훅이 실행한다 ([action-gate.md](action-gate.md) 「대화창 개방」)
 - 브라우저 작업을 마치면 복구와 창 닫기를 한 번에 묻는다. 그 작업에서 더한 허용 패턴은 항상 걷는다. 패턴을 더한 등록 명령의 출력에 있는 복구 명령(`--remove`)을 사람이 실행하고 다시 연결한다. 남기려면 사람이 말한다. 창은 닫기가 기본값이고, 그 세션 MCP 가 띄운 브라우저만 닫는다.
 - 다국어 화면은 그 언어로 띄운 브라우저로 판정. `python3 ~/.claude/ops-agent/current/scripts/devtools-allow.py --project <세션 작업 디렉토리> --lang <code>` 로 언어별 서버를 더하고 다시 읽기 → 연결을 요청. 쿠키 · 요청 헤더 · navigator 덮어쓰기는 서버가 언어 쿠키를 다시 심어 판정이 틀림. 쓰지 않을 때는 등록 디렉토리에서 `claude mcp remove <server>-<code> -s <범위>` 로 지움
