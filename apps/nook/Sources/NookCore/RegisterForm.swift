@@ -166,7 +166,8 @@ public struct RegisterForm: Equatable {
         form.fields = zip(item.fields, stored).map { field, value in
             guard let value else { return Row(name: field.name, value: "", isSecret: true) }
             var row = Row(field, stored: value)
-            if value.isSecret, !value.isFile { row.value = "" }
+            // 가리는 용도의 비밀 값만 비워 둔다. 계정 · 주소처럼 보이는 용도는 값을 채워 보인다 (#1552).
+            if value.isSecret, !value.isFile, field.purpose.hidesValue { row.value = "" }
             return row
         }
         form.loadedValues = stored
@@ -288,6 +289,12 @@ public struct RegisterForm: Equatable {
     }
 
     /// 줄의 용도: 고른 것, 없으면 저장할 때 정할 용도(Purpose.inferred).
+    /// 값 칸을 가림 칸(눈 버튼)으로 그리는가. 비밀 값이면서 가리는 용도일 때다 (#1552).
+    public func hidesValue(at index: Int) -> Bool {
+        guard fields.indices.contains(index) else { return false }
+        return fields[index].isSecret && purpose(at: index).hidesValue
+    }
+
     public func purpose(at index: Int) -> Purpose {
         guard fields.indices.contains(index) else { return .general }
         let row = fields[index]
@@ -357,6 +364,20 @@ public struct RegisterForm: Equatable {
         guard let loaded = loadedValue(at: index), fields.indices.contains(index), fields[index].valueID == loaded.id else { return [] }
         let own = fields[index].loadedName.map { ValuePath.text(reference: loadedReference, field: $0) }
         return (valueUsers[loaded.id] ?? []).filter { $0 != own }
+    }
+
+    /// 「연결 끊기」 (#1552): 다른 곳도 가리키는 값에서 이 줄만 떼어, 같은 내용의 새 값을 가리키게 한다.
+    /// 값은 자기만 아는 원자 단위라 내용을 비교하지 않고 새 id 를 만든다. 다른 곳은 지금 값을 그대로 쓴다. 저장해야 반영된다.
+    /// 비워 둔 비밀 줄(「저장됨」)은 저장돼 있던 내용을 채워 새 값으로 옮긴다. 비워 둔 채 떼면 빈 값이 된다.
+    public mutating func detachValue(at index: Int) {
+        guard !sharedPlaces(at: index).isEmpty, let loaded = loadedValue(at: index) else { return }
+        if keepsStoredValue(at: index) { fields[index].value = loaded.value }
+        fields[index].valueID = nil
+    }
+
+    /// 이 줄을 「연결 끊기」로 뗐는가. 저장 전 안내에 쓴다.
+    public func isDetached(at index: Int) -> Bool {
+        fields.indices.contains(index) && fields[index].valueID == nil && loadedValue(at: index) != nil
     }
 
     /// 다른 곳도 가리키는 값을 이 줄에서 바꿨을 때의 안내. 「항목 › 필드」만 있고 값은 없다.

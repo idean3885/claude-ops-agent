@@ -43,7 +43,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 인증 방식 저장에 쓴다.
     private let confirmTouchID: (String) throws -> Void
     /// 저장한 뒤 부른다(그 항목 id, 암호 앱 안내, 이미 있는 값의 토스트 문구). 앱은 목록을 새로 읽고 조회 화면을 다시 열어 알린다 (#1509, #1512).
-    var onSaved: ((UUID, PasswordsAppNotice?, String?) -> Void)?
+    var onSaved: ((UUID, PasswordsAppNotice?) -> Void)?
     /// 항목 편집을 저장하지 않고 닫으면 부른다(그 항목 id). 하위 진입은 연 자리(조회 화면)로 돌아간다 (#1507 유저 플로우 4).
     var onCancelled: ((UUID) -> Void)?
     /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
@@ -233,16 +233,14 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         let item = draft.item
         let host = item.destination.webHost
         var passwordsApp: PasswordsAppNotice?
-        let referenced: [String]
         do {
             // 줄을 지워 그 항목만 쓰던 값의 마지막 참조가 사라지면 그 「항목 › 필드」를 보이고 확인받는다. 거절이면 쓰지 않는다 (#1507).
-            referenced = try vault.update { contents in
+            try vault.update { contents in
                 let before = contents
-                guard let paths = try contents.saveReferencingExisting(draft, confirm: { names in
+                guard try contents.saveConfirmingLastReference(draft, confirm: { names in
                     ValueRemovalConfirm.ask(ValueRemovalNotice.lastReference(names))
                 }) else { throw NotConfirmed() }
                 passwordsApp = PasswordsAppNotice.make(before: before, after: contents)
-                return paths
             }
             AppLog.result("save", host: host, code: "ok")
         } catch is NotConfirmed {
@@ -267,7 +265,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         model.form = .new
         returnItemID = nil
         window?.close()
-        onSaved?(item.id, passwordsApp, ExistingValueNotice.referenced(referenced))
+        onSaved?(item.id, passwordsApp)
     }
 
     /// 저장 없이 닫혔으면(취소 · 버리기 · 닫기 버튼) 연 조회 화면으로 돌아간다.
@@ -484,8 +482,10 @@ private struct RegisterView: View {
                     fileLabel(index, field)
                     Spacer()
                 } else {
-                    if field.isSecret {
-                        SecureField(model.form.keepsStoredValue(at: index) ? "저장됨 — 바꾸려면 입력" : "", text: value)
+                    if model.form.hidesValue(at: index) {
+                        // 사람이 입력한 값을 저장 전에 확인하도록 눈 버튼으로 평문을 보인다(#1552). 기본은 가림이고 화면을 다시 열면 가린다.
+                        // 계정 · 주소 · 일반 용도는 가리지 않고 보인다.
+                        SecretField(model.form.keepsStoredValue(at: index) ? "저장됨 — 바꾸려면 입력" : "", text: value)
                     } else {
                         TextField("", text: value)
                     }
@@ -496,15 +496,26 @@ private struct RegisterView: View {
                 }
                 IconButton(.delete, help: "필드 삭제 (입력 순서에서도 뺍니다)") { model.form.removeField(at: index) }
             }
-            if let notice = model.form.sharedChangeNotice(at: index) {
-                Label(notice, systemImage: "exclamationmark.triangle")
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, Column.label)
-            } else if !shared.isEmpty {
-                Text("함께 바뀌는 곳: \(ValuePath.summary(shared))")
+            if !shared.isEmpty {
+                HStack(spacing: Space.row) {
+                    if let notice = model.form.sharedChangeNotice(at: index) {
+                        Label(notice, systemImage: "exclamationmark.triangle")
+                            .textStyle(.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("함께 바뀌는 곳: \(ValuePath.summary(shared))")
+                            .textStyle(.fine)
+                            .help(shared.joined(separator: "\n"))
+                    }
+                    // 이 필드만 따로 값을 갖게 한다 (#1552). 다른 곳은 지금 값을 그대로 쓴다.
+                    Button("연결 끊기") { model.form.detachValue(at: index) }
+                        .buttonKind(.secondary)
+                        .help("이 필드만 같은 내용의 새 값으로 떼어 냅니다. 저장하면 반영되고, 다른 곳은 지금 값을 그대로 씁니다")
+                }
+                .padding(.leading, Column.label)
+            } else if model.form.isDetached(at: index) {
+                Text("연결을 끊었습니다. 저장하면 이 필드만 따로 값을 가집니다")
                     .textStyle(.fine)
-                    .help(shared.joined(separator: "\n"))
                     .padding(.leading, Column.label)
             }
             if model.form.pendingFieldIndex == index {

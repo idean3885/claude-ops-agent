@@ -26,7 +26,7 @@ public struct SecretField: View {
                 }
             }
             .textStyle(.code)
-            IconButton(isRevealed ? .hide : .reveal, help: isRevealed ? "가리기" : "보기") { isRevealed.toggle() }
+            ToggleIcon(isOn: isRevealed, on: .hide, off: .reveal, help: isRevealed ? "가리기" : "보기") { isRevealed.toggle() }
         }
         .modifier(Shake(progress: CGFloat(mistakes)))
         .animation(reduceMotion ? nil : .linear(duration: Duration.shake), value: mistakes)

@@ -15,9 +15,6 @@ public enum NookMark {
         arch(centerX: 0.5, bottom: 0.14, halfWidth: 0.155, shoulder: 0.42)
     }
 
-    /// Nook 안의 앱이 쓰는 그림의 선 굵기.
-    public static let moduleLineWidth: CGFloat = 0.085
-
     /// Capture: 선택한 영역의 네 모서리(선)와 가운데 점(채움).
     public static func captureCorners() -> CGPath {
         let path = CGMutablePath()

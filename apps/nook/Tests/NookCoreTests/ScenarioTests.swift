@@ -32,7 +32,7 @@ final class ScenarioTests: XCTestCase {
     private let own = AppIdentity(pid: 100, bundleID: "io.github.idean3885.nook")
     private let browser = AppIdentity(pid: 200, bundleID: "com.example.browser")
 
-    // 상황: 금고가 잠긴 채 관리 윈도우를 열고, Touch ID 를 취소했다가 다시 연다.
+    // 상황: 금고가 잠긴 채 금고 윈도우를 열고, Touch ID 를 취소했다가 다시 연다.
     // 기대: 취소하면 잠긴 채이고 다음 시도는 된다. 취소 한 번에 막히면 앱을 다시 띄워야 한다.
     func test_시나리오_1_1_Touch_ID_를_취소해도_다시_열_수_있다() throws {
         try everyVault { app in
@@ -244,28 +244,28 @@ final class ScenarioTests: XCTestCase {
         try everyVault { app in
             let before = try app.fileBytes()
             app.answer = false
-            XCTAssertNil(try app.edit(app.web) { $0.removeField(at: 1) })
+            XCTAssertFalse(try app.edit(app.web) { $0.removeField(at: 1) })
             XCTAssertEqual(app.asked, ["더 쓰는 곳이 없는 값 1개가 함께 지워집니다: dev/콘솔 › 암호"])
             XCTAssertEqual(try app.fileBytes(), before)
         }
     }
 
     // 상황: 같은 항목을 세 번 이어서 고친다: 메모만 → 용도만 → 다른 항목과 같은 암호로.
-    // 기대: 매번 저장되고, 고치지 않은 값 · 입력 순서는 그대로다. 마지막에는 새 값을 두지 않고 이미 있는 값을 가리킨다.
+    // 기대: 매번 저장되고, 고치지 않은 값 · 입력 순서는 그대로다. 마지막에도 같은 내용의 다른 값과 묶이지 않는다 (#1552).
     // 개편하면서 「고치지 않은 값을 저장하지 못하는」 결함이 실제로 있었다 (#1509).
     func test_시나리오_4_5_이어서_고쳐도_고친_것만_바뀐다() throws {
         try everyVault { app in
             let order = try app.item(app.web).inputOrder
-            XCTAssertEqual(try app.edit(app.web) { $0.memo = "메모" }, [])
-            XCTAssertEqual(try app.edit(app.web) { $0.fields[0].purpose = .general }, [])
+            XCTAssertTrue(try app.edit(app.web) { $0.memo = "메모" })
+            XCTAssertTrue(try app.edit(app.web) { $0.fields[0].purpose = .general })
             XCTAssertTrue(try app.text(app.web, "암호") == fixtureValue(1), "고치지 않은 값이 바뀌었다")
             let item = try app.item(app.web)
             XCTAssertEqual(item.memo, "메모")
             XCTAssertEqual(item.fields[0].purpose, .general)
             XCTAssertEqual(item.inputOrder, order)
 
-            XCTAssertEqual(try app.edit(app.web) { $0.fields[1].value = fixtureValue(3) }, ["dev/API › secret"])
-            XCTAssertEqual(try app.item(app.web).fields[1].valueID, try app.item(app.api).fields[0].valueID)
+            XCTAssertTrue(try app.edit(app.web) { $0.fields[1].value = fixtureValue(3) })
+            XCTAssertNotEqual(try app.item(app.web).fields[1].valueID, try app.item(app.api).fields[0].valueID, "같은 내용이라고 묶였다 (#1552)")
             XCTAssertEqual(app.asked, [], "대화상자로 물었다")
         }
     }
@@ -347,8 +347,8 @@ final class ScenarioTests: XCTestCase {
             XCTAssertNil(try app.vault.load().item(id: app.appKey))
             XCTAssertTrue(try app.text(app.api, "appkey") == fixtureValue(2), "연결한 값이 함께 지워졌다")
             XCTAssertNil(try app.open(app.api).fields[1].reference, "없어진 항목을 함께 바뀌는 곳으로 보인다")
-            XCTAssertEqual(try app.edit(app.api) { $0.memo = "메모" }, [])
-            XCTAssertEqual(try app.edit(app.api) { $0.fields[1].value = fixtureValue(9) }, [])
+            XCTAssertTrue(try app.edit(app.api) { $0.memo = "메모" })
+            XCTAssertTrue(try app.edit(app.api) { $0.fields[1].value = fixtureValue(9) })
             XCTAssertTrue(try app.text(app.api, "appkey") == fixtureValue(9), "바꾼 앱키가 저장되지 않았다")
 
             XCTAssertTrue(try app.delete(app.api))
@@ -380,11 +380,11 @@ final class ScenarioTests: XCTestCase {
             try app.addReferences(to: app.api, from: [(app.appKey, ["appkey"])])
             XCTAssertTrue(try app.delete(app.appKey))
             app.answer = false
-            XCTAssertNil(try app.edit(app.api) { $0.removeField(at: 1) })
+            XCTAssertFalse(try app.edit(app.api) { $0.removeField(at: 1) })
             XCTAssertEqual(app.asked, ["더 쓰는 곳이 없는 값 1개가 함께 지워집니다: dev/API › appkey"])
 
             app.answer = true
-            XCTAssertEqual(try app.edit(app.api) { $0.removeField(at: 1) }, [])
+            XCTAssertTrue(try app.edit(app.api) { $0.removeField(at: 1) })
             try app.restore(app.appKey)
             XCTAssertTrue(try app.text(app.appKey, "appkey") == fixtureValue(2), "복구한 항목의 값이 없다")
         }
@@ -392,7 +392,7 @@ final class ScenarioTests: XCTestCase {
 
     // MARK: 6. 상단 바 아이콘이 가려짐
 
-    // 상황: 아이콘이 가려져 Finder 로 관리 윈도우를 열었다.
+    // 상황: 아이콘이 가려져 Finder 로 금고 윈도우를 열었다.
     // 기대: 단축키로 연 것과 같이 「입력」 · 조회 · 복사가 모두 된다.
     func test_시나리오_6_2_Finder_로_열어도_입력과_조회가_된다() throws {
         try everyVault { app in
@@ -430,7 +430,7 @@ final class ScenarioTests: XCTestCase {
             XCTAssertEqual(screen.receive(try app.vault.load().typingSteps(for: try app.item(id))), .typed)
             XCTAssertTrue(screen.fields == ["dummy-new", fixtureValue(5)], "등록한 값이 입력되지 않았다")
 
-            XCTAssertEqual(try app.edit(id) { $0.fields[1].value = fixtureValue(6) }, [])
+            XCTAssertTrue(try app.edit(id) { $0.fields[1].value = fixtureValue(6) })
             XCTAssertTrue(try app.text(id, "암호") == fixtureValue(6), "고친 값이 저장되지 않았다")
             XCTAssertTrue(try app.delete(id))
             try app.restore(id)
@@ -531,9 +531,9 @@ private final class ScenarioApp {
 
     // MARK: 쓰기
 
-    /// 「수정」 → 고치기 → 「저장」. 확인을 거절하면 nil, 저장하면 가리키게 된 기존 값의 경로다.
+    /// 「수정」 → 고치기 → 「저장」. 확인을 거절하면 false 다.
     @discardableResult
-    func edit(_ id: UUID, _ change: (inout RegisterForm) throws -> Void) throws -> [String]? {
+    func edit(_ id: UUID, _ change: (inout RegisterForm) throws -> Void) throws -> Bool {
         let contents = try vault.load()
         var form = RegisterForm.replacing(try XCTUnwrap(contents.item(id: id)), in: contents,
                                           pending: Rotation.pending(contents, itemID: id))
@@ -543,18 +543,18 @@ private final class ScenarioApp {
 
     /// 편집 · 등록 화면의 「저장」.
     @discardableResult
-    func save(_ form: RegisterForm) throws -> [String]? {
+    func save(_ form: RegisterForm) throws -> Bool {
         let draft = try form.build()
         asked = []
         do {
-            return try vault.update { contents -> [String] in
-                guard let paths = try contents.saveReferencingExisting(draft, confirm: { self.ask(ValueRemovalNotice.lastReference($0)) }) else {
+            try vault.update { contents in
+                guard try contents.saveConfirmingLastReference(draft, confirm: { self.ask(ValueRemovalNotice.lastReference($0)) }) else {
                     throw Declined()
                 }
-                return paths
             }
+            return true
         } catch is Declined {
-            return nil
+            return false
         }
     }
 
@@ -563,7 +563,7 @@ private final class ScenarioApp {
         var form = RegisterForm.new
         fill(&form)
         let known = Set(try vault.load().items.map(\.id))
-        guard try save(form) != nil else { throw Declined() }
+        guard try save(form) else { throw Declined() }
         return try XCTUnwrap(try vault.load().items.first { !known.contains($0.id) }).id
     }
 

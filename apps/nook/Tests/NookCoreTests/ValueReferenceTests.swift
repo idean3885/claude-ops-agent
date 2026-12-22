@@ -126,97 +126,97 @@ final class ValueReferenceTests: XCTestCase {
         XCTAssertEqual(contents, before)
     }
 
-    // MARK: 이미 있는 값을 넣은 편집 저장 (#1512)
+    // MARK: 같은 내용의 값은 연결하지 않는다 (#1552)
 
-    /// 확인을 물으면 실패하는 편집 저장. 가리키게 된 기존 값의 경로를 돌려준다.
-    private func saveUnasked(_ draft: ItemDraft, in contents: inout VaultContents) throws -> [String] {
-        try XCTUnwrap(try contents.saveReferencingExisting(draft, confirm: { _ in XCTFail("확인을 물었다"); return false }))
+    /// 확인을 물으면 실패하는 편집 저장.
+    private func saveUnasked(_ draft: ItemDraft, in contents: inout VaultContents) throws {
+        XCTAssertTrue(try contents.saveConfirmingLastReference(draft, confirm: { _ in XCTFail("확인을 물었다"); return false }))
     }
 
     private func blank(_ name: String) -> ItemDraft {
         ItemDraft(item: VaultItem(environment: "dev", name: name, destination: .none, fields: [], inputOrder: []))
     }
 
-    // 상황: 새 항목에 넣은 암호가 금고의 다른 항목 암호와 같다. 수정 화면에서 기존 암호를 그 값으로 바꿔도 같다.
-    // 기대: 묻지 않고 기존 값을 가리키고, 그 값의 「항목 › 필드」를 돌려준다. 같은 내용의 값이 둘이면 다음 회전부터 어긋난다.
-    func test_다른_항목과_같은_값을_저장하면_묻지_않고_그_값을_참조한다() throws {
+    // 상황: 새 항목 · 수정 화면에 금고의 다른 항목과 같은 내용을 넣어 저장한다. 다른 항목과 함께 쓰던 값을 같은 내용으로 바꿔도 같다.
+    // 기대: 각자 따로 값을 둔다. 내용이 같을 뿐인데 묶이면, 한쪽을 바꿀 때 사람이 모르는 다른 항목까지 바뀐다.
+    // 함께 쓰던 값은 함께 쓰는 그대로 바뀐다. 연결은 사람이 「참조 추가」로 만든 것뿐이다.
+    func test_다른_항목과_같은_내용을_저장해도_연결하지_않는다() throws {
         let existing = try webItem("a.example.com", name: "A", password: fixtureValue(1))
+        var shared = blank("B")
+        shared.addReference("pw", purpose: .password, valueID: existing.item.fields[1].valueID)
         let edited = try webItem("c.example.com", name: "C", password: fixtureValue(2))
-        var contents = try vaultContents(existing, edited)
-        let shared = existing.item.fields[1].valueID
+        var contents = try vaultContents(existing, shared, edited)
+        let sharedID = existing.item.fields[1].valueID
 
-        var new = blank("B")
+        var new = blank("D")
         new.addText("암호", fixtureValue(1))
-        XCTAssertEqual(try saveUnasked(new, in: &contents), ["dev/A › 암호"])
-        XCTAssertEqual(contents.item(id: new.item.id)?.fields.map(\.valueID), [shared])
+        try saveUnasked(new, in: &contents)
+        XCTAssertNotEqual(contents.item(id: new.item.id)?.fields.first?.valueID, sharedID)
+        XCTAssertEqual(Set(contents.usages(ofValue: sharedID).map(\.name)), ["A", "B"])
 
         var form = RegisterForm.replacing(edited.item, in: contents)
         form.fields[1].value = fixtureValue(1)
-        XCTAssertEqual(try saveUnasked(try form.build(), in: &contents), ["dev/A › 암호"])
-        XCTAssertEqual(contents.item(id: edited.item.id)?.fields[1].valueID, shared)
-        XCTAssertNil(contents.value(id: edited.item.fields[1].valueID), "같은 내용의 값이 남았다")
+        try saveUnasked(try form.build(), in: &contents)
+        XCTAssertEqual(contents.item(id: edited.item.id)?.fields[1].valueID, edited.item.fields[1].valueID)
+
+        var user = blank("E")
+        user.addText("user", "dummy-user", isSecret: false)
+        try saveUnasked(user, in: &contents)
+        XCTAssertNotEqual(contents.item(id: user.item.id)?.fields.first?.valueID, existing.item.fields[0].valueID, "이름과 값이 같은 계정이 묶였다")
+
+        var editing = RegisterForm.replacing(existing.item, in: contents)
+        editing.fields[1].value = fixtureValue(2)
+        try saveUnasked(try editing.build(), in: &contents)
+        XCTAssertEqual(Set(contents.usages(ofValue: sharedID).map(\.name)), ["A", "B"], "함께 쓰던 값이 갈라졌다")
+        XCTAssertTrue(contents.value(id: sharedID)?.value == fixtureValue(2), "함께 쓰는 값이 바뀌지 않았다")
     }
 
-    // 상황: A · B 가 함께 쓰는 암호를 A 의 수정 화면에서 C 의 암호와 같은 값으로 바꾼다.
-    // 기대: A · B 모두 C 의 값을 가리킨다. A 만 옮기면 B 에 같은 내용의 값이 따로 남아 다음 회전에서 B 의 로그인이 막힌다.
-    func test_함께_쓰던_값을_바꾸면_함께_쓰던_필드가_모두_옮겨_간다() throws {
+    // 상황: B 의 계정 · 암호가 A 의 값을 함께 쓴다. B 의 수정 화면에서 두 줄을 「연결 끊기」하고 암호만 새 값으로 바꿔 저장한다.
+    // 기대: B 는 같은 내용(계정)과 바꾼 내용(암호)의 새 값을 갖고, A 는 원래 값을 그대로 쓴다. 묻는 것 없이 저장된다.
+    // 떼지 못하면 이전 자동 연결로 묶인 필드를 지우고 다시 만들어야 한다.
+    func test_연결_끊기는_이_필드만_같은_내용의_새_값으로_뗀다() throws {
         let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
         var second = blank("B")
-        second.addReference("pw", purpose: .password, valueID: first.item.fields[1].valueID)
-        let third = try webItem("c.example.com", name: "C", password: fixtureValue(2))
-        var contents = try vaultContents(first, second, third)
+        second.addReference("계정", purpose: .account, valueID: first.item.fields[0].valueID)
+        second.addReference("암호", purpose: .password, valueID: first.item.fields[1].valueID)
+        var contents = try vaultContents(first, second)
 
-        var form = RegisterForm.replacing(first.item, in: contents)
+        var form = RegisterForm.replacing(try XCTUnwrap(contents.item(id: second.item.id)), in: contents)
+        XCTAssertEqual(form.sharedPlaces(at: 1), ["dev/A › 암호"])
+        form.detachValue(at: 0)
+        form.detachValue(at: 1)
+        XCTAssertTrue(form.isDetached(at: 1))
+        XCTAssertEqual(form.sharedPlaces(at: 1), [])
         form.fields[1].value = fixtureValue(2)
-        XCTAssertEqual(try saveUnasked(try form.build(), in: &contents), ["dev/C › 암호"])
-        XCTAssertEqual(Set(contents.usages(ofValue: third.item.fields[1].valueID).map(\.name)), ["A", "B", "C"])
-        XCTAssertNil(contents.value(id: first.item.fields[1].valueID))
+        try saveUnasked(try form.build(), in: &contents)
+
+        let detached = try XCTUnwrap(contents.item(id: second.item.id)).fields
+        XCTAssertFalse(detached.contains { first.item.fields.map(\.valueID).contains($0.valueID) }, "아직 A 의 값을 가리킨다")
+        XCTAssertEqual(contents.value(id: detached[0].valueID)?.value, "dummy-user")
+        XCTAssertTrue(contents.value(id: detached[1].valueID)?.value == fixtureValue(2), "바꾼 암호가 아니다")
+        XCTAssertTrue(contents.value(id: first.item.fields[1].valueID)?.value == fixtureValue(1), "A 의 암호가 바뀌었다")
     }
 
-    // 상황: 계정과 암호가 같은 값인 항목을 저장한다. 다른 항목에 그 값이 있을 때도 저장한다.
-    // 기대: 한 항목의 두 필드는 같은 값을 가리키지 않는다. 묶이면 암호만 바꿔도 계정이 함께 바뀐다.
-    func test_한_항목의_두_필드는_내용이_같아도_합치지_않는다() throws {
-        var draft = blank("A")
-        draft.addText("계정", fixtureValue(1))
-        draft.addText("암호", fixtureValue(1))
-        var contents = VaultContents()
-        XCTAssertEqual(try saveUnasked(draft, in: &contents), [])
-        XCTAssertEqual(contents.values.count, 2)
+    // 상황: 함께 쓰는 비밀 값을 화면에 내지 않은 채(「저장됨」) 연결만 끊고 저장한다.
+    // 기대: 저장돼 있던 내용을 그대로 옮긴다. 빈 값이 되면 로그인이 깨진다.
+    func test_비워_둔_비밀_줄을_떼어도_내용이_옮겨_간다() throws {
+        let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
+        var second = blank("B")
+        second.addReference("암호", purpose: .password, valueID: first.item.fields[1].valueID)
+        var contents = try vaultContents(first, second)
 
-        var other = blank("B")
-        other.addText("계정", fixtureValue(1))
-        other.addText("암호", fixtureValue(1))
-        _ = try saveUnasked(other, in: &contents)
-        let fields = try XCTUnwrap(contents.item(id: other.item.id)).fields
-        XCTAssertNotEqual(fields[0].valueID, fields[1].valueID)
+        var form = RegisterForm.replacing(try XCTUnwrap(contents.item(id: second.item.id)), in: contents)
+        XCTAssertTrue(form.keepsStoredValue(at: 0))
+        form.detachValue(at: 0)
+        try saveUnasked(try form.build(), in: &contents)
+        let field = try XCTUnwrap(contents.item(id: second.item.id)?.fields.first)
+        XCTAssertNotEqual(field.valueID, first.item.fields[1].valueID)
+        XCTAssertTrue(contents.value(id: field.valueID)?.value == fixtureValue(1), "내용이 옮겨지지 않았다")
     }
 
-    // 상황: 금고에 빈 값 · 비밀이 아닌 값 · 종류가 다른 값 · 삭제 예정 항목만 쓰는 값이 있고, 같은 내용을 새 항목에 넣어 저장한다.
-    // 기대: 모두 따로 둔다. 빈 값을 묶으면 한쪽을 채울 때 다른 항목도 채워지고, 비밀이 아닌 값을 가리키면 비밀이 화면에 보이며,
-    // 삭제 예정 항목은 목록에 없어 사람이 안내를 확인할 수 없다.
-    func test_빈_값과_비밀이_아닌_값과_종류가_다른_값은_참조하지_않는다() throws {
-        var existing = blank("A")
-        existing.addText("빈 값", "")
-        existing.addText("공개", fixtureValue(1), isSecret: false)
-        existing.addFile("KEY", contents: Data(fixtureValue(2).utf8), fileName: "k.pem")
-        var gone = blank("지운 항목")
-        gone.addText("암호", fixtureValue(3))
-        var contents = try vaultContents(existing, gone)
-        contents.delete(id: gone.item.id, at: Date(timeIntervalSince1970: 1_800_000_000))
-        let valueCount = contents.values.count
-
-        var draft = blank("B")
-        draft.addText("빈 값", "")
-        draft.addText("비밀", fixtureValue(1))
-        draft.addText("글자", Data(fixtureValue(2).utf8).base64EncodedString())
-        draft.addText("암호", fixtureValue(3))
-        XCTAssertEqual(try saveUnasked(draft, in: &contents), [])
-        XCTAssertEqual(contents.values.count, valueCount + 4)
-    }
-
-    // 상황: 회전 보류(대상에서 이미 바꿨을 수 있는 새 값)가 남은 암호를 다른 항목과 같은 값으로 바꿔 저장한다.
-    // 기대: 옮기지 않고 보류가 남는다. 값을 옮기면 보류도 지워져 대상의 새 값을 잃는다.
-    func test_회전_보류가_남은_값은_옮기지_않는다() throws {
+    // 상황: 회전 보류(대상에서 이미 바꿨을 수 있는 새 값)가 남은 암호를 다른 값으로 저장한다.
+    // 기대: 보류가 남는다. 보류를 지우면 대상의 새 값을 잃는다.
+    func test_회전_보류가_남은_값은_다른_값으로_저장해도_보류가_남는다() throws {
         let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
         let second = try webItem("b.example.com", name: "B", password: fixtureValue(2))
         var contents = try vaultContents(first, second)
@@ -225,7 +225,7 @@ final class ValueReferenceTests: XCTestCase {
 
         var draft = ItemDraft(item: first.item)
         draft.values = [.text(fixtureValue(2), isSecret: true, name: "암호", id: proposed.valueID)]
-        XCTAssertEqual(try saveUnasked(draft, in: &contents), [])
+        try saveUnasked(draft, in: &contents)
         XCTAssertEqual(contents.pending, [proposed])
     }
 }

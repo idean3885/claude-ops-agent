@@ -1,7 +1,7 @@
 import AppKit
 import NookDesign
 
-/// 고른 영역 옆의 도구 줄. 쓰는 순서대로 둔다:
+/// 고른 영역 옆의 도구 막대. 쓰는 순서대로 둔다:
 /// 사각형 · 채우기 | 직선 · 화살표 · 텍스트 · 펜 | 색 | 실행 취소 · 다시 실행 | 설정 | 핀 · 저장 · 복사.
 /// 캡처를 끝내는 버튼 셋이 끝이고 그중 가장 자주 쓰는 복사가 맨 끝이다. 설정은 그 앞이다(docs/design/screens.md). 취소는 Esc 로만 한다.
 /// 펜은 마우스로 그리기 불편해 가장 적게 쓰므로 표시 도구의 마지막이다.
@@ -29,11 +29,6 @@ final class CaptureToolbar: NSView {
 
     private static let fillLabel = "채우기 · 비우기 (Space)"
 
-    /// 도구 줄에 덮이는 영역 손잡이의 자리(도구 줄 좌표). 덮인 절반을 도구 줄 위에 이어 그린다.
-    var handles: [CGPoint] = [] {
-        didSet { needsDisplay = true }
-    }
-
     private let handlers: Handlers
     private var toolButtons: [(MarkupTool, NSButton)] = []
     private var colorButtons: [(MarkupColor, NSButton)] = []
@@ -48,6 +43,9 @@ final class CaptureToolbar: NSView {
         didSet { applyStyle() }
     }
 
+    /// 설정 윈도우의 미리보기가 바꾼 값을 바로 보인다.
+    func apply(_ style: ToolbarStyle) { self.style = style }
+
     init(_ handlers: Handlers) {
         self.handlers = handlers
         super.init(frame: .zero)
@@ -61,7 +59,7 @@ final class CaptureToolbar: NSView {
         fillButton = button("square.lefthalf.filled", Self.fillLabel, #selector(flipFill))
         undoButton = button("arrow.uturn.backward", "실행 취소 (⌘Z)", #selector(undoLast))
         redoButton = button("arrow.uturn.forward", "다시 실행 (⇧⌘Z)", #selector(redoLast))
-        settingsButton = button(ActionIcon.settings.rawValue, "도구 줄 설정", #selector(flipSettings))
+        settingsButton = button(ActionIcon.settings.rawValue, "도구 막대 설정", #selector(flipSettings))
         colorButtons = MarkupColor.allCases.map { color in
             let swatch = button(nil, color.name, #selector(pickColor), width: 20)
             swatch.tag = color.rawValue
@@ -99,7 +97,7 @@ final class CaptureToolbar: NSView {
 
     @objc private func flipSettings() { setSettings(shown: !showsSettings) }
 
-    /// 설정 줄을 도구 줄 아래에 잇는다. 같은 바탕 위에 가로선으로만 나눈다.
+    /// 설정 줄을 도구 막대 아래에 잇는다. 같은 바탕 위에 가로선으로만 나눈다.
     func setSettings(shown: Bool) {
         guard shown != showsSettings else { return }
         settings?.removeFromSuperview()
@@ -132,12 +130,14 @@ final class CaptureToolbar: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // 모서리 · 테두리는 Nook 카드와 같은 토큰이다 (#1552).
+        let radius = SurfaceStyle.cornerRadius, inset = SurfaceStyle.borderWidth / 2
         style.fill.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        // 흰 화면을 어둡게 한 색과 비슷해 테두리로 경계를 보인다.
-        NSColor.labelColor.withAlphaComponent(0.28).setStroke()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5).stroke()
-        handles.forEach(CaptureView.drawHandle)
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        NSColor.labelColor.withAlphaComponent(SurfaceStyle.borderOpacity).setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: radius - inset, yRadius: radius - inset)
+        border.lineWidth = SurfaceStyle.borderWidth
+        border.stroke()
     }
 
     private static func swatch(_ color: MarkupColor, isPicked: Bool, onDark: Bool) -> NSImage {
@@ -161,7 +161,7 @@ final class CaptureToolbar: NSView {
         return image
     }
 
-    /// 도구 줄 빈자리를 눌러도 영역을 다시 고르지 않게 한다.
+    /// 도구 막대 빈자리를 눌러도 영역을 다시 고르지 않게 한다.
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 

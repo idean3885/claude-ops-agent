@@ -66,11 +66,6 @@ public struct VaultValue: Equatable, Codable, Identifiable {
     public var fileContents: Data? {
         isFile ? Data(base64Encoded: value) : nil
     }
-
-    /// 같은 값인가. 종류와 내용만 본다. 저장할 때 가리킬 기존 값을 찾는 데 쓴다.
-    func hasSameValue(as other: VaultValue) -> Bool {
-        kind == other.kind && value == other.value
-    }
 }
 
 /// 필드와 그 필드가 참조하는 값. 타이핑 · 실행처럼 값이 필요한 자리만 금고 본문(VaultContents.resolvedFields)에서 받아 쓴다.

@@ -17,7 +17,7 @@ final class HoverButton: NSButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
-    /// 올려 둔 채 도구 줄이 숨으면 벗어났다는 신호가 오지 않는다.
+    /// 올려 둔 채 도구 막대가 숨으면 벗어났다는 신호가 오지 않는다.
     override func viewDidHide() {
         super.viewDidHide()
         isHovering = false

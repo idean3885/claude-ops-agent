@@ -181,8 +181,7 @@ final class ScreenStateTests: XCTestCase {
         var contents = try vaultContents(first, second)
         var form = RegisterForm.replacing(second.item, in: contents)
         form.memo = "메모"
-        let paths = try XCTUnwrap(try contents.saveReferencingExisting(try form.build(), confirm: { _ in false }))
-        XCTAssertNil(ExistingValueNotice.referenced(paths))
+        XCTAssertTrue(try contents.saveConfirmingLastReference(try form.build(), confirm: { _ in false }))
         XCTAssertEqual(contents.item(id: second.item.id)?.fields.map(\.valueID), second.item.fields.map(\.valueID))
     }
 
@@ -286,24 +285,13 @@ final class ScreenStateTests: XCTestCase {
         XCTAssertEqual(apiOverview.delegations, ["API 통신: 읽기 켬 · 쓰기 꺼짐"])
     }
 
-    // MARK: 팝오버 · 알림
-
-    // 상황: 팝오버를 연다.
-    // 기대: 사용 안내 한 줄에 앱이 등록한 단축키와 입력 길(항목 줄 「입력」)이 들어간다 (#1507).
-    func test_사용_안내는_등록한_단축키를_넣는다() {
-        let key = HotKeyLabel.text(control: true, option: true, shift: false, command: true, key: "L")
-        XCTAssertEqual(key, "⌃⌥⌘L")
-        XCTAssertEqual(UsageGuide.text(hotKey: key), "입력란에 커서 → ⌃⌥⌘L → 항목 줄 「입력」")
-    }
+    // MARK: 알림
 
     // 상황: 에이전트 줄에 조치 안내를 붙일지 정한다.
-    // 기대: 할 일이 없으면 없고, 다시 확인할 어댑터가 있으면 설정의 어댑터로, 알림이 꺼져 있으면 에이전트로 보낸다.
+    // 기대: 다시 확인할 어댑터가 있을 때만 설정의 어댑터로 보낸다. 알림 권한은 보지 않는다(실행은 이미 사람이 승인한다, #1552).
     func test_조치가_필요할_때만_설정으로_가는_안내_줄을_붙인다() {
-        XCTAssertNil(AgentAttention.evaluate(notificationsAllowed: true, reconfirm: []))
-        XCTAssertNil(AgentAttention.evaluate(notificationsAllowed: nil, reconfirm: []))
-        XCTAssertEqual(AgentAttention.evaluate(notificationsAllowed: false, reconfirm: [])?.section, .agent)
-        XCTAssertEqual(AgentAttention.evaluate(notificationsAllowed: false, reconfirm: ["배포 도구"]),
-                       .adapterNeedsReconfirmation("배포 도구"))
+        XCTAssertNil(AgentAttention.evaluate(reconfirm: []))
+        XCTAssertEqual(AgentAttention.evaluate(reconfirm: ["배포 도구"]), .adapterNeedsReconfirmation("배포 도구"))
         XCTAssertEqual(AgentAttention.adapterNeedsReconfirmation("배포 도구").section, .adapter)
     }
 
@@ -334,6 +322,28 @@ final class ScreenStateTests: XCTestCase {
     private func apiForm() -> RegisterForm {
         let draft = try! apiDraft()
         return RegisterForm.replacing(draft.item, in: try! vaultContents(draft))
+    }
+
+    // MARK: 가림 기본값 (#1552)
+
+    // 상황: 계정 · 암호 · 주소 필드가 있는 항목을 조회 화면과 수정 화면으로 연다. 계정 값은 처음 등록할 때처럼 비밀로 저장돼 있다.
+    // 기대: 암호는 가리고 계정 · 주소는 보인다. 수정 화면도 계정 칸을 채워 보이고 암호 칸만 비워 가린다.
+    // 계정까지 가리면 사람이 어느 계정인지 확인하려고 매번 눈 버튼을 눌러야 한다.
+    func test_암호는_가리고_계정과_주소는_보인다() throws {
+        var draft = ItemDraft(item: VaultItem(environment: "dev", name: "서버", destination: .none, fields: [], inputOrder: []))
+        draft.addField("user", purpose: .account, value: .text("dummy-user", isSecret: true))
+        draft.addField("pw", purpose: .password, value: .text(fixtureValue(1), isSecret: true))
+        draft.addField("host", purpose: .address, value: .text("10.0.0.1", isSecret: false))
+        let contents = try vaultContents(draft)
+        let item = try XCTUnwrap(contents.item(id: draft.item.id))
+
+        let overview = ItemOverview.make(item, in: contents, at: clock.now)
+        XCTAssertEqual(overview.fields.map(\.value), ["dummy-user", nil, "10.0.0.1"])
+
+        let form = RegisterForm.replacing(item, in: contents)
+        XCTAssertEqual(form.fields.map(\.value), ["dummy-user", "", "10.0.0.1"])
+        XCTAssertEqual((0..<3).map(form.hidesValue(at:)), [false, true, false])
+        XCTAssertTrue(try form.build().item.fields.map(\.valueID) == item.fields.map(\.valueID), "그대로 둔 값이 새 값이 됐다")
     }
 }
 

@@ -3,7 +3,7 @@ import XCTest
 @testable import NookCore
 
 /// 단축키 입력 · 조회 화면 복사 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
-/// 관리 윈도우를 단축키 · 탭 · Finder 중 어디로 열든 바로 전에 쓰던 앱에 입력한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
+/// 금고 윈도우를 단축키 · 탭 · Finder 중 어디로 열든 바로 전에 쓰던 앱에 입력한다. 입력은 항목 줄의 「입력」으로만 하고, 복사는 조회 화면의 텍스트 필드만 한다.
 /// 실패 메시지에 값을 싣지 않는다: 값은 비교 대상에 넣지 않는다.
 final class ItemInputTests: XCTestCase {
     private let clock = TestClock()
@@ -13,7 +13,7 @@ final class ItemInputTests: XCTestCase {
 
     // MARK: 「입력」 버튼
 
-    // 상황: 관리 윈도우를 단축키 · 탭 · Finder 중 하나로 열었다.
+    // 상황: 금고 윈도우를 단축키 · 탭 · Finder 중 하나로 열었다.
     // 기대: 입력 순서가 있는 항목 줄의 「입력」은 늘 누를 수 있다. 여는 방법에 따라 꺼지면 사람은 왜 꺼졌는지 모른다.
     func test_관리_윈도우를_어디서_열든_입력을_누를_수_있다() throws {
         XCTAssertEqual(InputButton.of(try webItem().item), .enabled)
@@ -62,8 +62,8 @@ final class ItemInputTests: XCTestCase {
         XCTAssertEqual(InputButton.of(draft.item), .hidden)
     }
 
-    // 상황: 같은 항목 목록을 팝오버와 관리 윈도우가 함께 그린다.
-    // 기대: 「입력」은 관리 윈도우 목록에만 있다. 팝오버 목록은 항목을 여는 자리다.
+    // 상황: 같은 항목 목록을 팝오버와 금고 윈도우가 함께 그린다.
+    // 기대: 「입력」은 금고 윈도우 목록에만 있다. 팝오버 목록은 항목을 여는 자리다.
     func test_입력은_관리_윈도우_목록에만_둔다() throws {
         let item = try webItem().item
         XCTAssertEqual(ItemListRow.rows([item], at: clock.now).map(\.input), [.hidden])
@@ -79,7 +79,7 @@ final class ItemInputTests: XCTestCase {
         XCTAssertTrue(InputTarget.remembers(AppIdentity(pid: 201, bundleID: nil), own: own, nookBundleIDs: nook))
     }
 
-    // 상황: 브라우저를 쓰다가 상단 바의 탭 · 관리 윈도우 · 화면 캡처를 연다.
+    // 상황: 브라우저를 쓰다가 상단 바의 탭 · 금고 윈도우 · 화면 캡처를 연다.
     // 기대: Nook 의 앱은 기억하지 않아 브라우저가 그대로 남는다. 기억하면 「입력」이 Nook 의 입력란에 값을 친다.
     func test_Nook_의_앱이_앞에_와도_그_전에_쓰던_앱을_지킨다() {
         XCTAssertEqual(nook.count, Module.all.count + 1)

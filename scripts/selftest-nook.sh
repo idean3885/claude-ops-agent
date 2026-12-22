@@ -310,7 +310,7 @@ BEFORE="$(cat "$SUPPORT_DIR/update-status.json")"; mkdir "$SUPPORT_DIR/update.lo
 request v10.12.0 0.12.0; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json")" = "$BEFORE" ] && [ -d "$SUPPORT_DIR/update.lock" ]; } || UPDATE_FAILS="$UPDATE_FAILS 겹쳐돎"
 rm -rf "$SUPPORT_DIR/update.lock" "$SUPPORT_DIR/update-request"
-grep -A6 'if updates.resume() {' "$SOURCES/NookShell/ShellDelegate.swift" | grep -q 'self.open(.home)' || UPDATE_FAILS="$UPDATE_FAILS 다시켜면홈"
+grep -A6 'if updates.resume() || hasNotes {' "$SOURCES/NookShell/ShellDelegate.swift" | grep -q 'self.open(.home)' || UPDATE_FAILS="$UPDATE_FAILS 다시켜면홈"
 # 판정(UpdateWait)은 단위 테스트가 보고, 여기서는 켜져 있는 앱이 그 판정으로 기다림을 끝내는지 본다.
 grep -A1 'wait.isLost(progress' "$SOURCES/NookShell/UpdateFlow.swift" | grep -q 'stopWaiting()' || UPDATE_FAILS="$UPDATE_FAILS 기다림끝냄"
 { [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
@@ -342,10 +342,18 @@ RAW_NUMBERS="$(grep -rnE --include='*.swift' "$RAW_NUMBER" "${SCREENS[@]}" | gre
 GLASS='\.glassEffect[[:space:]]*\(|\.(ultraThin|thin|regular|thick|ultraThick|bar)Material\b'
 GLASS_OUTSIDE="$(grep -rnE --include='*.swift' "$GLASS" "${SCREENS[@]}" | grep -v "^$UI_PARTS/GlassCard.swift:" || true)"
 GLASS_EFFECT="$(grep -rnE --include='*.swift' '\.glassEffect[[:space:]]*\(' "${SCREENS[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
-if [ -f "$UI_PARTS/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS_OUTSIDE" ] && [ -z "$GLASS_EFFECT" ]; then
-  ok "화면 코드는 토큰 이름만 쓰고 재질은 카드 부품 한 곳, 시스템 유리 효과 없음"
+# 가로선은 공통 부품 SeparatorLine 하나로만 그린다 (#1552). 화면마다 Divider() 를 쓰면 두께 · 색 · 끝 모양이 갈린다.
+RAW_DIVIDER="$(grep -rnE --include='*.swift' '\bDivider[[:space:]]*\(' "${SCREENS[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+grep -q 'public struct SeparatorLine' "$UI_PARTS/Components.swift" 2>/dev/null || RAW_DIVIDER="$RAW_DIVIDER SeparatorLine 부품 없음"
+# 스크롤은 공통 부품 ScrollArea 하나로만 만든다 (#1552). 화면마다 ScrollView 를 쓰면 막대 · 가장자리 흐림이 갈리고, 막대가 폭을 흔든다.
+RAW_SCROLL="$(grep -rnE --include='*.swift' '\bScrollView[[:space:]]*[({]' "${SCREENS[@]}" | grep -v "^$UI_PARTS/ScrollArea.swift:" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+# 상태 점은 공통 부품 StatusDot 하나로만 그린다 (#1552). 화면마다 Circle() 에 색 · 크기를 두면 신호등 색이 갈린다.
+RAW_DOT="$(grep -rnE --include='*.swift' '\bCircle[[:space:]]*\(' "${SCREENS[@]}" | grep -v "^$UI_PARTS/" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+RAW_DIVIDER="$RAW_DIVIDER$RAW_SCROLL$RAW_DOT"
+if [ -f "$UI_PARTS/Tokens.swift" ] && [ -z "$RAW_NUMBERS" ] && [ -z "$GLASS_OUTSIDE" ] && [ -z "$GLASS_EFFECT" ] && [ -z "$RAW_DIVIDER" ]; then
+  ok "화면 코드는 토큰 이름만 쓰고 재질은 카드 부품 한 곳, 시스템 유리 효과 없음, 가로선은 SeparatorLine · 스크롤은 ScrollArea · 상태 점은 StatusDot 하나"
 else
-  fail "화면 코드에 숫자 직접 사용 또는 카드 밖 유리 효과:"; echo "$RAW_NUMBERS$GLASS_OUTSIDE$GLASS_EFFECT"
+  fail "화면 코드에 숫자 직접 사용 · 카드 밖 유리 효과 · 공통 부품 밖 가로선 · 스크롤 · 상태 점:"; echo "$RAW_NUMBERS$GLASS_OUTSIDE$GLASS_EFFECT$RAW_DIVIDER"
 fi
 
 # 13b. 테두리 없는 버튼에는 모두 호버 배경이 있다 (docs/design/screens.md, #1488). 빠져도 컴파일 · 테스트에 신호가 없다.
@@ -355,18 +363,40 @@ HOVER_MISSING="$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
   plain { if ($0 !~ /\.(hoverHighlight|textButtonHover)\(\)/) print FILENAME ":" FNR - 1; plain = 0 }
   /\.buttonStyle\(\.(plain|borderless)\)/ { plain = 1 }' {} +)"
 HOVER_MISSING="$HOVER_MISSING$(grep -rnE --include='*.swift' 'NSButton\([^)]+\)' "$SOURCES/NookCaptureKit" || true)"
+# 글자 버튼도 모두 .buttonKind 를 거쳐 호버 음영을 받는다 (#1552). 아이콘 · 토글 부품과 테두리 없는 버튼(.plain)은 위에서 본다.
+HOVER_MISSING="$HOVER_MISSING$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
+  FNR == 1 { open = 0 }
+  open && /\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/ { open = 0 }
+  open && FNR - start > 8 { print FILENAME ":" start; open = 0 }
+  /(^|[^A-Za-z])Button\(/ && !/(IconButton|HoverButton|ToggleIcon)\(/ { if (open) print FILENAME ":" start; open = !/\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/; start = FNR }
+  END { if (open) print FILENAME ":" start }' {} +)"
 if [ -z "$HOVER_MISSING" ] && grep -q 'HoverStyle.opacity' "$UI_PARTS/Tokens.swift" \
   && grep -q 'HoverStyle.opacity' "$SOURCES/NookCaptureKit/HoverButton.swift"; then
-  ok "테두리 없는 버튼은 모두 공통 호버 배경을 쓴다 (셸 · Secrets · Capture)"
+  ok "테두리 없는 버튼과 글자 버튼은 모두 공통 호버를 쓴다 (셸 · Secrets · Capture)"
 else
-  fail "호버 배경이 없는 테두리 없는 버튼:"; echo "$HOVER_MISSING"
+  fail "호버가 없는 버튼:"; echo "$HOVER_MISSING"
 fi
 
-# 13e. 항목 목록은 줄 전체를 눌러 상세로 들어간다 (docs/design/screens.md, #1488). 줄의 모양을 정하지 않으면 글자 위만 눌린다.
-if awk '/maxWidth: \.infinity, alignment: \.leading/ { wide = NR } /\.contentShape\(Rectangle\(\)\)/ && wide && NR - wide <= 4 { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/StatusPopover.swift"; then
-  ok "항목 목록은 줄 전체를 눌러 들어간다"
+# 13e. 항목 줄은 누르지 않고, 상세로 가는 길은 줄마다 보이는 「상세 · 수정」 버튼이다 (docs/design/screens.md, #1552).
+#     「입력」 버튼이 있는 줄은 눌러 볼 생각을 하지 않아, 줄 클릭으로 두면 상세 · 수정이 숨는다.
+LINE_FILE="$SOURCES/NookSecrets/ItemListLine.swift"
+if grep -q 'IconButton(\.detail, help: "상세 · 수정")' "$LINE_FILE" && ! grep -qE 'Button \{ open\(|\.contentShape\(' "$LINE_FILE" \
+  && grep -q 'case detail = "square.and.pencil"' "$SOURCES/NookDesign/ActionIcon.swift"; then
+  ok "항목 줄은 상세 · 수정 버튼으로 들어가고 줄 자체는 누르지 않는다"
 else
-  fail "항목 목록의 줄에 누를 수 있는 영역(contentShape)이 없다"
+  fail "항목 줄에 상세 · 수정 버튼이 없거나 줄을 누르는 자리가 남아 있다"
+fi
+
+# 13f. 모든 앱 화면의 톱니바퀴는 셸이 settings 신호를 보내고, 각 앱이 그 신호로 자기 설정을 연다 (#1552).
+#     신호 구독이 빠지면 톱니바퀴를 눌러도 아무 일이 없는데 화면 · 빌드 · 단위 테스트에는 신호가 없다.
+SHELL_SRC="$SOURCES/NookShell"
+if grep -q 'deliver(\.settings, to:' "$SHELL_SRC/ShellDelegate.swift" \
+  && grep -q 'IconButton(\.settings' "$SHELL_SRC/ShellPanelView.swift" \
+  && grep -q 'ModuleSignal\.settings\.observe(\.secrets) { \[weak self\] _ in self?\.openSettings(focus: \.vault) }' "$SOURCES/NookSecrets/AppDelegate.swift" \
+  && grep -q 'ModuleSignal\.settings\.observe(\.capture) { \[weak self\] _ in self?\.openSettings() }' "$SOURCES/NookCaptureKit/CaptureApp.swift"; then
+  ok "앱 화면 톱니바퀴는 settings 신호로 Secrets 금고 설정 · Capture 설정을 연다"
+else
+  fail "앱 화면 톱니바퀴 → settings 신호 → 앱 설정 열기 연결이 빠졌다"
 fi
 
 # 13d. 금고가 열리면 10분 지난 삭제 예정 항목을 정리한다 (#1488). 앱이 잠금의 알림에 정리를 잇지 않으면 다시 열었을 때 지난 항목이 보인다.
@@ -423,9 +453,10 @@ else
 fi
 
 # 17. 전역 단축키는 둘이고 셸 한 곳만 등록한다 (#1488). 눌리면 그 모듈에 open 을 보낸다.
-#     ⌃⌥⌘L 은 Secrets 의 관리 윈도우를 열고(docs/design/secrets.md 「흐름」 단축키 입력, #1507), F1 은 화면 캡처만 시작한다.
-#     단축키를 더하면 사람이 외울 것이 늘고, 단축키가 관리 윈도우가 아닌 다른 창을 열면 입력 · 관리의 입구가 다시 갈린다.
-#     - 등록 호출(RegisterEventHotKey)은 소스 전체에 하나이고 셸의 GlobalHotKey.swift 에 있다. 키는 모듈 목록(Module.hotKey)에서만 온다
+#     ⌃⌥⌘L 은 Secrets 의 금고 윈도우를 열고(docs/design/secrets.md 「흐름」 단축키 입력, #1507), F1 은 화면 캡처만 시작한다.
+#     단축키를 더하면 사람이 외울 것이 늘고, 단축키가 금고 윈도우가 아닌 다른 창을 열면 입력 · 관리의 입구가 다시 갈린다.
+#     - 등록 호출(RegisterEventHotKey)은 소스 전체에 하나이고 셸의 GlobalHotKey.swift 에 있다. 키는 모듈 목록(Module.hotKey) 또는
+#       사람이 바꾼 설정(HotKeySettings, #1552)에서만 온다. 바꾼 키는 판정(rejection)을 거친 뒤에만 등록한다
 #     - 단축키를 만드는 자리 · 등록을 부르는 자리는 하나씩이고, 눌리면 start → deliver(.open) → ModuleLauncher.deliver 다
 #     - launchd 가 맡은 모듈(Secrets)은 앱으로 열지 않고 서비스를 불러 launchd 가 띄우게 한다. 앱으로 열면 nook 요청이 왔을 때 하나가 더 뜬다
 #     - Secrets 는 open 을 받으면 openFromHotKey 로 앞 앱을 기억하고 설정(관리) 윈도우를 띄운다. 주석 줄은 보지 않는다.
@@ -439,8 +470,17 @@ HOTKEY_SEND="$(func_body "$SHELL_MAIN" deliver)"
 HOTKEY_WAKE="$(func_body "$SOURCES/NookShell/ModuleLauncher.swift" deliver | grep -nE 'wake\(service\)|launch\(module' | head -1)"
 HOTKEY_FAILS=""
 { [ "$(grep -c . <<<"$HOTKEY_REGS")" = 1 ] && grep -q '/NookShell/GlobalHotKey.swift:' <<<"$HOTKEY_REGS"; } || HOTKEY_FAILS="$HOTKEY_FAILS 등록자리"
-{ [ "$(grep -c . <<<"$HOTKEY_MADE")" = 1 ] && grep -q '/NookShell/.*GlobalHotKey(module\.hotKey)' <<<"$HOTKEY_MADE" && [ -z "$HOTKEY_KEYS" ]; } || HOTKEY_FAILS="$HOTKEY_FAILS 목록밖키"
+HOTKEY_APPLY="$(func_body "$SHELL_MAIN" apply)"
+REJECT_AT="$(grep -n 'hotKeySettings\.rejection(' <<<"$HOTKEY_APPLY" | head -1 | cut -d: -f1)"
+MAKE_AT="$(grep -n 'makeHotKey(hotKey, for: module)' <<<"$HOTKEY_APPLY" | head -1 | cut -d: -f1)"
+{ [ "$(grep -c . <<<"$HOTKEY_MADE")" = 1 ] && grep -q '/NookShell/.*GlobalHotKey(hotKey)' <<<"$HOTKEY_MADE" && [ -z "$HOTKEY_KEYS" ] \
+  && grep -q 'makeHotKey(hotKeySettings\.hotKey(for: module), for: module)' "$SHELL_MAIN" \
+  && [ -n "$REJECT_AT" ] && [ -n "$MAKE_AT" ] && [ "$REJECT_AT" -lt "$MAKE_AT" ] \
+  && [ "$(grep -c 'makeHotKey(' "$SHELL_MAIN")" = 3 ]; } || HOTKEY_FAILS="$HOTKEY_FAILS 목록밖키"
 { [ "$(grep -c . <<<"$HOTKEY_CALLS")" = 1 ] && grep -q '/NookShell/.*start(module)' <<<"$HOTKEY_CALLS"; } || HOTKEY_FAILS="$HOTKEY_FAILS 눌렀을때"
+# 「기본값으로」도 판정을 거친다 (#1552): 판정 없이 저장하면 다른 모듈이 이미 쓰는 기본 키로 두 모듈이 같은 키가 된다.
+HOTKEY_RESET="$(func_body "$SHELL_MAIN" resetHotKey)"
+{ grep -q 'apply(module\.hotKey, to: module)' <<<"$HOTKEY_RESET" && ! grep -q '\.save(' <<<"$HOTKEY_RESET"; } || HOTKEY_FAILS="$HOTKEY_FAILS 기본값판정"
 grep -q 'deliver(\.open, to: module)' <<<"$HOTKEY_START" || HOTKEY_FAILS="$HOTKEY_FAILS 여는자리"
 grep -q 'ModuleLauncher\.deliver(signal, to: module' <<<"$HOTKEY_SEND" || HOTKEY_FAILS="$HOTKEY_FAILS open보내기"
 grep -q 'wake(service)' <<<"$HOTKEY_WAKE" || HOTKEY_FAILS="$HOTKEY_FAILS launchd가띄움"
@@ -448,12 +488,12 @@ grep -rqE --include='*.swift' 'ModuleSignal\.open\.observe\(\.secrets\).*openFro
 { grep -q 'rememberFrontApp()' <<<"$HOTKEY_OPEN" && grep -q 'showSettings(' <<<"$HOTKEY_OPEN"; } || HOTKEY_FAILS="$HOTKEY_FAILS 관리윈도우"
 [ "$(grep -cE 'hotKey: HotKey\(' "$SOURCES/NookModules/Module.swift")" = 2 ] || HOTKEY_FAILS="$HOTKEY_FAILS 개수"
 if [ -z "$HOTKEY_FAILS" ]; then
-  ok "전역 단축키는 셸이 모듈 목록의 둘만 등록하고 open 을 보낸다: 관리 윈도우(앞 앱을 기억한 뒤 연다) · 화면 캡처"
+  ok "전역 단축키는 셸이 모듈 목록(사람이 바꾼 키는 판정 뒤)의 둘만 등록하고 open 을 보낸다: 금고 윈도우(앞 앱을 기억한 뒤 연다) · 화면 캡처"
 else
   fail "전역 단축키:$HOTKEY_FAILS"; echo "$HOTKEY_REGS$HOTKEY_MADE$HOTKEY_CALLS$HOTKEY_KEYS"
 fi
 
-# 18. 입력은 관리 윈도우 항목 줄의 「입력」 버튼으로만 한다 (#1507). 키보드로 고르는 입력 전용 목록 윈도우와 그 키 처리가 없고,
+# 18. 입력은 금고 윈도우 항목 줄의 「입력」 버튼으로만 한다 (#1507). 키보드로 고르는 입력 전용 목록 윈도우와 그 키 처리가 없고,
 #     입력은 Nook 윈도우를 내린 뒤 앞 앱 대조(InputDecision)를 통과해야만 포트로 넘긴다.
 #     - 선택 창 파일(PickerController.swift · PickerFlow.swift)이 없다
 #     - 화면 코드 · NookCore 에 검색 칸 키 처리(doCommandBy) · Enter 선택(insertNewline) · 검색 입력란(NSSearchField)이 없다(팝오버 패널은 키 처리가 없어 보지 않는다)
@@ -481,7 +521,7 @@ if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && printf 
   && grep -q 'onTyped?()' "$SOURCES/NookSecrets/TypingController.swift" 2>/dev/null \
   && printf '%s' "$CLOSE_BODY" | grep -q 'itemViewWindow?.dismiss()' \
   && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()'; then
-  ok "입력 · 복사를 마치면 조회 화면과 관리 윈도우를 닫는다"
+  ok "입력 · 복사를 마치면 조회 화면과 금고 윈도우를 닫는다"
 else
   fail "입력 · 복사 뒤 윈도우를 닫지 않는다"
 fi
@@ -501,15 +541,20 @@ printf '0.2.3\n' > "$BUMP_LAB/VERSION"; printf '# 변경 기록\n\n## 0.2.3 (202
 bump() { NOOK_BUMP_DIR="$BUMP_LAB" bash "$PKG/scripts/bump.sh" "$@"; }
 BUMP_FAILS=""
 [ -z "$(bump next)$(bump release)" ] || BUMP_FAILS="$BUMP_FAILS 빈릴리즈"
-bump add minor "추가" >/dev/null; bump add patch "고침" >/dev/null
+bump add minor capture feat 1 "추가" >/dev/null; bump add patch secrets fix 2 "고침" >/dev/null
+# 말풍선에 그대로 보이므로 특수 문자 · 문장 끝 · 60자 넘는 줄은 쌓지 않는다 (#1552).
+! bump add patch secrets fix 3 "「붙여 넣기」 수정" 2>/dev/null && ! bump add patch secrets fix 3 "고친다" 2>/dev/null || BUMP_FAILS="$BUMP_FAILS 거절"
 [ "$(cat "$BUMP_LAB/VERSION")" = 0.2.3 ] || BUMP_FAILS="$BUMP_FAILS 쌓을때올림"
 [ "$(bump next)" = 0.3.0 ] && [ "$(bump release)" = 0.3.0 ] && [ "$(cat "$BUMP_LAB/VERSION")" = 0.3.0 ] || BUMP_FAILS="$BUMP_FAILS 릴리즈번호"
-[ "$(grep -c '^- ' "$BUMP_LAB/CHANGELOG.md")" = 3 ] && ! grep -qE 'Unreleased|\[minor\]' "$BUMP_LAB/CHANGELOG.md" || BUMP_FAILS="$BUMP_FAILS 변경기록"
+[ "$(grep -c '^- ' "$BUMP_LAB/CHANGELOG.md")" = 3 ] && ! grep -qE 'Unreleased|\[minor' "$BUMP_LAB/CHANGELOG.md" \
+  && grep -q '^### Capture$' "$BUMP_LAB/CHANGELOG.md" && grep -q '^#### 기능 추가 및 개선$' "$BUMP_LAB/CHANGELOG.md" && grep -q '^- 고침 (\[#2\](https://github.com/idean3885/claude-ops-agent/issues/2))$' "$BUMP_LAB/CHANGELOG.md" || BUMP_FAILS="$BUMP_FAILS 변경기록"
 [ -z "$(bump release)" ] && [ "$(cat "$BUMP_LAB/VERSION")" = 0.3.0 ] || BUMP_FAILS="$BUMP_FAILS 두번올림"
 grep -q 'apps/nook/scripts/bump.sh release' "$PKG/../../.github/workflows/release.yml" || BUMP_FAILS="$BUMP_FAILS 워크플로"
+# 바뀐 점 말풍선의 원천이 앱에 들어간다.
+grep -q 'CHANGELOG.md" "$APP/Contents/Resources/CHANGELOG.md"' "$PKG/scripts/build.sh" || BUMP_FAILS="$BUMP_FAILS 앱에변경기록"
 rm -rf "$BUMP_LAB"
 if [ -z "$BUMP_FAILS" ]; then
-  ok "앱 버전은 쌓을 때 그대로이고 릴리즈할 때 한 번만 오른다"
+  ok "앱 버전은 쌓을 때 그대로이고 릴리즈할 때 한 번만 오르며, 변경 기록은 분류와 이슈 링크로 끊긴다"
 else
   fail "앱 버전 올리기:$BUMP_FAILS"
 fi

@@ -3,7 +3,7 @@ import Foundation
 
 /// 금고 잠금 (docs/design/secrets.md 「흐름」 잠금 해제 · 처음 설정 · 지문 변경 · 새 기기 복원).
 ///
-/// 마스터 키는 지문 확인(보안 칩 키) 또는 복구 코드로만 풀고, 푼 뒤 승인 윈도우 15분 동안만 메모리에 둔다.
+/// 마스터 키는 보안 칩 키(금고의 인증 방식: Touch ID 또는 Mac 암호 · Touch ID 만, ADR-0061) 또는 복구 코드로만 풀고, 푼 뒤 승인 윈도우 15분 동안만 메모리에 둔다.
 /// 윈도우는 승인한 시각부터 재고 쓸 때마다 늘리지 않는다. 만료 · 잠그기 · 종료 · 화면 잠금 때 지운다.
 /// 지운 키는 참조를 놓아 CryptoKit 이 해제할 때 바이트를 0 으로 덮는다.
 public final class VaultLock: MasterKeySource {
@@ -30,6 +30,9 @@ public final class VaultLock: MasterKeySource {
     private var invalidated = false
     /// 보안 칩 키가 무효로 확인된 순간 부른다. 앱은 복구 코드 입력 화면을 띄운다.
     public var onNeedsRecovery: (() -> Void)?
+    /// Touch ID 만으로 쓰는 키인데 지금 Touch ID 를 쓸 수 없을 때 부른다. 앱은 복구 코드로 여는 화면을 띄운다 (#1552).
+    /// 키는 유효하므로 needsRecovery 로 바꾸지 않는다. 덮개를 열면 그대로 Touch ID 로 열린다.
+    public var onTouchIDUnavailable: (() -> Void)?
     /// 금고가 열린 순간 부른다(지문 · 복구 코드 · 새 금고). 금고를 여는 화면이 여럿이라, 여는 쪽마다 맡기면 하나를 빠뜨려도 드러나지 않는다.
     /// 여는 도중에 불리므로 받는 쪽은 금고를 바로 읽지 말고 다음 차례로 미룬다.
     public var onUnlock: (() -> Void)?
@@ -75,6 +78,9 @@ public final class VaultLock: MasterKeySource {
             invalidated = true
             onNeedsRecovery?()
             throw EnclaveFailure.invalidated
+        } catch EnclaveFailure.touchIDUnavailable {
+            onTouchIDUnavailable?()
+            throw EnclaveFailure.touchIDUnavailable
         }
     }
 
@@ -89,10 +95,13 @@ public final class VaultLock: MasterKeySource {
     }
 
     /// 처음 설정 1단계: 마스터 키 · 보안 칩 키 · 복구 코드를 만들고 두 방식으로 감싼다. 아직 쓰지 않는다.
-    public func prepareNewVault(random: (Int) throws -> Data = SecureRandom.bytes) throws -> NewVault {
+    /// 새 금고의 인증 방식은 기본(Touch ID 또는 Mac 암호)이다 (ADR-0061).
+    public func prepareNewVault(policy: UnlockPolicy = .default,
+                                random: (Int) throws -> Data = SecureRandom.bytes) throws -> NewVault {
         let masterKey = SymmetricKey(size: .bits256)
         let code = try RecoveryCode.generate(random: random)
-        let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try store.makeKey(), recoveryCode: code, random: random)
+        let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try store.makeKey(policy: policy), policy: policy,
+                                         recoveryCode: code, random: random)
         return NewVault(recoveryCode: code, header: header, masterKey: masterKey)
     }
 
@@ -124,10 +133,47 @@ public final class VaultLock: MasterKeySource {
         }
     }
 
+    /// 금고의 인증 방식(사람이 고른 것). 사람에게 묻지 않고 머리만 읽는다.
+    public func policy(_ vault: VaultFile) throws -> UnlockPolicy {
+        try KeySlots.chosenPolicy(of: try vault.readHeader())
+    }
+
+    /// 인증 방식을 고르기 전 금고(종류 1)를 기본 방식(Touch ID 또는 Mac 암호)으로 옮긴다 (ADR-0061).
+    /// 모든 금고가 같은 기본을 쓰게 하려는 것이고, 열려 있는 동안에만 메모리의 키로 다시 감싸 사람에게 더 묻지 않는다.
+    /// 옮겼으면 true. 잠겨 있거나 이미 옮겼으면 아무것도 바꾸지 않는다.
+    @discardableResult
+    public func migrateLegacy(_ vault: VaultFile) throws -> Bool {
+        expireIfDue()
+        guard let held, vault.exists else { return false }
+        let source = try vault.read()
+        let header = try VaultHeader.split(source).header
+        guard try KeySlots.isLegacy(header) else { return false }
+        let rewrapped = try KeySlots.replacingEnclave(header, masterKey: held.key, enclaveKey: try store.makeKey(policy: .default),
+                                                      policy: .default)
+        try vault.rewrite(from: source, header: rewrapped, key: held.key)
+        return true
+    }
+
+    /// 인증 방식 바꾸기 (ADR-0061). 금고가 열려 있어도 지금 방식으로 한 번 확인받고, 새 방식의 보안 칩 키로 다시 감싼다.
+    /// 복구 코드 자리는 그대로다. 이미 그 방식이면 묻지 않고 그대로 둔다.
+    public func changePolicy(_ vault: VaultFile, to policy: UnlockPolicy, reason: String) throws {
+        let source = try vault.read()
+        let header = try VaultHeader.split(source).header
+        guard try KeySlots.isLegacy(header) || KeySlots.chosenPolicy(of: header) != policy else { return }
+        expireIfDue()
+        let masterKey = try openWithFingerprint(header, reason: reason)
+        let rewrapped = try KeySlots.replacingEnclave(header, masterKey: masterKey, enclaveKey: try store.makeKey(policy: policy),
+                                                      policy: policy)
+        try vault.rewrite(from: source, header: rewrapped, key: masterKey)
+    }
+
+    /// 다시 감쌀 때 인증 방식은 원래 금고(또는 백업 사본)에서 사람이 고른 것을 둔다. 이전 금고는 기본으로 옮긴다.
     private func rewrap(_ vault: VaultFile, source: Data, code: RecoveryCode) throws {
         let header = try VaultHeader.split(source).header
         let masterKey = try KeySlots.openRecovery(header, code: code)
-        let rewrapped = try KeySlots.replacingEnclave(header, masterKey: masterKey, enclaveKey: try store.makeKey())
+        let policy = try KeySlots.chosenPolicy(of: header)
+        let rewrapped = try KeySlots.replacingEnclave(header, masterKey: masterKey, enclaveKey: try store.makeKey(policy: policy),
+                                                      policy: policy)
         try vault.rewrite(from: source, header: rewrapped, key: masterKey)
         invalidated = false
         hold(masterKey)

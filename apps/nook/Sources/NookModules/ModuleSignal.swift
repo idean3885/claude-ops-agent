@@ -4,7 +4,7 @@ import Foundation
 /// 비밀 값 · 항목 이름을 싣지 않고, 받는 쪽은 화면을 열고 닫는 일만 한다. 금고를 여는 일은 언제나 Touch ID 가 지킨다.
 public enum ModuleSignal: String, CaseIterable {
     // 셸 → 모듈
-    /// 주 동작을 시작한다(Secrets 관리 윈도우 · 화면 캡처). 단축키와 시작 버튼이 보낸다.
+    /// 주 동작을 시작한다(Secrets 금고 윈도우 · 화면 캡처). 단축키와 시작 버튼이 보낸다.
     case open
     /// 자기 팝오버를 anchor 아래에 띄운다.
     case panel
