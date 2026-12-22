@@ -551,6 +551,10 @@ bump add minor capture feat 1 "추가" >/dev/null; bump add patch secrets fix 2 
   && grep -q '^### Capture$' "$BUMP_LAB/CHANGELOG.md" && grep -q '^#### 기능 추가 및 개선$' "$BUMP_LAB/CHANGELOG.md" && grep -q '^- 고침 (\[#2\](https://github.com/idean3885/claude-ops-agent/issues/2))$' "$BUMP_LAB/CHANGELOG.md" || BUMP_FAILS="$BUMP_FAILS 변경기록"
 [ -z "$(bump release)" ] && [ "$(cat "$BUMP_LAB/VERSION")" = 0.3.0 ] || BUMP_FAILS="$BUMP_FAILS 두번올림"
 grep -q 'apps/nook/scripts/bump.sh release' "$PKG/../../.github/workflows/release.yml" || BUMP_FAILS="$BUMP_FAILS 워크플로"
+# 앱은 릴리즈에서 한 번만 빌드한다. PR 마다 빌드하면 러너와 보관 용량만 쓰고 릴리즈에는 쓰이지 않는다 (#1560).
+[ "$(sed -n '/^on:/,/^[a-z]*:$/p' "$PKG/../../.github/workflows/nook-build.yml" | grep -cE '^  [a-z_]+:')" = 1 ] \
+  && grep -q '^  workflow_call:' "$PKG/../../.github/workflows/nook-build.yml" \
+  && grep -q '^ *retention-days: 1$' "$PKG/../../.github/workflows/nook-build.yml" || BUMP_FAILS="$BUMP_FAILS 릴리즈에서만빌드"
 # 바뀐 점 말풍선의 원천이 앱에 들어간다.
 grep -q 'CHANGELOG.md" "$APP/Contents/Resources/CHANGELOG.md"' "$PKG/scripts/build.sh" || BUMP_FAILS="$BUMP_FAILS 앱에변경기록"
 rm -rf "$BUMP_LAB"
@@ -1086,7 +1090,7 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))' "$PKG/scripts/uninst
   mkdir -p "$LAB/oldver"; ditto "$LAB/v2/Nook.app" "$LAB/oldver/Nook.app"
   plutil -replace CFBundleShortVersionString -string 0.0.1 "$LAB/oldver/Nook.app/Contents/Info.plist"; adhoc "$LAB/oldver/Nook.app"
   expect 다른버전:포장 pack oldver "$SERVER/$TAG"; expect 다른버전 kept 78; restore
-  # 릴리즈 전 시험: 폴더의 앱도 같은 대조 · 서명을 지난다.
+  # --from: 폴더의 앱도 같은 대조 · 서명을 지난다.
   mkdir -p "$LAB/candidate"; expect 후보:포장 pack v2 "$LAB/candidate"
   cp -R "$LAB/candidate" "$LAB/candidate-bad"; printf x >> "$LAB/candidate-bad/Nook.zip"
   expect 바뀐후보 kept 78 --from "$LAB/candidate-bad"

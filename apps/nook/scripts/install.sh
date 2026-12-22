@@ -8,7 +8,7 @@
 #   - 매 실행(재실행 · 업데이트 포함): 서명 확인 1회. codesign 이 서명 키를 쓸 때 macOS 가 묻는다.
 #     키체인 암호를 넣고 「허용」을 누른다. 「항상 허용」은 누르지 않는다(누르면 고친 소스도 확인 없이 서명된다).
 #   bash install.sh [--from <폴더>] [--rotate-cert]
-#   --from  릴리즈에서 받는 대신 폴더의 Nook.zip · Nook.zip.sha256 을 쓴다. package.sh 나 PR 의 GitHub 빌드로 만든 것을 릴리즈 전에 시험할 때 쓴다.
+#   --from  릴리즈에서 받는 대신 폴더의 Nook.zip · Nook.zip.sha256 을 쓴다. package.sh 로 만든 것을 릴리즈 전에 설치해 볼 때 쓴다.
 #           대조 · 서명 · 교체는 릴리즈 설치와 같다.
 # 개발 도구(git · swift)를 쓰지 않는다. 받을 릴리즈는 이 스크립트와 함께 온 레포의 VERSION 이 정한다 (ADR-0057, #1533).
 #   --rotate-cert  서명 키를 make-cert.sh --rotate 로 새로 만든 뒤 이어서 설치한다(이전 방식 서명 키를 바꿀 때).
