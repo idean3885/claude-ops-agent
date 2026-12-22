@@ -41,6 +41,14 @@ enum ModuleLauncher {
         xpc_connection_send_barrier(connection) { xpc_connection_cancel(connection) }
     }
 
+    /// 설치 자리에 있는 앱의 버전. Bundle 은 읽은 정보를 기억해 앱을 바꾼 뒤에도 이전 값을 줄 수 있어 파일을 직접 읽는다.
+    static func installedVersion(_ module: Module) -> String? {
+        let info = NookPaths.app(module).appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: info),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return plist["CFBundleShortVersionString"] as? String
+    }
+
     static func isRunning(_ module: Module) -> Bool { !instances(module).isEmpty }
 
     private static func isReady(_ module: Module) -> Bool { instances(module).contains { $0.isFinishedLaunching } }

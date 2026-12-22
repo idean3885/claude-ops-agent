@@ -326,6 +326,10 @@ main ────────────────●─────
   ```bash
   bash scripts/selftest-nook.sh
   ```
+- [ ] **`scripts/retry-no-runner.sh` 를 고쳤으면 자체 점검을 실행한다.** 판정이 넓어지면 실제 빌드 실패가 되풀이 실행되고, 좁아지면 러너를 받지 못한 릴리즈가 신호 없이 멈춘다.
+  ```bash
+  bash scripts/selftest-retry-no-runner.sh
+  ```
 - [ ] CLAUDE.md 템플릿 부분과 프로젝트 부분 구분 유지
 - [ ] 적용 사례 레포에서 스킬이 정상 동작하는지 확인
 

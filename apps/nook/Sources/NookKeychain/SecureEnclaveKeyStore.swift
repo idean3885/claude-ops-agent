@@ -62,7 +62,7 @@ public final class SecureEnclaveKeyStore: EnclaveKeyStore {
         if policy == .touchIDOnly {
             var unavailable: NSError?
             if !context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &unavailable) {
-                throw EnclaveFailure.touchIDUnavailable
+                throw EnclaveFailure.touchIDUnavailable(Self.block((unavailable as? LAError)?.code))
             }
         }
         if let failure = Self.authenticate(context, policy: Self.evaluation(policy), reason: reason ?? self.reason) { throw failure }
@@ -84,6 +84,15 @@ public final class SecureEnclaveKeyStore: EnclaveKeyStore {
         }
         done.wait()
         return failure
+    }
+
+    /// Touch ID 를 지금 쓸 수 없는 사유. 덮개를 닫은 것은 따로 된 코드가 없어(실측 -4) 나머지로 본다 (#1558).
+    static func block(_ code: LAError.Code?) -> TouchIDBlock {
+        switch code {
+        case .biometryLockout?: return .lockedOut
+        case .biometryNotEnrolled?: return .notEnrolled
+        default: return .notReachable
+        }
     }
 
     /// 지문 확인 단계의 실패를 나눈다. 취소류는 잠긴 채 다음 동작에서 다시 묻고, 나머지는 지문을 쓸 수 없는 상태다.

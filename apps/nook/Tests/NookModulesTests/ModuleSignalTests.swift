@@ -27,6 +27,20 @@ final class ModuleSignalTests: XCTestCase {
         }
     }
 
+    // 상황: 업데이트가 Nook 만 바꾸고 안의 앱은 바꾸지 못했다.
+    // 기대: 그 앱이 실행 중인 버전을 보이고 다르다고 표시한다. 버전을 알리지 않는 이전 앱도 다르다고 본다 (#1558).
+    func test_실행_중인_버전이_Nook_과_다르면_표시한다() {
+        func line(_ version: String?) -> ModuleVersionLine? {
+            let status = ModuleStatus(level: .ok, text: "준비됨", version: version.flatMap(AppVersion.init))
+            return .of(status: ModuleStatus(status.info), installed: "0.35.0", shell: "0.35.0")
+        }
+        XCTAssertEqual(line("0.35.0"), .init(text: "버전 0.35.0", isMismatch: false))
+        XCTAssertEqual(line("0.34.0"), .init(text: "버전 0.34.0", isMismatch: true))
+        XCTAssertEqual(line(nil)?.isMismatch, true)
+        XCTAssertEqual(ModuleVersionLine.of(status: nil, installed: "0.34.0", shell: "0.35.0")?.text, "버전 0.34.0", "떠 있지 않으면 설치된 앱의 버전")
+        XCTAssertNil(ModuleStatus(["level": "ok", "text": "준비됨", "version": "가짜 문구"])?.version)
+    }
+
     // 아무 프로세스나 보낼 수 있어, 모르는 모양과 긴 문구는 셸 화면에 싣지 않는다.
     func test_모양이_다른_상태는_읽지_않는다() {
         XCTAssertNil(ModuleStatus([:]))

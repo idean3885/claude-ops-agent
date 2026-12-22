@@ -14,7 +14,7 @@
 | 흐림 `Emphasis` | `pending` | 삭제 예정 줄의 이름 불투명도. |
 | 상태 신호등 `StatusLight` | `on` · `off` · `alert` · `size` | 녹색(켜짐 · 열림 · 정상) · 회색(꺼짐 · 잠김 · 대기) · 적색(사람이 조치해야 함)과 점 지름(8pt). 화면은 상태를 이 셋 중 하나로 옮깁니다. |
 | 토글 색 `ToggleLook` | `on` · `off` | 켜고 끄는 아이콘(`ToggleIcon`)의 색. 켜짐은 글자색(밝은 화면에서 검정), 꺼짐은 회색입니다. 강조색(파랑)은 쓰지 않습니다. 버튼(`ButtonKind` · `IconButton`)과 따로 정합니다. |
-| 색 `Palette` | `muted` · `warning` · `ok` · `cardBorder` · `separator` · `hoverFill` 등 | 시스템 색을 쓰임 이름으로 부릅니다. `separator` · `separatorThickness` · `separatorTaper` 는 가로 구분선의 색 · 굵기 · 양 끝 얇아지는 구간입니다. |
+| 색 `Palette` | `muted` · `warning` · `ok` · `cardBorder` · `separator` · `hoverFill` 등 | 시스템 색을 쓰임 이름으로 부릅니다. `separator` · `separatorThickness` · `separatorTaper` 는 가로 구분선의 색 · 굵기 · 양 끝 얇아지는 구간이고, `scrollShade` 는 스크롤 가장자리 그라데이션의 색입니다. |
 | 글자 모양 `TextStyle` | `sectionTitle` · `note` · `warning` · `success` · `code` 등 | 글꼴과 글자 색을 묶었습니다. `.textStyle(.note)` 로 씁니다. |
 
 | 부품 | 무엇 |
@@ -23,7 +23,7 @@
 | `AppHeader` | 앱 화면의 머리. 탭 줄 바로 아래에 앱 아이콘(`AppIconSize.page`) · 이름 · 설명 한 줄을 둡니다. 모든 앱 화면이 셸의 같은 틀(머리 · 상태 줄 · 한 줄에 단축키 · 「바꾸기」 · 바꾼 뒤에만 「기본값으로」 아이콘 · 시작 버튼 · 설정 톱니바퀴)이라 탭을 바꿔도 같은 자리 · 같은 모양입니다(#1552, 이전에는 Secrets 가 자기 팝오버를 그렸습니다). 아이콘은 `AppIconImage` 로 앱 번들의 아이콘 파일을 그대로 읽습니다(`NSApp.applicationIconImage` 는 macOS 가 판을 씌워 작게 보입니다). |
 | `SectionTitle` | 카드 제목 |
 | `StatusDot` | 상태 신호등 점. 색은 `StatusLight` 이고, 마우스를 올리면 상태 이름이 보입니다. 셸의 모듈 상태 · 금고 · 에이전트가 같이 씁니다. 화면에서 `Circle()` 로 점을 그리면 selftest 가 실패합니다. |
-| `ScrollArea` | 스크롤 영역. 화면의 스크롤은 모두 이 부품입니다. 스크롤 막대는 숨기고, 위아래에 이어지는 내용을 알리는 가장자리 그라데이션은 다음 릴리즈에서 만듭니다. 막대가 자리를 차지하지 않아 같은 내용을 스크롤 안팎으로 옮겨도 폭이 그대로입니다. 화면에서 `ScrollView` 를 쓰면 selftest 가 실패합니다. |
+| `ScrollArea` | 스크롤 영역. 화면의 스크롤은 모두 이 부품입니다. 스크롤 막대는 숨기고, 위아래에 이어지는 내용이 있으면 그 가장자리에 그라데이션을 덧그립니다(내용을 마스크로 깎지 않습니다). 막대가 자리를 차지하지 않아 같은 내용을 스크롤 안팎으로 옮겨도 폭이 그대로입니다. 화면에서 `ScrollView` 를 쓰면 selftest 가 실패합니다. |
 | `SeparatorLine` | 가로 구분선. 길이는 카드 안쪽 폭 전체이고 가운데는 같은 굵기이며, 양 끝 `Palette.separatorTaper`(24pt) 구간만 0 까지 얇아져 끝이 카드 벽에 닿지 않습니다. 카드 안에서 간격만으로 경계가 보이지 않는 두 묶음(고정된 머리와 스크롤 목록 등) 사이에 둡니다. 카드와 카드 사이는 카드가 이미 나누므로 두지 않습니다. 가로선은 이 부품 하나로만 그리고, 화면에서 `Divider()` 를 쓰면 selftest 가 실패합니다. 캡처 도구 막대의 세로 구분선은 AppKit 시스템 구분선 그대로입니다. |
 | `LabeledField` | 라벨이 위에 놓인 입력란 |
 | `LabeledRow` | 라벨이 왼쪽(`Column.label` 폭)에 놓인 입력란 줄 |
@@ -34,7 +34,8 @@
 | `IconButton` | 아이콘 버튼(설정 · 항목 등록 · 항목 줄의 입력 · 상세 · 수정 · 삭제, 필드 줄의 이동 · 생성 · 삭제). `ActionIcon` 만 받습니다. 마우스를 올리면 둥근 배경이 바로 잡혀 어느 줄의 어느 버튼인지 보입니다. 애니메이션은 없고 커서는 기본입니다. |
 | `SecretField` | 비밀 값 입력란입니다. 기본은 가려져 있고 옆의 눈 버튼으로 보이게 합니다. 틀린 값을 내면 좌우로 짧게 흔들립니다(「동작 줄이기」를 켜면 흔들지 않습니다). |
 | `ProgressText` | 시간이 걸리는 일의 문구입니다. 뒤의 점이 1~5개로 계속 바뀌어 멈추지 않았음을 보입니다. 점 자리는 비워 두어 옆의 버튼이 움직이지 않습니다. |
-| `.hoverHighlight()` | `IconButton` 과 같은 호버 배경. 아이콘 메뉴(생성 규칙) · 항목 목록의 줄 · 열 보기의 줄에 씁니다. |
+| `MoreMenu` · `MenuItem` | 「더 보기」 메뉴와 그 안의 동작 하나. 자주 쓰지 않는 동작(참조 추가 · 필드 추가 · 파일 키 추가)을 기본 화면에서 접어 둡니다. |
+| `.hoverHighlight()` | `IconButton` 과 같은 호버 배경. 메뉴(생성 규칙 · 연결) · 항목 목록의 줄 · 열 보기의 줄에 씁니다. |
 | `.textButtonInset()` · `.textButtonHover()` | 글자 버튼(에이전트 안내 줄)의 호버 배경. 앞의 것은 라벨에, 뒤의 것은 버튼에 겁니다. 글자가 시작하는 자리는 그대로입니다. |
 | `HoverButton` | Nook Capture 도구 막대의 버튼(AppKit). 같은 호버 배경을 씁니다. |
 

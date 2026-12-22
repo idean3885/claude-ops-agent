@@ -128,6 +128,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 self?.installer.submit(.remove, $0)
             },
             update: { [weak self] in self?.updates.start() },
+            checkUpdate: { [weak self] in self?.updates.ask() },
             quit: { NSApp.terminate(nil) },
             recordHotKey: { [weak self] in self?.beginRecording($0) },
             cancelRecording: { [weak self] in self?.endRecording() },

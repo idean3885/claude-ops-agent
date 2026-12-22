@@ -130,10 +130,10 @@ private struct ItemView: View {
                 }
                 HStack {
                     Spacer()
-                    Button("참조 추가", action: addReference)
-                        .buttonKind(.secondary)
-                        .disabled(overview.deletion != nil)
-                        .help("다른 항목의 필드를 골라, 같은 값을 가리키는 필드를 이 항목에 더합니다")
+                    MoreMenu(help: "참조 추가: 다른 항목의 필드를 골라, 같은 값을 가리키는 필드를 이 항목에 더합니다") {
+                        MenuItem("참조 추가", action: addReference)
+                    }
+                    .disabled(overview.deletion != nil)
                     Button("수정", action: edit)
                         .buttonKind(.primary)
                         .disabled(overview.deletion != nil)

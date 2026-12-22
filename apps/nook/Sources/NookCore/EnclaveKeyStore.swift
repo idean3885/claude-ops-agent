@@ -42,7 +42,25 @@ public enum EnclaveFailure: Error, Equatable {
     case cancelled
     /// 보안 칩 · 지문을 쓸 수 없다(지문 없음 · 잠김 · 칩 없음).
     case unavailable
-    /// Touch ID 만으로 쓰는 키인데 지금 Touch ID 를 쓸 수 없다(덮개를 닫은 외장 모니터 사용 · Touch ID 잠김).
-    /// 키는 유효하다. 덮개를 열고 다시 하거나 복구 코드로 연다 (#1552).
-    case touchIDUnavailable
+    /// Touch ID 만으로 쓰는 키인데 지금 Touch ID 를 쓸 수 없다. 사유마다 푸는 방법이 달라 나눈다 (#1552, #1558).
+    case touchIDUnavailable(TouchIDBlock)
+}
+
+/// 지금 Touch ID 를 쓸 수 없는 사유 (#1558).
+public enum TouchIDBlock: Equatable, CaseIterable {
+    /// 덮개를 닫았거나 센서에 닿지 않는다. 덮개를 열면 그대로 열린다.
+    case notReachable
+    /// 등록된 지문이 없다. 지문 목록에 묶인 키라 지문을 다시 등록해도 복구 코드가 필요하다.
+    case notEnrolled
+    /// 지문이 여러 번 맞지 않아 macOS 가 Touch ID 를 잠갔다. Mac 암호로 화면 잠금을 풀면 다시 쓸 수 있다.
+    case lockedOut
+
+    /// 화면에 보이는 사유와 푸는 방법.
+    public var text: String {
+        switch self {
+        case .notReachable: return "덮개를 닫았으면 열고 다시 여세요."
+        case .notEnrolled: return "등록된 지문이 없습니다. 시스템 설정에서 지문을 등록한 뒤 복구 코드로 여세요."
+        case .lockedOut: return "지문이 여러 번 맞지 않아 Touch ID 가 잠겼습니다. 화면을 잠갔다가 Mac 암호로 푼 뒤 다시 여세요."
+        }
+    }
 }

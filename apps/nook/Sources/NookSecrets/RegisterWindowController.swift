@@ -15,11 +15,14 @@ struct EditContext {
 
     var programs: [Choice] = []
     var sshItems: [(id: UUID, label: String)] = []
+    /// 새 항목의 필드가 연결할 수 있는 기존 값 (#1558). 수정이면 비어 있다(조회 화면의 「참조 추가」가 맡는다).
+    var links: [ValueLink] = []
 
     static func make(_ contents: VaultContents, editing: UUID?) -> EditContext {
         EditContext(programs: contents.registeredPrograms.map { Choice(id: $0.kind.rawValue, name: $0.displayName) },
                     sshItems: contents.visibleItems.filter { $0.credentialKind == .ssh && $0.id != editing }
-                        .map { ($0.id, ItemLabel.text($0)) })
+                        .map { ($0.id, ItemLabel.text($0)) },
+                    links: editing == nil ? contents.valueLinks : [])
     }
 }
 
@@ -63,6 +66,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
                                 pickFile: { [weak self] in self?.pickFileKey() },
                                 pasteFile: { [weak self] in self?.pasteFileKey() },
                                 requestWrite: { [weak self] adapter, name in self?.requestWrite(adapter, name: name) },
+                                link: { [weak self] link, index in self?.connect(link, fieldAt: index) },
                                 save: { [weak self] in self?.save() },
                                 sizeChanged: { [weak self] size in self?.requestFit(contentSize: size) })
         let hosting = NSHostingView(rootView: view)
@@ -122,6 +126,22 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private func generate(fieldAt index: Int) {
         guard model.form.fields.indices.contains(index) else { return }
         model.form.fillGenerated(SecretClipboard.copyNewPassword(rule: rules.selected), at: index)
+    }
+
+    /// 새 항목의 필드를 기존 값에 연결한다 (#1558). 값은 금고에서 바로 읽고, 화면에는 「항목 › 필드」만 보인다.
+    private func connect(_ link: ValueLink, fieldAt index: Int) {
+        do {
+            guard let stored = try vault.load().value(id: link.valueID) else {
+                warn("연결하지 못했습니다.", detail: "고른 값이 금고에 없습니다. 화면을 다시 열어 주세요.")
+                return
+            }
+            model.form.link(link, stored: stored, at: index)
+            AppLog.result("field-link", host: nil, code: "ok")
+        } catch {
+            AppLog.result("field-link", host: nil, code: LogCode(error: error))
+            bringToFront()
+            warn("연결하지 못했습니다.", detail: "금고를 열지 못했습니다. 다시 고르면 다시 묻습니다.")
+        }
     }
 
     /// AI 위임 「쓰기 (긴급, 30분 · Touch ID)」를 켠다 (#1483, #1485). Touch ID 를 받아야 켜지고, 거절이면 꺼진 채다.
@@ -215,6 +235,18 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         } catch {
             warn("항목을 저장할 수 없습니다.", detail: Self.reason(error))
             return
+        }
+        // 기존 값에 연결했으면 참조 추가와 같이 무엇을 가리키는지 보이고 확인받는다 (#1558).
+        let linked = model.form.linkedPaths
+        if !linked.isEmpty {
+            do {
+                try confirmTouchID("기존 값에 연결: \(ValuePath.summary(linked)) → \(draft.item.reference)")
+            } catch {
+                bringToFront()
+                warn("항목을 저장하지 않았습니다.", detail: "기존 값에 연결하려면 인증이 필요합니다. 다시 저장하면 다시 묻습니다.")
+                return
+            }
+            bringToFront()
         }
         if model.form.authSchemeChanged, let scheme = draft.item.authScheme {
             do {
@@ -317,6 +349,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
             }
+        case let incomplete as RegisterForm.IncompleteKind:
+            return incomplete.kind.required
         case VaultContents.ValueRejection.emptyName:
             return "필드 이름을 넣어 주세요."
         case let rejection as AuthScheme.Rejection:
@@ -351,6 +385,8 @@ private struct RegisterView: View {
     let pasteFile: () -> Void
     /// 쓰기 체크를 켜려 할 때(어댑터 · 화면 이름). Touch ID 를 받은 뒤 폼에 켠다.
     let requestWrite: (AdapterKind, String) -> Void
+    /// 새 항목의 필드를 기존 값에 연결한다.
+    let link: (ValueLink, Int) -> Void
     let save: () -> Void
     /// 내용 크기(여백 포함)를 윈도우에 알린다. 윈도우는 위쪽 끝을 고정해 맞춘다 (#1472).
     let sizeChanged: (CGSize) -> Void
@@ -395,9 +431,17 @@ private struct RegisterView: View {
         SectionTitle(model.form.editingID == nil ? "새 항목" : "항목 편집 · 비워 둔 비밀 필드는 저장된 값 그대로입니다")
         LabeledRow("이름") { TextField("관리 콘솔", text: $model.form.name) }
         LabeledRow("종류") {
-            Text(model.form.credentialKind.label)
-                .textStyle(.note)
-                .help("종류는 필드의 용도로 정해집니다: 파일 키 → SSH, 앱키 · 시크릿 → API, 계정 · 암호 → 로그인")
+            if let kind = model.form.chosenKind {
+                Picker("", selection: Binding(get: { kind }, set: { model.form.choose($0) })) {
+                    ForEach(CredentialKind.choices, id: \.self) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .help("종류를 고르면 필요한 필드가 순서대로 나옵니다")
+            } else {
+                Text(model.form.credentialKind.label)
+                    .textStyle(.note)
+                    .help("종류는 필드의 용도로 정해집니다: 파일 키 → SSH, 앱키 · 시크릿 → API, 계정 · 암호 → 로그인")
+            }
             Spacer()
         }
         LabeledRow("어댑터") {
@@ -435,25 +479,108 @@ private struct RegisterView: View {
     @ViewBuilder
     private var fieldsEditor: some View {
         SectionTitle("필드")
-        ForEach(model.form.fields.indices, id: \.self) { index in
-            fieldRow(index)
-        }
-        HStack(spacing: Space.row) {
-            Button("필드 추가") { model.form.addKey() }
-                .buttonKind(.secondary)
-            Button("파일 키 추가", action: pickFile)
-                .buttonKind(.secondary)
-                .help("PEM 같은 로컬 파일을 골라 그 내용을 파일 키로 담습니다. 어댑터가 실행 동안만 임시 파일로 꺼냅니다")
-            Button("붙여 넣기로 추가", action: pasteFile)
-                .buttonKind(.secondary)
-                .help("복사해 둔 키 내용(-----BEGIN 줄부터 -----END 줄까지)을 파일 키로 담습니다. 앞뒤 메모 줄은 버리고, 읽은 뒤 클립보드를 지웁니다")
-            Spacer()
+        if model.form.chosenKind != nil {
+            ForEach(model.form.fields.indices, id: \.self) { index in
+                kindFieldRow(index)
+            }
+            Text("비운 필드는 저장하지 않습니다. 「연결」은 다른 항목의 값을 복사하지 않고 함께 씁니다")
+                .textStyle(.fine)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ForEach(model.form.fields.indices, id: \.self) { index in
+                fieldRow(index)
+            }
+            HStack {
+                Spacer()
+                MoreMenu(help: "필드와 파일 키를 더합니다") {
+                    MenuItem("필드 추가") { model.form.addKey() }
+                    MenuItem("파일 키 추가", action: pickFile)
+                    MenuItem("파일 키를 붙여 넣기로 추가", action: pasteFile)
+                }
+            }
         }
         if let notice = rules.notice {
             Label(notice, systemImage: "exclamationmark.triangle")
                 .textStyle(.warning)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// 새 항목의 필드 한 줄 (#1558): 이름 · 값 · 「연결」. 이름과 용도는 종류가 정하고, 일반만 이름을 적는다.
+    private func kindFieldRow(_ index: Int) -> some View {
+        let fields = model.form.fields
+        let field = fields.indices.contains(index) ? fields[index] : RegisterForm.Row(name: "", value: "", isSecret: false)
+        let value = Binding(get: { model.form.fields.indices.contains(index) ? model.form.fields[index].value : "" },
+                            set: { if model.form.fields.indices.contains(index) { model.form.fields[index].value = $0 } })
+        return HStack(spacing: Space.row) {
+            if model.form.chosenKind == .general {
+                TextField("필드 이름", text: Binding(get: { field.name }, set: { model.form.renameField(at: index, to: $0) }))
+                    .frame(width: Column.label)
+            } else {
+                Text(field.name)
+                    .textStyle(.note)
+                    .frame(width: Column.label, alignment: .trailing)
+            }
+            if let link = field.link {
+                Label(link.path, systemImage: "link")
+                    .textStyle(.note)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("\(link.path) 의 값을 함께 씁니다. 어느 쪽에서 바꿔도 함께 바뀝니다")
+                Spacer()
+                IconButton(.remove, help: "연결을 풀고 직접 입력합니다") { model.form.unlink(at: index) }
+            } else if field.isFile {
+                if field.value.isEmpty {
+                    Button("파일 고르기", action: pickFile)
+                        .buttonKind(.secondary)
+                        .help("PEM 같은 로컬 파일을 골라 그 내용을 파일 키로 담습니다")
+                    Button("붙여 넣기", action: pasteFile)
+                        .buttonKind(.secondary)
+                        .help("복사해 둔 키 내용(-----BEGIN 줄부터 -----END 줄까지)을 담고 클립보드를 지웁니다")
+                    Spacer()
+                    linkMenu(index)
+                } else {
+                    fileLabel(index, field)
+                    Spacer()
+                    IconButton(.remove, help: "파일 키를 비웁니다") { model.form.clearFileKey(at: index) }
+                }
+            } else {
+                if model.form.hidesValue(at: index) {
+                    SecretField("", text: value)
+                } else {
+                    TextField("", text: value)
+                }
+                if model.form.purpose(at: index) == .password {
+                    IconButton(.generate, help: "새 값 생성(\(rules.selected.name) 규칙): 이 필드와 클립보드에 넣습니다(60초 뒤 지움). 대상에서 바꾼 뒤 저장") {
+                        generate(index)
+                    }
+                    ruleMenu
+                }
+                linkMenu(index)
+            }
+        }
+    }
+
+    /// 기존 값에 연결. 용도가 같은 값이 먼저 나오고, 용도가 다른 값은 아래 묶음에 있다.
+    private func linkMenu(_ index: Int) -> some View {
+        let choices = model.form.linkChoices(at: index, from: model.context.links)
+        return Menu("연결") {
+            ForEach(choices.same) { choice in
+                MenuItem(choice.path) { link(choice, index) }
+            }
+            if !choices.other.isEmpty {
+                Section("다른 용도") {
+                    ForEach(choices.other) { choice in
+                        MenuItem("\(choice.path) (\(choice.purpose.label))") { link(choice, index) }
+                    }
+                }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .hoverHighlight()
+        .disabled(choices.same.isEmpty && choices.other.isEmpty)
+        .help("다른 항목에 저장한 값을 골라 함께 씁니다")
     }
 
     /// 필드 한 줄: 위아래 이동 · 이름 · 용도 · 값(텍스트는 입력란과 생성, 파일 키는 파일 이름) · 삭제.

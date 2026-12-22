@@ -14,7 +14,7 @@ final class VaultKeyModel: ObservableObject {
         case recover
         /// Touch ID 만으로 여는 키인데 지금 Touch ID 를 쓸 수 없다(덮개 닫힘 등): 덮개를 열거나 복구 코드로 연다 (#1552).
         /// keepsTouchIDOnly 는 사람이 「Touch ID 만」을 고른 금고다. 아니면 이전 금고라 복구 코드로 열면 기본 방식으로 옮긴다.
-        case withoutTouchID(keepsTouchIDOnly: Bool)
+        case withoutTouchID(TouchIDBlock, keepsTouchIDOnly: Bool)
         /// 새 기기: 백업 파일 + 복구 코드.
         case restore
         /// 보관한 코드가 이 금고의 것인지만 본다. 금고를 열거나 바꾸지 않는다.
@@ -71,13 +71,13 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// 지금 Touch ID 를 쓸 수 없어 금고를 열지 못했다. 이미 이 화면이면 입력 중인 코드를 지우지 않는다.
-    func presentWithoutTouchID() {
+    func presentWithoutTouchID(_ cause: TouchIDBlock) {
         let keepsTouchIDOnly = (try? lock.policy(vault)) == .touchIDOnly
-        if window?.isVisible == true, model.screen == .withoutTouchID(keepsTouchIDOnly: keepsTouchIDOnly) {
+        if window?.isVisible == true, model.screen == .withoutTouchID(cause, keepsTouchIDOnly: keepsTouchIDOnly) {
             window?.makeKeyAndOrderFront(nil)
             return
         }
-        present(.withoutTouchID(keepsTouchIDOnly: keepsTouchIDOnly))
+        present(.withoutTouchID(cause, keepsTouchIDOnly: keepsTouchIDOnly))
     }
 
     /// 금고 설정의 「복구 코드 확인」.
@@ -246,8 +246,8 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
             return "금고 파일이 아니거나 손상됐습니다."
         case VaultFile.Failure.alreadyExists:
             return "이미 금고가 있습니다. 지금 금고를 덮어쓰지 않습니다."
-        case EnclaveFailure.touchIDUnavailable:
-            return "지금 Touch ID 를 쓸 수 없습니다. 덮개를 열고 다시 하세요."
+        case EnclaveFailure.touchIDUnavailable(let cause):
+            return "지금 Touch ID 를 쓸 수 없습니다. \(cause.text)"
         case EnclaveFailure.unavailable:
             return "보안 칩을 쓸 수 없습니다. 시스템 설정에서 로그인 암호 · Touch ID 가 켜져 있는지 확인한 뒤 다시 하세요."
         default:
@@ -276,7 +276,7 @@ private struct VaultKeyView: View {
             case .start: start
             case .newCode(let code): newCode(code)
             case .recover: codeEntry(restoring: false)
-            case .withoutTouchID(let keepsTouchIDOnly): withoutTouchID(keepsTouchIDOnly)
+            case .withoutTouchID(let cause, let keepsTouchIDOnly): withoutTouchID(cause, keepsTouchIDOnly)
             case .restore: codeEntry(restoring: true)
             case .check: codeCheck
             }
@@ -357,12 +357,15 @@ private struct VaultKeyView: View {
         SecretField("복구 코드", text: $model.typedCode, mistakes: model.mistakes)
     }
 
-    private func withoutTouchID(_ keepsTouchIDOnly: Bool) -> some View {
+    private func withoutTouchID(_ cause: TouchIDBlock, _ keepsTouchIDOnly: Bool) -> some View {
         GlassCard {
             SectionTitle("지금 Touch ID 를 쓸 수 없습니다")
+            Text(cause.text)
+                .textStyle(.emphasis)
+                .fixedSize(horizontal: false, vertical: true)
             Text(keepsTouchIDOnly
-                 ? "이 금고는 Touch ID 만으로 엽니다. 덮개를 닫았거나 Touch ID 가 잠겼으면 덮개를 열고 다시 여세요. 지금 열어야 하면 복구 코드로 여세요. 복구 코드로 열어도 Touch ID 만으로 다시 잠급니다."
-                 : "이 금고는 이전 방식(Touch ID 만)으로 잠겨 있습니다. 덮개를 열고 한 번 열거나 복구 코드로 열면, 그 뒤로는 Touch ID 또는 Mac 암호로 열립니다.")
+                 ? "이 금고는 Touch ID 만으로 엽니다. 지금 열어야 하면 복구 코드로 여세요. 복구 코드로 열어도 Touch ID 만으로 다시 잠급니다."
+                 : "이 금고는 이전 방식(Touch ID 만)으로 잠겨 있습니다. Touch ID 나 복구 코드로 한 번 열면, 그 뒤로는 Touch ID 또는 Mac 암호로 열립니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             codeField

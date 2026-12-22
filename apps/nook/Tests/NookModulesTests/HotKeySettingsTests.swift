@@ -59,6 +59,15 @@ final class HotKeySettingsTests: XCTestCase {
         XCTAssertNil(settings.rejection(commandShift4, for: .capture))
     }
 
+    // 상황: ⇧ 만 함께 눌러 글자를 고른다.
+    // 기대: 거부한다. 받으면 그 대문자를 어느 앱에서도 입력할 수 없다. F 키는 ⇧ 와 함께 써도 된다 (#1558).
+    func test_시프트만_함께_누른_글자는_거부한다() {
+        let settings = HotKeySettings()
+        XCTAssertEqual(settings.rejection(HotKey(keyCode: 0x00, shift: true, key: "A"), for: .capture), .needsModifier)
+        XCTAssertNil(settings.rejection(HotKey(keyCode: 0x60, shift: true, key: "fn F5"), for: .capture))
+        XCTAssertNil(settings.rejection(HotKey(keyCode: 0x00, option: true, shift: true, key: "A"), for: .capture))
+    }
+
     // 상황: 캡처 단축키를 Secrets 와 같은 ⌃⌥⌘L 로 고른다.
     // 기대: 거부하고 겹치는 모듈을 알린다. 받으면 한 키가 두 앱을 함께 연다. 표시 이름이 달라도 같은 키다.
     func test_다른_모듈과_같은_키는_거부한다() {

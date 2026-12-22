@@ -17,6 +17,10 @@ final class UpdateFlow {
     private var timer: Timer?
     private var releaseTimer: Timer?
     private var isFetching = false
+    /// 사람이 「업데이트 확인」을 눌러 결과를 기다린다. 진행 중이던 자동 확인의 결과로도 답한다 (#1558).
+    private var isAsked = false
+    /// 버전 자리의 문구가 「업데이트 확인」의 답이다. 홈을 다시 열거나 새 버전이 나오면 지운다.
+    private var showsAnswer = false
     private var justUpdated = false
     private var wakeObserver: NSObjectProtocol?
     private static let wakeDelay: TimeInterval = 10
@@ -49,12 +53,42 @@ final class UpdateFlow {
         AppUpdater.fetchLatest { [weak self] release in
             guard let self else { return }
             self.isFetching = false
-            guard let release else { return }
+            guard let release else { return self.answer(failed: true) }
             defaults.set(Date(), forKey: Key.checkedAt)
             defaults.set(release.version.description, forKey: Key.latest)
             self.offer()
+            self.answer(failed: false)
             self.tellOnce()
         }
+    }
+
+    /// 「업데이트 확인」 (#1558): 간격과 관계없이 바로 보고 결과를 버전 자리에 보인다.
+    func ask() {
+        guard state == .idle, !isAsked else { return }
+        isAsked = true
+        model.updateNotice = nil
+        model.updateProgress = "새 버전을 확인하는 중"
+        fetch(ifOlderThan: 0)
+    }
+
+    private func answer(failed: Bool) {
+        guard isAsked else { return }
+        isAsked = false
+        // 기다리는 사이 업데이트를 시작했으면 그 진행을 덮지 않는다.
+        guard state == .idle else { return }
+        model.updateProgress = nil
+        showsAnswer = failed || newer == nil
+        if failed {
+            model.updateNotice = "새 버전을 확인하지 못했습니다. 인터넷 연결을 확인하세요"
+        } else if newer == nil {
+            model.updateNotice = "최신 버전입니다 · \(AppUpdater.installedVersion ?? "-")"
+        }
+    }
+
+    private func clearAnswer() {
+        guard showsAnswer else { return }
+        showsAnswer = false
+        model.updateNotice = nil
     }
 
     private var newer: AppUpdate? {
@@ -70,15 +104,20 @@ final class UpdateFlow {
 
     /// 팝오버를 열 때마다 본다.
     func check() {
+        clearAnswer()
         offer()
         fetch(ifOlderThan: ReleaseCheck.intervalOnOpen)
     }
 
-    private func offer() { model.available = state == .idle ? newer : nil }
+    private func offer() {
+        model.available = state == .idle ? newer : nil
+        if model.available != nil { clearAnswer() }
+    }
 
     func start() {
         guard state == .idle else { return }
         state = .checking
+        showsAnswer = false
         model.available = nil
         model.updateProgress = "새 버전을 확인하는 중"
         model.updateNotice = nil

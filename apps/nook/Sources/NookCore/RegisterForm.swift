@@ -14,6 +14,8 @@ import Foundation
 /// 파일 키도 다시 고르지 않으면 그대로 둔다. 다시 고르려면 원본 파일이 있어야 하는데, 원본은 첫 실행 성공 뒤 지웠을 수 있다.
 public struct RegisterForm: Equatable {
     public var title: String
+    /// 새 항목 화면에서 고른 종류 (#1558). 있으면 필드는 그 종류의 것으로 정해져 있다. 수정이면 nil 이다.
+    public private(set) var chosenKind: CredentialKind?
     /// 수정이면 그 항목의 id. 저장하면 같은 항목을 바꾼다.
     public var editingID: UUID?
     /// 수정이면 저장돼 있던 환경, 새 항목은 빈 값. 등록 화면은 바꾸지 않는다 (#1472).
@@ -71,6 +73,8 @@ public struct RegisterForm: Equatable {
         public fileprivate(set) var valueID: UUID?
         /// 수정으로 열 때의 필드 이름. 이름을 고쳐도 그대로다. 새 줄은 nil 이다.
         fileprivate var loadedName: String?
+        /// 새 항목에서 연결한 기존 값 (#1558). 있으면 값을 새로 만들지 않고 그 값을 가리킨다.
+        public fileprivate(set) var link: ValueLink?
 
         public init(name: String, value: String, isSecret: Bool) {
             self.name = name
@@ -146,6 +150,85 @@ public struct RegisterForm: Equatable {
                      valueUsers: [:], loadedReference: "", pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
     }
 
+    /// 「항목 등록」 (#1558): 고른 종류의 정해진 필드로 연다.
+    public static func creating(_ kind: CredentialKind) -> RegisterForm {
+        var form = RegisterForm.new
+        form.choose(kind)
+        return form
+    }
+
+    /// 종류를 바꾼다. 같은 용도의 필드에 이미 넣은 값 · 연결은 옮기고, 나머지는 버린다.
+    public mutating func choose(_ kind: CredentialKind) {
+        guard editingID == nil, chosenKind != kind else { return }
+        var filled = zip(fields, loadedValues).filter { !$0.0.value.isEmpty || $0.0.link != nil }
+        let rows = kind.fields.map { field -> (Row, VaultValue?) in
+            if let index = filled.firstIndex(where: { $0.0.purpose == field.purpose }) {
+                var kept = filled.remove(at: index)
+                kept.0.name = field.name
+                return kept
+            }
+            return (Self.emptyRow(field), nil)
+        }
+        chosenKind = kind
+        fields = rows.map(\.0)
+        loadedValues = rows.map(\.1)
+    }
+
+    private static func emptyRow(_ field: KindField) -> Row {
+        var row = Row(name: field.name, value: "", isSecret: true)
+        row.kind = field.purpose == .fileKey ? .file : .text
+        row.purpose = field.purpose
+        return row
+    }
+
+    /// 이 필드가 연결할 수 있는 값. 파일 키는 파일끼리, 텍스트는 텍스트끼리다. 다른 필드가 이미 연결한 값은 뺀다
+    /// (같은 값을 두 번 가리키면 한쪽만 고쳐도 둘 다 바뀐다). 용도가 같은 것이 앞에 온다.
+    public func linkChoices(at index: Int, from links: [ValueLink]) -> (same: [ValueLink], other: [ValueLink]) {
+        guard fields.indices.contains(index) else { return ([], []) }
+        let used = Set(fields.compactMap { $0.link?.valueID })
+        let usable = links.filter { $0.isFile == fields[index].isFile && !used.contains($0.valueID) }
+        let purpose = purpose(at: index)
+        return (usable.filter { $0.purpose == purpose }, usable.filter { $0.purpose != purpose })
+    }
+
+    /// 새 항목의 필드를 기존 값에 연결한다. 넣었던 값은 버린다. 저장하면 값을 복사하지 않고 같은 값을 가리킨다.
+    public mutating func link(_ link: ValueLink, stored: VaultValue, at index: Int) {
+        guard chosenKind != nil, fields.indices.contains(index), stored.id == link.valueID, stored.isFile == fields[index].isFile else { return }
+        fields[index].value = stored.isFile ? stored.value : ""
+        fields[index].isSecret = stored.isSecret
+        fields[index].fileName = stored.fileName
+        fields[index].valueID = stored.id
+        fields[index].link = link
+        loadedValues[index] = stored
+    }
+
+    /// 연결을 풀고 빈 필드로 돌아간다. 기존 값은 그대로다.
+    public mutating func unlink(at index: Int) {
+        guard fields.indices.contains(index), fields[index].link != nil else { return }
+        fields[index] = Self.emptyRow(KindField(fields[index].name, purpose(at: index)))
+        loadedValues[index] = nil
+    }
+
+    /// 연결한 값의 「항목 › 필드」. 저장 전에 무엇을 가리키게 되는지 확인받을 때 쓴다.
+    public var linkedPaths: [String] { fields.compactMap { $0.link?.path } }
+
+    /// 새 항목에서 채우지 않은 필드를 뺀 것. 고른 종류에 필요한 필드가 없으면 저장하지 않는다.
+    private func droppingEmptyFields() throws -> RegisterForm {
+        guard let chosenKind else { return self }
+        var form = self
+        form.chosenKind = nil
+        for index in fields.indices.reversed() where fields[index].value.isEmpty && fields[index].link == nil {
+            form.removeField(at: index)
+        }
+        guard !form.fields.isEmpty, form.credentialKind == chosenKind else { throw IncompleteKind(kind: chosenKind) }
+        return form
+    }
+
+    /// 고른 종류에 필요한 필드가 비었다.
+    public struct IncompleteKind: Error, Equatable {
+        public let kind: CredentialKind
+    }
+
     /// 새 텍스트 키는 비밀이다. 보이는 칸으로 받을 값(아이디 등)도 가려져 있을 뿐 저장 · 입력은 같다.
     private static var newTextKey: Row {
         Row(name: "", value: "", isSecret: true)
@@ -194,6 +277,7 @@ public struct RegisterForm: Equatable {
     /// 저장할 항목과 이번에 새로 넣거나 바꾸는 값을 만든다. 항목 검사(VaultItem.Rejection)를 통과해야 한다.
     /// 수정으로 연 줄의 값이 그대로면(비밀 텍스트를 비워 둔 줄 포함) 값을 넣지 않고 참조만 남긴다.
     public func build() throws -> ItemDraft {
+        guard chosenKind == nil else { return try droppingEmptyFields().build() }
         var values: [VaultValue] = []
         // 키 이름을 비워 두면 줄 순서로 「키N」을 쓴다.
         let named = fields.enumerated().map { offset, row -> VaultItem.Field in
@@ -202,8 +286,7 @@ public struct RegisterForm: Equatable {
             let purpose = row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret, name: name)
             let loaded = loadedValue(at: offset)
             let valueID: UUID
-            if let loaded, loaded.id == row.valueID,
-               keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.value == row.value && loaded.isSecret == row.isSecret) {
+            if let loaded, loaded.id == row.valueID, row.link != nil || keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.value == row.value && loaded.isSecret == row.isSecret) {
                 valueID = loaded.id
             } else {
                 let keptName = loaded.flatMap { $0.id == row.valueID && $0.hasName ? $0.name : nil }
@@ -438,8 +521,7 @@ public struct RegisterForm: Equatable {
         // 이름 · 값이 모두 빈 텍스트 줄(새 항목의 첫 줄 등)은 파일 키로 바꿔 끼운다. 남기면 파일 키 위에 빈 줄이 생겼다 (#1479).
         for index in fields.indices.reversed() where isBlankTextRow(at: index) { removeField(at: index) }
         let field = Row.file(name: "", contents: contents, fileName: fileName)
-        fields.append(field)
-        loadedValues.append(nil)
+        place(field)
         pickedFiles.append(PickedFile(source: source, fileName: fileName, size: contents.count, encoded: field.value))
     }
 
@@ -450,9 +532,28 @@ public struct RegisterForm: Equatable {
         guard contents.count <= Self.fileKeyLimit else { throw FileKeyRejection.tooLarge }
         for index in fields.indices.reversed() where isBlankTextRow(at: index) { removeField(at: index) }
         let field = Row.file(name: "", contents: contents, fileName: Self.pastedFileName)
-        fields.append(field)
-        loadedValues.append(nil)
+        place(field)
         pastedValues.append(field.value)
+    }
+
+    /// 파일 키 줄을 놓는다. 새 항목은 정해진 파일 키 필드를 채우고(다시 고르면 바꾼다), 수정은 줄을 더한다.
+    private mutating func place(_ field: Row) {
+        guard chosenKind != nil, let index = fields.firstIndex(where: \.isFile) else {
+            fields.append(field)
+            loadedValues.append(nil)
+            return
+        }
+        var field = field
+        field.name = fields[index].name
+        fields[index] = field
+        loadedValues[index] = nil
+    }
+
+    /// 파일 키 필드를 비운다(새 항목).
+    public mutating func clearFileKey(at index: Int) {
+        guard chosenKind != nil, fields.indices.contains(index), fields[index].isFile else { return }
+        fields[index] = Self.emptyRow(KindField(fields[index].name, .fileKey))
+        loadedValues[index] = nil
     }
 
     /// 이름 · 값이 모두 비고 저장된 값도 없는 텍스트 줄.
@@ -478,6 +579,8 @@ public struct RegisterForm: Equatable {
     /// 금고에서 다시 읽은 항목(stored, 값은 contents)의 같은 줄에 같은 바이트의 파일 키가 있는 것만이다. 이름은 저장된 칸 이름을 따른다.
     /// 저장이 실패했거나 줄을 지웠으면 기억하지 않는다. 금고에 없는 키의 원본을 지우자고 하면 키를 잃는다.
     public func remainingOriginals(stored: VaultItem, in contents: VaultContents) -> [RemainingOriginal] {
+        // 새 항목은 비운 필드를 빼고 저장해, 저장된 항목과 줄 번호를 맞춘 뒤 본다 (#1558).
+        if chosenKind != nil { return (try? droppingEmptyFields().remainingOriginals(stored: stored, in: contents)) ?? [] }
         var seenPaths: Set<String> = []
         return fields.indices.compactMap { index -> RemainingOriginal? in
             let field = fields[index]

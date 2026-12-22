@@ -32,6 +32,7 @@ let package = Package(
         .executableTarget(name: "NookCapture", dependencies: ["NookCaptureKit"]),
         // 빌드 도구
         .executableTarget(name: "NookAssets", dependencies: ["NookModules"]),
+        .testTarget(name: "NookUITests", dependencies: ["NookUI"]),
         .testTarget(name: "NookModulesTests", dependencies: ["NookModules"]),
         .testTarget(name: "NookCaptureKitTests", dependencies: ["NookCaptureKit"]),
         .testTarget(name: "NookCoreTests", dependencies: ["NookCore", "NookModules"]),

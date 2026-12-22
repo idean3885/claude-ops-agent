@@ -47,6 +47,8 @@ struct ShellActions {
     let install: (Module) -> Void
     let remove: (Module) -> Void
     let update: () -> Void
+    /// 새 버전이 있는지 바로 확인 (#1558).
+    let checkUpdate: () -> Void
     let quit: () -> Void
     /// 단축키 녹화 시작 · 취소 · 기본값으로 (#1552).
     let recordHotKey: (Module) -> Void
@@ -140,6 +142,10 @@ struct ShellPanelView: View {
             if let update = model.available {
                 Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
                     .buttonKind(.secondary)
+            } else if model.updateProgress == nil {
+                Button("업데이트 확인", action: actions.checkUpdate)
+                    .buttonKind(.secondary)
+                    .help("새 버전이 나왔는지 지금 확인합니다")
             }
             Spacer()
             Button("종료", action: actions.quit)
@@ -207,6 +213,12 @@ private struct ModuleRow: View {
 
     private var isInstalled: Bool { model.installed.contains(module) }
     private var isWorking: Bool { model.job?.request.module == module.id }
+    /// 떠 있으면 모듈이 알린 실행 중 버전, 아니면 설치 자리의 버전이다 (#1558). 떠 있는데 아직 알리지 않았으면 비워 둔다.
+    private var version: ModuleVersionLine? {
+        let status = model.statuses[module.id]
+        if status == nil, ModuleLauncher.isRunning(module) { return nil }
+        return .of(status: status, installed: ModuleLauncher.installedVersion(module), shell: AppUpdater.installedVersion)
+    }
 
     var body: some View {
         HStack(spacing: Space.group) {
@@ -218,8 +230,14 @@ private struct ModuleRow: View {
         if isInstalled, !isWorking, model.confirming != module {
             HStack(spacing: Space.group) {
                 StatusLine(module: module, status: model.statuses[module.id])
+                if let version { Text(version.text).textStyle(version.isMismatch ? .warning : .fine) }
                 Spacer()
                 control
+            }
+            if version?.isMismatch == true {
+                Text(ModuleVersionLine.mismatchHelp)
+                    .textStyle(.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         if model.confirming == module {

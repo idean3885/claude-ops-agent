@@ -110,6 +110,8 @@ final class FakeEnclave: EnclaveKeyStore {
     var failure: EnclaveFailure?
     /// 덮개를 닫은 것처럼 Touch ID 를 쓸 수 없다. Touch ID 만 키는 묻지 못하고, 기본 키는 Mac 암호로 열린다.
     var touchIDAvailable = true
+    /// touchIDAvailable 이 false 일 때의 사유.
+    var touchIDBlock = TouchIDBlock.notReachable
 
     func makeKey(policy: UnlockPolicy) throws -> EnclaveKey {
         let key = P256.KeyAgreement.PrivateKey()
@@ -126,7 +128,7 @@ final class FakeEnclave: EnclaveKeyStore {
         reasons.append(reason)
         asked.append(policy)
         if let failure { throw failure }
-        if policy == .touchIDOnly, !touchIDAvailable { throw EnclaveFailure.touchIDUnavailable }
+        if policy == .touchIDOnly, !touchIDAvailable { throw EnclaveFailure.touchIDUnavailable(touchIDBlock) }
         guard known.contains(keyData), policies[keyData] == policy else { throw EnclaveFailure.invalidated }
         return try P256.KeyAgreement.PrivateKey(rawRepresentation: keyData).sharedSecretFromKeyAgreement(with: peer)
     }
