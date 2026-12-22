@@ -13,7 +13,7 @@ final class KeySlotsTests: XCTestCase {
         let enclave = FakeEnclave()
         let code = try RecoveryCode.generate()
         let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try enclave.makeKey(), recoveryCode: code)
-        XCTAssertEqual(header.wrappedKeys.map(\.kind), [KeySlots.enclaveKind, KeySlots.recoveryKind])
+        XCTAssertEqual(header.wrappedKeys.map(\.kind), [KeySlots.enclaveOrPasswordKind, KeySlots.recoveryKind])
         XCTAssertEqual(bytes(try KeySlots.openEnclave(header, store: enclave)), bytes(masterKey))
         XCTAssertEqual(bytes(try KeySlots.openRecovery(header, code: code)), bytes(masterKey))
     }
@@ -70,10 +70,40 @@ final class KeySlotsTests: XCTestCase {
         let code = try RecoveryCode.generate()
         let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try FakeEnclave().makeKey(), recoveryCode: code)
         let next = FakeEnclave()
-        let replaced = try KeySlots.replacingEnclave(header, masterKey: masterKey, enclaveKey: try next.makeKey())
+        let replaced = try KeySlots.replacingEnclave(header, masterKey: masterKey, enclaveKey: try next.makeKey(), policy: .default)
         XCTAssertEqual(replaced.wrappedKeys.filter { $0.kind == KeySlots.recoveryKind }, header.wrappedKeys.filter { $0.kind == KeySlots.recoveryKind })
-        XCTAssertEqual(replaced.wrappedKeys.filter { $0.kind == KeySlots.enclaveKind }.count, 1)
+        XCTAssertEqual(replaced.wrappedKeys.filter { KeySlots.enclaveKinds.contains($0.kind) }.count, 1)
         XCTAssertEqual(bytes(try KeySlots.openEnclave(replaced, store: next)), bytes(masterKey))
         XCTAssertEqual(bytes(try KeySlots.openRecovery(replaced, code: code)), bytes(masterKey))
+    }
+
+    // 상황: 인증 방식을 고르기 전(ADR-0053)에 만든 금고(보안 칩 자리 종류 1)를 새 앱이 연다.
+    // 기대: 키가 Touch ID 만으로 만들어져 있어 그 방식으로 묻는다. 사람이 고른 방식은 기본이고, 옮길 대상으로 표시된다 (ADR-0061).
+    func test_이전_금고는_Touch_ID_만으로_열고_고른_방식은_기본으로_읽는다() throws {
+        let enclave = FakeEnclave()
+        let header = try legacyHeader(enclave)
+        XCTAssertEqual(try KeySlots.policy(of: header), .touchIDOnly)
+        XCTAssertEqual(try KeySlots.chosenPolicy(of: header), .touchIDOrPassword)
+        XCTAssertTrue(try KeySlots.isLegacy(header))
+        XCTAssertEqual(bytes(try KeySlots.openEnclave(header, store: enclave)), bytes(masterKey))
+        XCTAssertEqual(enclave.asked, [.touchIDOnly])
+    }
+
+    // 사람이 고른 Touch ID 만은 이전 금고와 다른 종류로 남아, 옮기기 대상이 되지 않는다.
+    func test_사람이_고른_Touch_ID_만은_이전_금고와_구분된다() throws {
+        let enclave = FakeEnclave()
+        let header = try KeySlots.header(masterKey: masterKey, enclaveKey: try enclave.makeKey(policy: .touchIDOnly), policy: .touchIDOnly,
+                                         recoveryCode: try RecoveryCode.generate())
+        XCTAssertEqual(header.wrappedKeys.first?.kind, KeySlots.enclaveTouchIDOnlyKind)
+        XCTAssertEqual(try KeySlots.chosenPolicy(of: header), .touchIDOnly)
+        XCTAssertFalse(try KeySlots.isLegacy(header))
+    }
+
+    /// 인증 방식을 고르기 전 앱이 쓰던 머리: 보안 칩 자리 종류 1(Touch ID 만 키) + 복구 코드 자리.
+    func legacyHeader(_ enclave: FakeEnclave, code: RecoveryCode? = nil) throws -> VaultHeader {
+        VaultHeader(wrappedKeys: [
+            try KeySlots.sealForEnclave(masterKey, enclaveKey: try enclave.makeKey(policy: .touchIDOnly), kind: KeySlots.enclaveKind),
+            try KeySlots.sealForRecovery(masterKey, code: try code ?? RecoveryCode.generate(), random: SecureRandom.bytes),
+        ])
     }
 }

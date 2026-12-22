@@ -231,7 +231,7 @@ private struct ReferenceView: View {
             Text("참조할 다른 항목이 없습니다")
                 .textStyle(.note)
         }
-        ScrollView {
+        ScrollArea {
             VStack(alignment: .leading, spacing: Space.tight) {
                 ForEach(model.items) { item in
                     selectableRow(selected: model.board.sourceItemID == item.id, help: item.label,
@@ -263,7 +263,7 @@ private struct ReferenceView: View {
     private var fieldsColumn: some View {
         let sourceID = model.board.sourceItemID
         SectionTitle("가져올 필드 · " + model.label(of: sourceID))
-        ScrollView {
+        ScrollArea {
             VStack(alignment: .leading, spacing: Space.tight) {
                 ForEach(sourceID.flatMap { model.fields[$0] } ?? []) { field in
                     fieldRow(field)
@@ -280,7 +280,7 @@ private struct ReferenceView: View {
     @ViewBuilder
     private var targetColumn: some View {
         SectionTitle("붙는 곳 · " + targetLabel)
-        ScrollView {
+        ScrollArea {
             VStack(alignment: .leading, spacing: Space.tight) {
                 ForEach(model.target?.fields ?? [], id: \.name) { field in
                     HStack(spacing: Space.row) {

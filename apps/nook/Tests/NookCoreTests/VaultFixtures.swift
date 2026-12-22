@@ -98,28 +98,43 @@ func recoverySlotHeader() -> VaultHeader {
 /// 다른 인스턴스(다른 기기)는 이 인스턴스의 키를 모른다.
 final class FakeEnclave: EnclaveKeyStore {
     private var known: Set<Data> = []
+    /// 키마다 만들 때 정한 인증 방식. 다른 방식으로 쓰면 실패한다(칩의 접근 제어는 만들 때 고정된다).
+    private var policies: [Data: UnlockPolicy] = [:]
+    /// 확인마다 쓴 인증 방식.
+    private(set) var asked: [UnlockPolicy] = []
     private(set) var uses = 0
     private(set) var made = 0
     /// 지문 확인마다 보인 이유 문구. nil 은 기본 문구다.
     private(set) var reasons: [String?] = []
     /// 지문 확인 단계의 실패(취소 · 사용 불가)를 흉내 낸다.
     var failure: EnclaveFailure?
+    /// 덮개를 닫은 것처럼 Touch ID 를 쓸 수 없다. Touch ID 만 키는 묻지 못하고, 기본 키는 Mac 암호로 열린다.
+    var touchIDAvailable = true
 
-    func makeKey() throws -> EnclaveKey {
+    func makeKey(policy: UnlockPolicy) throws -> EnclaveKey {
         let key = P256.KeyAgreement.PrivateKey()
         known.insert(key.rawRepresentation)
+        policies[key.rawRepresentation] = policy
         made += 1
         return EnclaveKey(keyData: key.rawRepresentation, publicKey: key.publicKey)
     }
 
-    func sharedSecret(keyData: Data, with peer: P256.KeyAgreement.PublicKey, reason: String?) throws -> SharedSecret {
+    func makeKey() throws -> EnclaveKey { try makeKey(policy: .default) }
+
+    func sharedSecret(keyData: Data, with peer: P256.KeyAgreement.PublicKey, policy: UnlockPolicy, reason: String?) throws -> SharedSecret {
         uses += 1
         reasons.append(reason)
+        asked.append(policy)
         if let failure { throw failure }
-        guard known.contains(keyData) else { throw EnclaveFailure.invalidated }
+        if policy == .touchIDOnly, !touchIDAvailable { throw EnclaveFailure.touchIDUnavailable }
+        guard known.contains(keyData), policies[keyData] == policy else { throw EnclaveFailure.invalidated }
         return try P256.KeyAgreement.PrivateKey(rawRepresentation: keyData).sharedSecretFromKeyAgreement(with: peer)
     }
 
+    /// 지문 변경: Touch ID 만인 키만 무효가 된다. Touch ID 또는 Mac 암호 키는 지문 목록에 묶이지 않는다.
+    func changeFingerprints() { known = known.filter { policies[$0] != .touchIDOnly } }
+
+    /// 다른 기기처럼 모든 키를 잃는다.
     func invalidateAll() { known.removeAll() }
 }
 

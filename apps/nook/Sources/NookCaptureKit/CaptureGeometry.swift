@@ -18,9 +18,9 @@ public enum CaptureGeometry {
         return rect.integral.intersection(bounds)
     }
 
-    /// 모서리를 잡았다고 보는 거리.
+    /// 꼭짓점 · 변을 잡았다고 보는 거리.
     static let cornerReach: CGFloat = 10
-    /// 도구를 쓰는 중 영역 안쪽에서는 보이는 손잡이만 잡는다. 넓게 잡으면 모서리 가까이에 그리려다 영역이 바뀐다.
+    /// 도구를 쓰는 중 영역 안쪽에서는 보이는 손잡이만 잡는다. 넓게 잡으면 꼭짓점 · 변 가까이에 그리려다 영역이 바뀐다.
     static let handleReach: CGFloat = 5
     /// 그려 둔 사각형의 손잡이를 잡는 거리.
     static let boxReach: CGFloat = 7
@@ -45,11 +45,45 @@ public enum CaptureGeometry {
          CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
     }
 
-    /// 그 자리에서 모서리를 잡았으면 움직이지 않을 맞은편 모서리. 작은 영역에서는 가장 가까운 모서리를 잡는다.
-    static func resizeAnchor(of rect: CGRect, at point: CGPoint, reach: CGFloat = cornerReach) -> CGPoint? {
-        let nearest = corners(of: rect).min { distance($0, point) < distance($1, point) }
-        guard let corner = nearest, abs(corner.x - point.x) <= reach, abs(corner.y - point.y) <= reach else { return nil }
-        return CGPoint(x: corner.x == rect.minX ? rect.maxX : rect.minX, y: corner.y == rect.minY ? rect.maxY : rect.minY)
+    /// 크기를 바꾸는 손잡이 (#1552). 꼭짓점을 잡으면 두 축을, 변을 잡으면 그 축 하나만 움직이고 맞은편은 그대로다.
+    struct ResizeGrip: Equatable {
+        /// 움직이지 않는 맞은편 꼭짓점.
+        let anchor: CGPoint
+        /// 잡은 꼭짓점. 변을 잡았으면 그 변 위의 한쪽 끝이다.
+        let grabbed: CGPoint
+        let movesX: Bool
+        let movesY: Bool
+
+        /// 마우스가 point 에 있을 때 anchor 와 마주 보는 꼭짓점. 움직이지 않는 축은 잡은 자리 그대로다.
+        func end(at point: CGPoint) -> CGPoint {
+            CGPoint(x: movesX ? point.x : grabbed.x, y: movesY ? point.y : grabbed.y)
+        }
+    }
+
+    /// 그 자리에서 잡히는 손잡이. 꼭짓점이 먼저이고(작은 영역에서는 가장 가까운 꼭짓점), 아니면 변 위 어디든 가장 가까운 변이다.
+    static func resizeGrip(of rect: CGRect, at point: CGPoint, reach: CGFloat = cornerReach) -> ResizeGrip? {
+        if let corner = corners(of: rect).min(by: { distance($0, point) < distance($1, point) }),
+           abs(corner.x - point.x) <= reach, abs(corner.y - point.y) <= reach {
+            let anchor = CGPoint(x: corner.x == rect.minX ? rect.maxX : rect.minX, y: corner.y == rect.minY ? rect.maxY : rect.minY)
+            return ResizeGrip(anchor: anchor, grabbed: corner, movesX: true, movesY: true)
+        }
+        var nearest: (gap: CGFloat, grip: ResizeGrip)?
+        func consider(_ gap: CGFloat, _ grip: ResizeGrip) {
+            if gap <= reach, gap < nearest?.gap ?? .infinity { nearest = (gap, grip) }
+        }
+        if (rect.minX...rect.maxX).contains(point.x) {
+            for y in [rect.minY, rect.maxY] {
+                let anchor = CGPoint(x: rect.minX, y: y == rect.minY ? rect.maxY : rect.minY)
+                consider(abs(point.y - y), ResizeGrip(anchor: anchor, grabbed: CGPoint(x: rect.maxX, y: y), movesX: false, movesY: true))
+            }
+        }
+        if (rect.minY...rect.maxY).contains(point.y) {
+            for x in [rect.minX, rect.maxX] {
+                let anchor = CGPoint(x: x == rect.minX ? rect.maxX : rect.minX, y: rect.minY)
+                consider(abs(point.x - x), ResizeGrip(anchor: anchor, grabbed: CGPoint(x: x, y: rect.maxY), movesX: true, movesY: false))
+            }
+        }
+        return nearest?.grip
     }
 
     private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
@@ -59,7 +93,7 @@ public enum CaptureGeometry {
         CGRect(x: selection.minX * scale, y: selection.minY * scale, width: selection.width * scale, height: selection.height * scale).integral
     }
 
-    /// 도구 줄 자리: 영역의 오른쪽 끝에 맞춰 영역 아래에 붙인다. 끌기를 마친 마우스에서 가깝다. 자리가 없으면 위, 둘 다 없으면 영역 안쪽 아래.
+    /// 도구 막대 자리: 영역의 오른쪽 끝에 맞춰 영역 아래에 붙인다. 끌기를 마친 마우스에서 가깝다. 자리가 없으면 위, 둘 다 없으면 영역 안쪽 아래.
     /// 왼쪽으로 넘치면 화면 안으로 당긴다.
     public static func toolbarOrigin(for selection: CGRect, size: CGSize, in bounds: CGRect) -> CGPoint {
         let x = max(bounds.minX, min(selection.maxX, bounds.maxX) - size.width)

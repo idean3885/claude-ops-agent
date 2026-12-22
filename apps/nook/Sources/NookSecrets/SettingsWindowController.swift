@@ -3,20 +3,24 @@ import NookCore
 import NookUI
 import SwiftUI
 
-// 관리 윈도우 (#1485). 첫 화면은 잠금 상태와 항목 목록이고, 자주 쓰지 않는 것은 톱니바퀴 안의 설정 화면에 섹션으로 둔다.
+// 금고 윈도우 (#1485). 첫 화면은 잠금 상태와 항목 목록이고, 자주 쓰지 않는 것은 톱니바퀴 안의 설정 화면에 섹션으로 둔다.
 // 뒤에 다른 앱의 설정 페이지로 옮겨 갈 것이라, 섹션마다 자기 상태(State)와 동작(Actions)만 받는 독립된 뷰로 둔다.
 // 섹션끼리는 서로를 모르고, 윈도우는 섹션을 늘어놓기만 한다.
 
 // MARK: 금고 섹션
 
-/// 관리 윈도우의 첫 화면: 잠금 상태 · 열기 · 잠그기와 항목 목록(등록 · 입력 · 삭제 · 복구 · ⌘Z), 설정으로 가는 톱니바퀴.
+/// 금고 윈도우의 첫 화면: 잠금 상태 · 열기 · 잠그기와 항목 목록(등록 · 입력 · 삭제 · 복구 · ⌘Z), 설정으로 가는 톱니바퀴.
 /// 단축키와 탭이 같은 화면을 연다 (#1507).
 struct VaultSectionState: Equatable {
-    var access = StatusPopoverModel.VaultAccess.locked
+    var access = VaultAccess.locked
     /// 열려 있으면 승인 윈도우가 끝나는 시각.
     var unlockedUntil: Date?
     var items: [VaultItem] = []
     var rotationPending: Set<UUID> = []
+    /// 금고의 인증 방식 (ADR-0061). 금고가 없거나 머리를 읽지 못하면 nil.
+    var policy: UnlockPolicy?
+    /// 손쉬운 사용이 꺼져 「입력」이 타이핑하지 못한다. 켤 때만 안내 줄이 보인다 (#1552, 이전에는 팝오버에 있었다).
+    var accessibilityOff = false
 }
 
 struct VaultSectionActions {
@@ -28,35 +32,42 @@ struct VaultSectionActions {
     let type: (UUID) -> Void
     let delete: (UUID) -> Void
     let restore: (UUID) -> Void
+    let openAccessibilitySettings: () -> Void
 }
 
 struct VaultSectionView: View {
     let state: VaultSectionState
     let actions: VaultSectionActions
+    /// 헤더(상태 줄 · 항목 수 · 안내)를 고정하고 목록만 스크롤하는가 (#1552). 풀면 헤더도 목록과 함께 스크롤된다.
+    /// 어느 쪽이든 스크롤은 카드 안에서만 일어나고, 카드 틀(테두리 · 바닥)은 같은 자리에 남는다.
+    let pinned: Bool
+    let togglePin: () -> Void
     let openSettings: () -> Void
 
     var body: some View {
         GlassCard {
-            HStack(spacing: Space.row) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                SectionTitle(SettingsSection.vault.title)
-                Text(statusText)
-                    .textStyle(.note)
-                Spacer()
-                accessButton
-                    .buttonKind(.secondary)
-                IconButton(.settings, help: "금고 설정", action: openSettings)
-            }
-            if state.access == .unlocked {
-                itemList
+            if state.access != .unlocked {
+                statusRow
+            } else if pinned {
+                header
+                list
+                    .frame(maxHeight: .infinity)
+            } else {
+                ScrollArea {
+                    VStack(alignment: .leading, spacing: Space.row) {
+                        header
+                        list
+                    }
+                }
+                .frame(maxHeight: .infinity)
             }
         }
     }
 
+    /// 헤더: 상태 줄 · 항목 수 · 안내 · 구분선.
     @ViewBuilder
-    private var itemList: some View {
+    private var header: some View {
+        statusRow
         HStack {
             SectionTitle("항목 \(state.items.filter { $0.deletedAt == nil }.count)개")
             Spacer()
@@ -64,46 +75,89 @@ struct VaultSectionView: View {
         }
         Text("⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
             .textStyle(.fine)
+        // 헤더와 목록의 경계 (#1552).
+        SeparatorLine()
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: Space.row) {
+            // 화면 동작(고정)은 왼쪽 끝, 금고 동작(잠그기 · 설정)은 오른쪽 끝에 두어 둘을 나눈다 (#1552).
+            ToggleIcon(isOn: pinned, on: .unpin, off: .pin,
+                       help: pinned ? "헤더 고정 풀기: 헤더도 목록과 함께 스크롤합니다" : "헤더 고정: 헤더는 두고 목록만 스크롤합니다",
+                       action: togglePin)
+            // 상태는 신호등 하나로 보인다: 열림 녹색 · 잠김 회색 · 조치 필요 적색. 「열림」 · 「잠김」 글자를 함께 두지 않는다.
+            StatusDot(light, name: accessName)
+            SectionTitle(SettingsSection.vault.title)
+            if let text = statusText {
+                Text(text)
+                    .textStyle(.note)
+            }
+            Spacer()
+            accessButton
+            IconButton(.settings, help: "금고 설정", action: openSettings)
+        }
+    }
+
+    /// 목록. 헤더를 고정하면 이것만 스크롤 영역이고, 풀면 헤더와 함께 바깥 스크롤 영역 안에 놓인다.
+    @ViewBuilder
+    private var list: some View {
         if state.items.isEmpty {
             Text("아직 없습니다")
                 .textStyle(.note)
+        } else if pinned {
+            ScrollArea { rows }
         } else {
-            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                VStack(alignment: .leading, spacing: Space.tight) {
-                    ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true)) { row in
-                        ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
-                                     type: actions.type, delete: actions.delete, restore: actions.restore)
-                    }
+            rows
+        }
+    }
+
+    private var rows: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            VStack(alignment: .leading, spacing: Space.tight) {
+                ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true)) { row in
+                    ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
+                                 type: actions.type, delete: actions.delete, restore: actions.restore)
                 }
             }
         }
     }
 
-    private var statusColor: Color {
+    private var light: StatusLight {
         switch state.access {
-        case .unlocked: return Palette.ok
-        case .locked: return Palette.muted
-        case .missing, .needsRecovery, .unreadable: return Palette.warning
+        case .unlocked: return .on
+        case .locked: return .off
+        case .missing, .needsRecovery, .unreadable: return .alert
         }
     }
 
-    private var statusText: String {
+    /// 신호등에 마우스를 올리면 보이는 상태 이름. 색만으로 상태를 알리지 않도록 둔다.
+    private var accessName: String {
         switch state.access {
         case .missing: return "없음"
         case .locked: return "잠김"
         case .needsRecovery: return "등록된 지문이 바뀌어 잠김"
         case .unreadable: return "열렸지만 읽지 못함"
-        case .unlocked: return state.unlockedUntil.map { "열림 · \(Self.clock.string(from: $0)) 까지" } ?? "열림"
+        case .unlocked: return "열림"
+        }
+    }
+
+    /// 「금고」 옆의 안내. 열림 · 잠김은 신호등이 보이므로 적지 않고, 열려 있으면 잠길 시각만 적는다.
+    private var statusText: String? {
+        switch state.access {
+        case .missing, .needsRecovery, .unreadable: return accessName
+        case .locked: return nil
+        case .unlocked: return state.unlockedUntil.map { "\(Self.clock.string(from: $0))에 잠길 예정" }
         }
     }
 
     @ViewBuilder
     private var accessButton: some View {
         switch state.access {
-        case .missing: Button("만들기 · 복구", action: actions.openVaultKey)
-        case .locked: Button("Touch ID로 열기", action: actions.unlock)
-        case .needsRecovery: Button("복구 코드 입력", action: actions.openVaultKey)
-        case .unlocked, .unreadable: Button("잠그기", action: actions.lockNow)
+        case .missing: Button("만들기 · 복구", action: actions.openVaultKey).buttonKind(.secondary)
+        // 잠금 상태는 팝오버와 같은 자물쇠 토글이다: 지금 상태를 보이고 누르면 반대로 간다 (#1552).
+        case .locked: IconButton(.locked, help: "잠겨 있음 · 누르면 풀기", action: actions.unlock)
+        case .needsRecovery: Button("복구 코드 입력", action: actions.openVaultKey).buttonKind(.secondary)
+        case .unlocked, .unreadable: IconButton(.unlocked, help: "열려 있음 · 누르면 잠그기", action: actions.lockNow)
         }
     }
 
@@ -116,8 +170,10 @@ struct VaultSectionView: View {
 
 // MARK: 금고 설정 섹션
 
-/// 금고에 가끔 하는 일: 키체인에서 가져오기(이관) · 복구 코드 확인 · 용도 다시 맞추기.
+/// 금고에 가끔 하는 일: 키체인에서 가져오기(이관) · 복구 코드 확인 · 용도 다시 맞추기 · 인증 방식.
 struct VaultUpkeepActions {
+    /// 「Touch ID 만으로 열기」 켜기 · 끄기 (ADR-0061). 바꿀 때 지금 방식으로 한 번 확인받는다.
+    let setTouchIDOnly: (Bool) -> Void
     let openImport: () -> Void
     let checkRecoveryCode: () -> Void
     /// 「용도 다시 맞추기」 (#1507).
@@ -125,7 +181,8 @@ struct VaultUpkeepActions {
 }
 
 struct VaultUpkeepView: View {
-    let access: StatusPopoverModel.VaultAccess
+    let access: VaultAccess
+    let policy: UnlockPolicy?
     let actions: VaultUpkeepActions
 
     var body: some View {
@@ -146,6 +203,14 @@ struct VaultUpkeepView: View {
                         .help("용도가 암호 · 일반인 필드를 필드 이름으로 다시 보고, 바꿀 후보를 고르면 Touch ID 를 받아 한 번에 바꿉니다")
                 }
                 Spacer()
+            }
+            if let policy, access == .locked || access == .unlocked {
+                Toggle("Touch ID 만으로 열기", isOn: Binding(get: { policy == .touchIDOnly }, set: actions.setTouchIDOnly))
+                    .help("켜면 Mac 암호로 열 수 없고, 등록된 지문이 바뀌면 복구 코드가 필요합니다. 켜고 끌 때 지금 방식으로 한 번 확인합니다")
+                Text(policy == .touchIDOnly
+                     ? "Touch ID 로만 엽니다. Mac 암호를 아는 사람도 금고를 열 수 없습니다"
+                     : "Touch ID 또는 Mac 암호로 엽니다. Mac 암호를 아는 사람은 금고를 열 수 있습니다")
+                    .textStyle(.fine)
             }
         }
     }
@@ -190,7 +255,7 @@ struct PurposeReviewView: View {
                 Text("바꿀 후보가 없습니다")
                     .textStyle(.note)
             } else {
-                ScrollView {
+                ScrollArea {
                     VStack(alignment: .leading, spacing: Space.tight) {
                         ForEach(model.lines) { line in
                             Toggle(line.text, isOn: Binding(get: { model.checked.contains(line.id) },
@@ -206,6 +271,7 @@ struct PurposeReviewView: View {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
+                    .buttonKind(.standard)
                 Button("바꾸기", action: apply)
                     .buttonKind(.primary)
                     .disabled(model.chosenChanges.isEmpty)
@@ -278,9 +344,7 @@ struct AgentSectionView: View {
     var body: some View {
         GlassCard {
             HStack(spacing: Space.row) {
-                Circle()
-                    .fill(model.listening ? Palette.ok : Palette.muted)
-                    .frame(width: 8, height: 8)
+                StatusDot(model.listening ? .on : .off, name: model.listening ? "받는 중" : "꺼짐")
                 SectionTitle(SettingsSection.agent.title)
                 Text(model.listening ? "nook secrets 요청 받음" : "nook secrets 요청 받지 않음")
                     .textStyle(.note)
@@ -435,6 +499,7 @@ struct ProgramRegistrationView: View {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
+                    .buttonKind(.standard)
                 Button("등록", action: register)
                     .buttonKind(.primary)
             }
@@ -478,7 +543,7 @@ final class SettingsModel: ObservableObject {
     @Published var focus: SettingsSection?
 }
 
-/// 관리 윈도우. ⌘Z 는 이 윈도우의 목록에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
+/// 금고 윈도우. ⌘Z 는 이 윈도우의 목록에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
 final class SettingsWindow: NSWindow {
     private let deletionUndo = UndoManager()
     override var undoManager: UndoManager? { deletionUndo }
@@ -497,44 +562,68 @@ struct SettingsView: View {
     let agentActions: AgentSectionActions
     let adapterActions: AdapterSectionActions
 
+    /// 금고 머리 고정 (#1552). 켜 두는 것이 기본이고 다시 열어도 남는다.
+    @AppStorage("vaultHeaderPinned") private var pinned = true
+
     var body: some View {
         Group {
             if model.showsSettings { settings } else { items }
         }
-        .frame(width: 500, height: 620)
+        // 목록 · 설정은 높이를 고정해 그 안에서 스크롤하고, 잠긴 금고는 상태 줄 높이만큼만 띄운다 (#1552).
+        .frame(width: 500, height: Self.fillsHeight(showsSettings: model.showsSettings, access: model.vault.access) ? 620 : nil)
     }
 
+    /// 카드 틀은 헤더 고정 여부와 상관없이 같은 자리다. 스크롤은 카드 안에서만 일어난다 (#1552).
     private var items: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.section) {
-                VaultSectionView(state: model.vault, actions: vaultActions) { model.showsSettings = true }
-                // 백업 카드는 설정 안에 있어, 실패만은 첫 화면에서 알린다.
-                if model.backup.failed {
-                    Button {
-                        model.focus = .backup
-                        model.showsSettings = true
-                    } label: {
-                        Label("백업 폴더에 복사하지 못했습니다 · 금고 설정 › 백업", systemImage: "exclamationmark.triangle")
-                            .textStyle(.warning)
-                            .textButtonInset()
-                    }
-                    .buttonStyle(.plain)
-                    .textButtonHover()
-                }
+        VStack(alignment: .leading, spacing: Space.section) {
+            VaultSectionView(state: model.vault, actions: vaultActions, pinned: pinned, togglePin: { pinned.toggle() }) {
+                model.showsSettings = true
             }
-            .padding(Space.screen)
+            // 사람이 할 일은 카드 아래 경고 줄로 알리고, 누르면 할 곳으로 간다. 이전에 팝오버에 있던 손쉬운 사용 · 에이전트 안내도 여기다 (#1552).
+            if model.vault.accessibilityOff {
+                warningLine("손쉬운 사용에서 「Nook Secrets」를 켜야 입력됩니다 · 시스템 설정 열기", action: vaultActions.openAccessibilitySettings)
+            }
+            if let attention = agent.attention {
+                warningLine(attention.line) { openSection(attention.section) }
+            }
+            // 백업 카드는 설정 안에 있어, 실패만은 첫 화면에서 알린다.
+            if model.backup.failed {
+                warningLine("백업 폴더에 복사하지 못했습니다 · 금고 설정 › 백업") { openSection(.backup) }
+            }
         }
+        .padding(Space.screen)
+        .frame(maxHeight: model.vault.access == .unlocked ? .infinity : nil, alignment: .top)
+    }
+
+    private func openSection(_ section: SettingsSection) {
+        model.focus = section
+        model.showsSettings = true
+    }
+
+    private func warningLine(_ text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(text, systemImage: "exclamationmark.triangle")
+                .textStyle(.warning)
+                .textButtonInset()
+        }
+        .buttonStyle(.plain)
+        .textButtonHover()
+    }
+
+    /// 윈도우를 목록 높이로 채우는가. 항목 목록(열린 금고)이나 설정 화면일 때다.
+    static func fillsHeight(showsSettings: Bool, access: VaultAccess) -> Bool {
+        showsSettings || access == .unlocked
     }
 
     private var settings: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            ScrollArea {
                 VStack(alignment: .leading, spacing: Space.section) {
                     HStack(spacing: Space.row) {
                         IconButton(.back, help: "항목 목록으로") { model.showsSettings = false }
                         SectionTitle("금고 설정")
                     }
-                    VaultUpkeepView(access: model.vault.access, actions: upkeepActions)
+                    VaultUpkeepView(access: model.vault.access, policy: model.vault.policy, actions: upkeepActions)
                         .id(SettingsSection.vault)
                     BackupSectionView(state: model.backup, actions: backupActions)
                         .id(SettingsSection.backup)
@@ -565,7 +654,7 @@ final class SettingsWindowController: NSWindowController {
          adapters: AdapterSectionActions) {
         let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "금고 관리"
+        window.title = "금고"
         super.init(window: window)
         window.contentView = NSHostingView(rootView: SettingsView(model: model, agent: agent, vaultActions: vault, upkeepActions: upkeep,
                                                                   backupActions: backup, agentActions: agentActions,

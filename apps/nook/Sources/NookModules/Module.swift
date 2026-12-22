@@ -18,18 +18,20 @@ public struct Module: Equatable, Codable, Identifiable {
     /// 사람이 켜야 하는 macOS 권한. 설치 화면에 미리 보인다.
     public let permission: String
     public let hotKey: HotKey
-    /// 자기 팝오버(상단 바 아이콘 아래 화면)를 직접 그린다. 아니면 셸이 이름 · 설명 · 시작 버튼을 보인다.
+    /// 자기 팝오버(상단 바 아이콘 아래 화면)를 직접 그린다. 아니면 셸이 이름 · 설명 · 상태 · 단축키 · 시작 버튼을 보인다.
+    /// 지금은 어느 모듈도 그리지 않는다: 주 동작은 단축키와 자기 윈도우에 있고, 팝오버는 셸의 같은 틀이다 (#1552).
     public let drawsPanel: Bool
-    /// 시작 버튼 글자(셸이 그리는 화면에서 쓴다).
+    /// 시작 버튼 글자(셸이 그리는 화면에서 쓴다). 모든 앱 화면은 시작 버튼 옆에 설정 톱니바퀴를 두고, 누르면 셸이 settings 신호를 보낸다.
+    /// 단축키도 모든 앱이 화면에서 바꿀 수 있다 (#1552).
     public let openTitle: String
     /// launchd 가 띄운다. 아니면 셸이 시작할 때 띄운다.
     public let launchedByAgent: Bool
 
     /// 금고. 이전의 Nook 앱이 이 모듈이다. 번들 ID 를 물려받아 손쉬운 사용 권한과 보안 칩 키를 그대로 쓴다.
     public static let secrets = Module(
-        id: "secrets", name: "Secrets", summary: "금고의 자격 증명을 대상의 입력란에 넣습니다", symbol: "key",
+        id: "secrets", name: "Secrets", summary: "금고의 자격 증명을 대상의 입력란에 넣습니다", symbol: "key.horizontal",
         bundleID: "io.github.idean3885.nook", executable: "NookSecrets", appName: "Nook Secrets.app", permission: "손쉬운 사용",
-        hotKey: HotKey(keyCode: 0x25, control: true, option: true, command: true, key: "L"), drawsPanel: true, openTitle: "관리 열기",
+        hotKey: HotKey(keyCode: 0x25, control: true, option: true, command: true, key: "L"), drawsPanel: false, openTitle: "금고 열기",
         launchedByAgent: true)
 
     /// 화면 캡처.

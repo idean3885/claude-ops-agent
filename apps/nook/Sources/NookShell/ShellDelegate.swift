@@ -22,9 +22,16 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var pending: (signal: ModuleSignal, module: Module, info: [String: String], timeout: Timer)?
     private static let launchLimit: TimeInterval = 10
     private var hotKeys: [String: GlobalHotKey] = [:]
+    private var hotKeySettings = HotKeySettings.load()
+    /// 단축키를 녹화하는 동안 팝오버의 키 입력을 받는 자리.
+    private var recordMonitor: Any?
     private var signals: [AnyObject] = []
     private var modelChanges: AnyCancellable?
     private static let lastTabKey = "lastTab"
+    /// 바뀐 점을 확인한 마지막 버전 (#1552).
+    private static let notesSeenKey = "notesSeen"
+    /// 이 키가 있으면 바뀐 점 기록이 생기기 전 버전을 쓴 맥이다. 0.28.0 부터 켤 때마다 새 버전을 확인하며 적는다.
+    private static let usedBeforeKey = "updateCheckedAt"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureStatusItem()
@@ -35,8 +42,9 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             if !module.launchedByAgent { ModuleLauncher.standby(module) }
             ModuleSignal.report.post(module)
         }
-        // 업데이트로 다시 시작했으면 홈을 열어 끝난 것을 보인다. 아이콘이 상단 바에 자리를 잡은 뒤에 띄운다.
-        if updates.resume() {
+        // 업데이트로 다시 시작했거나 아직 보지 않은 바뀐 점이 있으면 홈을 연다. 아이콘이 상단 바에 자리를 잡은 뒤에 띄운다.
+        let hasNotes = loadNotes()
+        if updates.resume() || hasNotes {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self else { return }
                 self.anchor = self.iconAnchor()
@@ -110,13 +118,22 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 self?.closePanel()
                 self?.start($0)
             },
+            settings: { [weak self] in
+                self?.closePanel()
+                self?.deliver(.settings, to: $0)
+            },
             install: { [weak self] in self?.installer.submit(.install, $0) },
             remove: { [weak self] in
                 self?.model.confirming = nil
                 self?.installer.submit(.remove, $0)
             },
             update: { [weak self] in self?.updates.start() },
-            quit: { NSApp.terminate(nil) }
+            quit: { NSApp.terminate(nil) },
+            recordHotKey: { [weak self] in self?.beginRecording($0) },
+            cancelRecording: { [weak self] in self?.endRecording() },
+            resetHotKey: { [weak self] in self?.resetHotKey($0) },
+            confirmNotes: { [weak self] in self?.confirmNotes() },
+            openChangelog: { NSWorkspace.shared.open(ReleaseNotes.changelogURL) }
         )
         let panel = StatusPanel(rootView: ShellPanelView(model: model, actions: actions))
         NotificationCenter.default.addObserver(self, selector: #selector(focusMoved), name: NSWindow.didResignKeyNotification, object: panel)
@@ -170,6 +187,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closePanel() {
+        endRecording()
         guard let panel, panel.isVisible else { return }
         panel.orderOut(nil)
         if let monitor = outsideClickMonitor {
@@ -193,6 +211,37 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: 바뀐 점
+
+    /// 앱에 넣은 변경 기록에서 지금 버전의 절을 읽어, 띄울 차례면 홈에 올린다. 띄우면 true 다.
+    private func loadNotes() -> Bool {
+        let defaults = UserDefaults.standard
+        guard let current = AppUpdater.installedVersion else { return false }
+        let decision = ReleaseNotesGate.decide(seen: defaults.string(forKey: Self.notesSeenKey), current: current,
+                                               usedBefore: defaults.object(forKey: Self.usedBeforeKey) != nil)
+        switch decision {
+        case .none:
+            return false
+        case .markSeen:
+            defaults.set(current, forKey: Self.notesSeenKey)
+            return false
+        case .show:
+            guard let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
+                  let changelog = try? String(contentsOf: url, encoding: .utf8),
+                  let notes = ReleaseNotes.parse(changelog, version: current) else {
+                defaults.set(current, forKey: Self.notesSeenKey)
+                return false
+            }
+            model.notes = notes
+            return true
+        }
+    }
+
+    private func confirmNotes() {
+        if let notes = model.notes { UserDefaults.standard.set(notes.version, forKey: Self.notesSeenKey) }
+        model.notes = nil
+    }
+
     // MARK: 모듈
 
     /// 설치 자리를 새로 읽고 탭 · 단축키를 맞춘다.
@@ -204,12 +253,105 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         let ids = Set(installed.map(\.id))
         model.statuses = model.statuses.filter { ids.contains($0.key) }
         hotKeys = hotKeys.filter { ids.contains($0.key) }
-        for module in installed where hotKeys[module.id] == nil {
-            let hotKey = GlobalHotKey(module.hotKey)
-            let status = hotKey.register { [weak self] in self?.start(module) }
-            ShellLog.result("hotkey-register", module, code: ShellLog.Code(status: status))
-            hotKeys[module.id] = hotKey
+        for module in installed where hotKeys[module.id] == nil && model.recording != module {
+            registerHotKey(module)
         }
+        showHotKeys()
+    }
+
+    private func registerHotKey(_ module: Module) {
+        let (hotKey, status) = makeHotKey(hotKeySettings.hotKey(for: module), for: module)
+        ShellLog.result("hotkey-register", module, code: ShellLog.Code(status: status))
+        hotKeys[module.id] = hotKey
+    }
+
+    /// 단축키를 만들고 등록하는 자리는 여기 하나다. 키는 모듈 목록 또는 사람이 바꾼 설정(HotKeySettings)에서만 온다.
+    private func makeHotKey(_ hotKey: HotKey, for module: Module) -> (GlobalHotKey, OSStatus) {
+        let made = GlobalHotKey(hotKey)
+        let status = made.register { [weak self] in self?.start(module) }
+        return (made, status)
+    }
+
+    private func showHotKeys() {
+        model.hotKeyLabels = Dictionary(uniqueKeysWithValues: Module.all.map { ($0.id, hotKeySettings.hotKey(for: $0).label) })
+        model.customHotKeys = Set(Module.all.filter(hotKeySettings.isCustom).map(\.id))
+    }
+
+    // MARK: 단축키 바꾸기 (#1552)
+
+    /// 「바꾸기」: 팝오버가 다음에 받는 키 조합을 그 모듈의 단축키로 쓴다. 녹화하는 동안 지금 단축키를 풀어 두어,
+    /// 같은 키를 다시 눌러도 캡처가 시작되지 않는다.
+    private func beginRecording(_ module: Module) {
+        endRecording()
+        hotKeys[module.id] = nil
+        model.recording = module
+        model.hotKeyNotice = nil
+        recordMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.recorded(event, for: module)
+            return nil
+        }
+    }
+
+    private func recorded(_ event: NSEvent, for module: Module) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = flags.intersection([.control, .option, .shift, .command])
+        if event.keyCode == 0x35, modifiers.isEmpty {   // Esc
+            endRecording()
+            return
+        }
+        guard let name = HotKeyNames.name(keyCode: Int(event.keyCode), characters: event.charactersIgnoringModifiers) else {
+            model.hotKeyNotice = ModuleFailure(module: module, text: "이 키는 단축키로 쓸 수 없습니다. 다른 키를 누르세요")
+            return
+        }
+        let hotKey = HotKey(keyCode: Int(event.keyCode), control: modifiers.contains(.control), option: modifiers.contains(.option),
+                            shift: modifiers.contains(.shift), command: modifiers.contains(.command), key: name)
+        apply(hotKey, to: module)
+    }
+
+    /// 판정 → 등록 → 저장 순서다. 어느 단계에서 막히면 이전 단축키가 그대로이고 녹화를 이어 간다.
+    private func apply(_ hotKey: HotKey, to module: Module) {
+        if let rejection = hotKeySettings.rejection(hotKey, for: module) {
+            model.hotKeyNotice = ModuleFailure(module: module, text: rejection.text)
+            return
+        }
+        let (candidate, status) = makeHotKey(hotKey, for: module)
+        ShellLog.result("hotkey-change", module, code: ShellLog.Code(status: status))
+        guard status == noErr else {
+            model.hotKeyNotice = ModuleFailure(module: module, text: "\(hotKey.label) 는 등록되지 않았습니다(다른 앱이 쓰는 중일 수 있습니다). 다른 키를 누르세요")
+            return
+        }
+        var next = hotKeySettings
+        next.set(hotKey, for: module)
+        do {
+            try next.save()
+        } catch {
+            ShellLog.result("hotkey-save", module, code: "failed")
+            model.hotKeyNotice = ModuleFailure(module: module, text: "단축키를 저장하지 못했습니다. 이전 단축키를 그대로 씁니다")
+            endRecording()
+            return
+        }
+        hotKeySettings = next
+        hotKeys[module.id] = candidate
+        endRecording()
+    }
+
+    /// 녹화를 끝낸다. 새 단축키를 등록하지 않았으면 이전 단축키를 다시 등록한다.
+    private func endRecording() {
+        if let monitor = recordMonitor {
+            NSEvent.removeMonitor(monitor)
+            recordMonitor = nil
+        }
+        guard let module = model.recording else { return }
+        model.recording = nil
+        if hotKeys[module.id] == nil, model.installed.contains(module) { registerHotKey(module) }
+        showHotKeys()
+    }
+
+    /// 「기본값으로」: 기본 단축키도 바꾸기와 같은 판정 → 등록 → 저장 순서다 (#1552). 다른 모듈이 그 기본 키를 이미 쓰거나
+    /// 다른 앱이 써서 등록되지 않으면 지금 단축키를 그대로 두고 안내한다. 저장 때 기본값과 같은 키는 바꾼 것으로 남지 않는다(set).
+    private func resetHotKey(_ module: Module) {
+        endRecording()
+        apply(module.hotKey, to: module)
     }
 
     /// 모듈의 주 동작을 시작한다(단축키 · 시작 버튼). 단축키로 캡처하면 팝오버도 다른 화면처럼 그대로 두고 찍는다.

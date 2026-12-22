@@ -94,8 +94,11 @@ private struct ItemView: View {
                             Text(field.purpose)
                                 .textStyle(.note)
                                 .frame(width: Column.purpose, alignment: .leading)
-                            Text(ItemOverview.hiddenValue)
+                            Text(field.value ?? ItemOverview.hiddenValue)
                                 .textStyle(.note)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
                             Spacer()
                             if let reference = field.reference {
                                 Text(reference)

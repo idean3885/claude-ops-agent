@@ -19,6 +19,18 @@ final class ShellModel: ObservableObject {
     @Published var updateProgress: String?
     /// 업데이트 버튼을 누른 뒤의 결과. 있으면 버전 자리에 보인다.
     @Published var updateNotice: String?
+    /// 모듈 id → 지금 쓰는 단축키 표시 (#1552).
+    @Published var hotKeyLabels: [String: String] = [:]
+    /// 기본값에서 바꾼 단축키의 모듈 id.
+    @Published var customHotKeys: Set<String> = []
+    /// 새 단축키를 기다리는 모듈.
+    @Published var recording: Module?
+    /// 단축키를 바꾸지 못한 이유.
+    @Published var hotKeyNotice: ModuleFailure?
+    /// 업데이트 뒤 아직 확인하지 않은 바뀐 점. 있으면 홈 맨 위에 보인다 (#1552).
+    @Published var notes: ReleaseNotes?
+
+    func hotKeyLabel(_ module: Module) -> String { hotKeyLabels[module.id] ?? module.hotKey.label }
 }
 
 struct ModuleFailure: Equatable {
@@ -30,10 +42,19 @@ struct ModuleFailure: Equatable {
 struct ShellActions {
     let select: (PanelTab) -> Void
     let open: (Module) -> Void
+    /// 모듈 설정을 연다(앱 화면의 톱니바퀴, #1552).
+    let settings: (Module) -> Void
     let install: (Module) -> Void
     let remove: (Module) -> Void
     let update: () -> Void
     let quit: () -> Void
+    /// 단축키 녹화 시작 · 취소 · 기본값으로 (#1552).
+    let recordHotKey: (Module) -> Void
+    let cancelRecording: () -> Void
+    let resetHotKey: (Module) -> Void
+    /// 바뀐 점 확인 · 전체 변경 기록 열기 (#1552).
+    let confirmNotes: () -> Void
+    let openChangelog: () -> Void
 }
 
 /// 셸 팝오버 (#1488). 맨 위 탭 줄 아래에 고른 탭의 화면을 보인다. 자기 팝오버를 그리는 모듈의 탭은 그 모듈이 띄운다.
@@ -51,25 +72,51 @@ struct ShellPanelView: View {
         }
         .padding(Space.screen)
         // Secrets 의 팝오버와 같은 폭이다. 탭을 바꿔도 같은 자리에 같은 폭으로 보인다.
-        .frame(width: 420)
+        .frame(width: Column.panel)
     }
 
+    /// 앱 화면: 탭 줄 아래 머리(AppHeader)는 Secrets 팝오버와 같은 자리 · 같은 부품이고, 그 아래 카드에 상태 · 단축키 · 시작이 있다 (#1552).
+    @ViewBuilder
     private func modulePage(_ module: Module) -> some View {
+        AppHeader(icon: ModuleIcon.image(for: module), symbol: module.symbol, name: module.name, summary: module.summary)
         GlassCard {
-            ModuleTitle(module: module)
             StatusLine(module: module, status: model.statuses[module.id])
             HStack(spacing: Space.group) {
-                Text("단축키 \(module.hotKey.label)")
-                    .textStyle(.note)
+                if model.recording == module {
+                    Text("새 단축키를 누르세요")
+                        .textStyle(.note)
+                    Button("취소", action: actions.cancelRecording)
+                        .buttonKind(.secondary)
+                } else {
+                    Text("단축키 \(model.hotKeyLabel(module))")
+                        .textStyle(.note)
+                    Button("바꾸기") { actions.recordHotKey(module) }
+                        .buttonKind(.secondary)
+                        .help("누른 키 조합을 이 앱의 단축키로 씁니다. Esc 는 취소입니다")
+                    // 한 줄에 들어가도록 기본값으로 돌아가기는 아이콘이다 (#1552).
+                    if model.customHotKeys.contains(module.id) {
+                        IconButton(.restore, help: "기본 단축키 \(module.hotKey.label) 로 돌아갑니다") { actions.resetHotKey(module) }
+                    }
+                }
+                // 모든 앱이 같은 줄이다: 단축키 · 시작 버튼 · 설정 톱니바퀴 (#1552). 설정은 그 앱을 시작하지 않아도 열린다.
                 Spacer()
                 Button(module.openTitle) { actions.open(module) }
                     .buttonKind(.primary)
+                IconButton(.settings, help: "\(module.name) 설정") { actions.settings(module) }
+            }
+            if let notice = model.hotKeyNotice, notice.module == module {
+                Text(notice.text)
+                    .textStyle(.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @ViewBuilder
     private var homePage: some View {
+        if let notes = model.notes {
+            GlassCard { NotesCard(notes: notes, actions: actions) }
+        }
         if model.installed.isEmpty {
             Text("설치된 앱이 없습니다. 필요한 것만 설치하세요")
                 .textStyle(.note)
@@ -96,6 +143,7 @@ struct ShellPanelView: View {
             }
             Spacer()
             Button("종료", action: actions.quit)
+                .buttonKind(.standard)
                 .keyboardShortcut("q", modifiers: .command)
         }
         .padding(.horizontal, Space.hairline)
@@ -103,14 +151,14 @@ struct ShellPanelView: View {
 }
 
 /// 모듈의 기호 · 이름 · 하는 일. 설치하기 전에는 필요한 권한도 보인다.
+/// 홈의 앱 목록 줄 제목. 앱 화면의 머리는 AppHeader 다.
 private struct ModuleTitle: View {
     let module: Module
     var showsPermission = false
 
     var body: some View {
         HStack(spacing: Space.group) {
-            Image(systemName: module.symbol)
-                .frame(width: 24)
+            AppIconView(icon: ModuleIcon.image(for: module), symbol: module.symbol, size: AppIconSize.row)
             VStack(alignment: .leading, spacing: Space.hairline) {
                 SectionTitle(module.name)
                 Text(module.summary)
@@ -131,19 +179,21 @@ private struct StatusLine: View {
 
     var body: some View {
         HStack(spacing: Space.row) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-            Text(status?.text ?? (ModuleLauncher.isRunning(module) ? "상태를 확인하는 중" : "실행 중이 아닙니다"))
+            StatusDot(light, name: text)
+            Text(text)
                 .textStyle(status?.level == .attention ? .warning : .note)
         }
     }
 
-    private var color: Color {
+    private var text: String {
+        status?.text ?? (ModuleLauncher.isRunning(module) ? "상태를 확인하는 중" : "실행 중이 아닙니다")
+    }
+
+    private var light: StatusLight {
         switch status?.level {
-        case .ok: return Palette.ok
-        case .attention: return Palette.warning
-        case .idle, nil: return Palette.muted
+        case .ok: return .on
+        case .attention: return .alert
+        case .idle, nil: return .off
         }
     }
 }
@@ -214,5 +264,54 @@ private struct ModuleRow: View {
             Button("취소") { model.confirming = nil }
                 .buttonKind(.secondary)
         }
+    }
+}
+
+/// 업데이트 뒤 처음 한 번 보이는 바뀐 점 (#1552). 확인을 누를 때까지 홈 맨 위에 남는다.
+private struct NotesCard: View {
+    let notes: ReleaseNotes
+    let actions: ShellActions
+
+    var body: some View {
+        SectionTitle("Nook \(notes.version) 바뀐 점")
+        ForEach(notes.products, id: \.name) { product in
+            VStack(alignment: .leading, spacing: Space.tight) {
+                if !product.name.isEmpty {
+                    Text(product.name)
+                        .textStyle(.subsectionTitle)
+                }
+                group("기능 추가 및 개선", product.features)
+                group("버그 수정", product.fixes)
+            }
+        }
+        HStack(spacing: Space.group) {
+            Button("전체 변경 기록", action: actions.openChangelog)
+                .buttonKind(.secondary)
+            Spacer()
+            Button("확인", action: actions.confirmNotes)
+                .buttonKind(.primary)
+        }
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, _ items: [String]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: Space.hairline) {
+                Text(title)
+                    .textStyle(.fine)
+                ForEach(items, id: \.self) { item in
+                    Text("• \(item)")
+                        .textStyle(.note)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// 앱의 아이콘 (#1552). 셸 번들 안 모듈(Resources/Modules/<id>.nookmodule)의 아이콘 파일이다. Secrets 팝오버의 머리와 같은 파일을 같은 방식으로 읽는다.
+private enum ModuleIcon {
+    static func image(for module: Module) -> NSImage? {
+        AppIconImage.of(bundle: Bundle.main.resourceURL?.appendingPathComponent("Modules/\(module.id).nookmodule"))
     }
 }

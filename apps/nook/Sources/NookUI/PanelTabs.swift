@@ -16,19 +16,27 @@ public struct PanelTabs: View {
 
     public var body: some View {
         HStack(spacing: Space.tight) {
-            tab(.home, symbol: "house", name: "홈")
+            tab(.home, name: "홈") { Image(systemName: "house") }
             ForEach(installed) { module in
-                tab(.module(module), symbol: module.symbol, name: module.name)
+                // 앱 탭의 기호는 앱 아이콘과 같은 그림이다 (#1552).
+                tab(.module(module), name: module.name) {
+                    if let glyph = AppGlyphIcon.make(module) {
+                        Image(nsImage: glyph)
+                    } else {
+                        Image(systemName: module.symbol)
+                    }
+                }
             }
             Spacer()
         }
     }
 
-    private func tab(_ tab: PanelTab, symbol: String, name: String) -> some View {
+    private func tab<Icon: View>(_ tab: PanelTab, name: String, @ViewBuilder icon: () -> Icon) -> some View {
         let isSelected = tab == selected
+        let icon = icon()
         return Button { select(tab) } label: {
             HStack(spacing: Space.tight) {
-                Image(systemName: symbol)
+                icon
                 Text(name).textStyle(.emphasis)
             }
             .padding(.horizontal, Space.group)

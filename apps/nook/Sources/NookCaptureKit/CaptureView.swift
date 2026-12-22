@@ -8,13 +8,13 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
     private enum Drag {
         /// 영역을 새로 고른다.
         case select(from: CGPoint)
-        /// 영역의 모서리를 끈다. 맞은편 모서리는 그대로다.
-        case resizeSelection(anchor: CGPoint)
+        /// 영역의 꼭짓점이나 변을 끈다. 맞은편은 그대로다.
+        case resizeSelection(CaptureGeometry.ResizeGrip)
         /// 영역을 크기 그대로 옮긴다.
         case moveSelection(from: CGPoint, rect: CGRect)
         case draw(from: CGPoint)
-        /// 그려 둔 사각형의 모서리를 끌거나 사각형을 옮긴다. before 는 실행 취소로 돌아갈 상태다.
-        case resizeBox(Int, anchor: CGPoint, before: [Markup])
+        /// 그려 둔 사각형의 꼭짓점 · 변을 끌거나 사각형을 옮긴다. before 는 실행 취소로 돌아갈 상태다.
+        case resizeBox(Int, CaptureGeometry.ResizeGrip, before: [Markup])
         case moveBox(Int, from: CGPoint, rect: CGRect, before: [Markup])
     }
 
@@ -58,7 +58,8 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
     private let dims = (0..<4).map { _ in ColorPatch(fill: NSColor(white: 0, alpha: CaptureView.dimAlpha)) }
     private let canvas = MarkupCanvas()
     private let border = ColorPatch(fill: .clear, border: .controlAccentColor)
-    private let handles = CaptureView.makeHandles()
+    /// 고른 사각형의 꼭짓점 손잡이. 어느 사각형을 골랐는지 보이는 표시이기도 하다.
+    /// 영역에는 손잡이 점을 두지 않는다: 테두리에 마우스를 가져가면 커서가 바뀌는 것으로 조절할 수 있음을 안다 (#1552).
     private let boxHandles = CaptureView.makeHandles()
     private let hintLabel = HintLabel(CaptureView.hint)
 
@@ -79,6 +80,20 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         let positions: [NSCursor.FrameResizePosition] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
         for (rect, reach) in [(selection, CaptureGeometry.cornerReach), (selectedRect, CaptureGeometry.boxReach)] {
             guard let rect else { continue }
+            // 변은 꼭짓점 자리를 비운 길이만큼 위아래 · 좌우 화살표다 (#1552).
+            let inner = rect.insetBy(dx: reach, dy: reach)
+            if inner.width > 0 {
+                for (y, position) in [(rect.minY, NSCursor.FrameResizePosition.top), (rect.maxY, .bottom)] {
+                    addCursorRect(CGRect(x: inner.minX, y: y - reach, width: inner.width, height: reach * 2).intersection(bounds),
+                                  cursor: .frameResize(position: position, directions: .all))
+                }
+            }
+            if inner.height > 0 {
+                for (x, position) in [(rect.minX, NSCursor.FrameResizePosition.left), (rect.maxX, .right)] {
+                    addCursorRect(CGRect(x: x - reach, y: inner.minY, width: reach * 2, height: inner.height).intersection(bounds),
+                                  cursor: .frameResize(position: position, directions: .all))
+                }
+            }
             for (corner, position) in zip(CaptureGeometry.corners(of: rect), positions) {
                 addCursorRect(CGRect(x: corner.x - reach, y: corner.y - reach, width: reach * 2, height: reach * 2).intersection(bounds),
                               cursor: .frameResize(position: position, directions: .all))
@@ -104,7 +119,7 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        (dims + [canvas, border] + handles + boxHandles + [hintLabel]).forEach(addSubview)
+        (dims + [canvas, border] + boxHandles + [hintLabel]).forEach(addSubview)
         refresh()
     }
 
@@ -122,7 +137,6 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         canvas.show(markups + [draft].compactMap { $0 }, in: selection)
         border.place(selection?.insetBy(dx: -1, dy: -1))
         // 고른 사각형의 손잡이도 화면에만 보이고 결과 이미지에는 없다.
-        place(handles, at: selection)
         place(boxHandles, at: selection == nil ? nil : selectedRect)
         hintLabel.isHidden = !showsHint
         hintLabel.setFrameOrigin(CGPoint(x: (bounds.midX - hintLabel.frame.width / 2).rounded(), y: (bounds.midY - hintLabel.frame.height / 2).rounded()))
@@ -135,22 +149,15 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         }
     }
 
-    static func drawHandle(at corner: CGPoint) {
-        let handle = NSBezierPath(ovalIn: CGRect(x: corner.x - 4, y: corner.y - 4, width: 8, height: 8))
-        NSColor.white.setFill()
-        handle.fill()
-        NSColor.controlAccentColor.setStroke()
-        handle.stroke()
-    }
 
     // MARK: 마우스
 
-    /// 도구 줄이 영역에 붙어 있어 모서리 손잡이를 절반 덮는다. 손잡이 자리는 도구 줄보다 먼저 잡는다.
+    /// 도구 막대가 영역에 붙어 있어 아래 꼭짓점 · 변을 절반 덮는다. 손잡이 자리는 도구 막대보다 먼저 잡는다.
     override public func hitTest(_ point: NSPoint) -> NSView? {
         let target = super.hitTest(point)
         guard let toolbar, let target, target.isDescendant(of: toolbar), let selection else { return target }
         let local = superview.map { convert(point, from: $0) } ?? point
-        return CaptureGeometry.resizeAnchor(of: selection, at: local, reach: CaptureGeometry.handleReach) == nil ? target : self
+        return CaptureGeometry.resizeGrip(of: selection, at: local, reach: CaptureGeometry.handleReach) == nil ? target : self
     }
 
     override public func mouseDown(with event: NSEvent) {
@@ -165,14 +172,14 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         }
         // 고른 사각형의 손잡이 → 영역의 손잡이 → 사각형 옮기기 → 도구 순으로 본다.
         if let index = selectedBox, let rect = selectedRect,
-           let anchor = CaptureGeometry.resizeAnchor(of: rect, at: point, reach: CaptureGeometry.boxReach) {
-            drag = .resizeBox(index, anchor: anchor, before: markups)
+           let grip = CaptureGeometry.resizeGrip(of: rect, at: point, reach: CaptureGeometry.boxReach) {
+            drag = .resizeBox(index, grip, before: markups)
             return
         }
         // 표시를 그린 뒤에도 영역을 넓힐 수 있고, 표시는 화면의 그 자리에 남는다.
         let reach = tool != nil && selection.contains(point) ? CaptureGeometry.handleReach : CaptureGeometry.cornerReach
-        if let anchor = CaptureGeometry.resizeAnchor(of: selection, at: point, reach: reach) {
-            drag = .resizeSelection(anchor: anchor)
+        if let grip = CaptureGeometry.resizeGrip(of: selection, at: point, reach: reach) {
+            drag = .resizeSelection(grip)
             hideToolbar()
             return
         }
@@ -211,15 +218,15 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         let point = convert(event.locationInWindow, from: nil)
         switch drag {
         case .select(let start): selection = CaptureGeometry.selection(from: start, to: point, in: bounds)
-        case .resizeSelection(let anchor):
+        case .resizeSelection(let grip):
             // 너무 작아지면 직전 크기를 지킨다.
-            if let resized = CaptureGeometry.selection(from: anchor, to: point, in: bounds) { selection = resized }
+            if let resized = CaptureGeometry.selection(from: grip.anchor, to: grip.end(at: point), in: bounds) { selection = resized }
         case .moveSelection(let start, let rect):
             hideToolbar()
             selection = CaptureGeometry.moved(rect, by: CGSize(width: (point.x - start.x).rounded(), height: (point.y - start.y).rounded()), in: bounds)
         case .draw(let start): extendDraft(from: start, to: point)
-        case .resizeBox(let index, let anchor, _):
-            let rect = CaptureGeometry.rect(from: anchor, to: point)
+        case .resizeBox(let index, let grip, _):
+            let rect = CaptureGeometry.rect(from: grip.anchor, to: grip.end(at: point))
             if min(rect.width, rect.height) >= CaptureGeometry.minimumSide { setBox(index, rect) }
         case .moveBox(let index, let start, let rect, _):
             setBox(index, CaptureGeometry.moved(rect, by: CGSize(width: point.x - start.x, height: point.y - start.y), in: bounds))
@@ -323,7 +330,6 @@ public final class CaptureView: NSView, NSTextFieldDelegate {
         guard let selection else { return }
         let toolbar = self.toolbar ?? makeToolbar()
         toolbar.setFrameOrigin(CaptureGeometry.toolbarOrigin(for: selection, size: toolbar.frame.size, in: bounds))
-        toolbar.handles = CaptureGeometry.corners(of: selection).map { toolbar.convert($0, from: self) }
         toolbar.isHidden = false
         updateToolbar()
     }

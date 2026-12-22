@@ -43,7 +43,7 @@ public struct ItemListRow: Identifiable, Equatable {
     public let id: UUID
     public let label: String
     public let slot: DeleteSlot
-    /// 관리 윈도우에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
+    /// 금고 윈도우에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
     public let input: InputButton
 
     public var isPendingDeletion: Bool { slot != .delete }
@@ -59,7 +59,7 @@ public struct ItemListRow: Identifiable, Equatable {
     }
 
     /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
-    /// showsInput 은 관리 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
+    /// showsInput 은 금고 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
     public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false) -> [ItemListRow] {
         items.map { item in
             ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
@@ -181,11 +181,6 @@ public enum ExistingValueNotice {
     public static func duplicate(_ path: String) -> String {
         "이미 있는 값입니다: \(path)"
     }
-
-    /// 편집 저장이 새 값을 두지 않고 기존 값을 가리켰다(값마다 경로 하나). 그런 값이 없으면 알리지 않는다.
-    public static func referenced(_ paths: [String]) -> String? {
-        paths.isEmpty ? nil : "이미 있는 값을 참조합니다: \(ValuePath.summary(paths))"
-    }
 }
 
 /// 값이 함께 지워질 때의 확인 문구 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
@@ -260,11 +255,13 @@ extension CredentialKind {
 
 // MARK: 조회 화면
 
-/// 항목을 열면 먼저 뜨는 조회 화면. 필드 이름 · 용도 · 값은 가림 · 참조 · 어댑터 · 위임 · 인증 방식 유무 · 터널.
+/// 항목을 열면 먼저 뜨는 조회 화면. 필드 이름 · 용도 · 값(암호 · 앱키 · 시크릿 · 파일 키는 가림) · 참조 · 어댑터 · 위임 · 인증 방식 유무 · 터널.
 public struct ItemOverview: Equatable {
     public struct FieldLine: Equatable {
         public let name: String
         public let purpose: String
+        /// 보이는 값. 가리는 용도(암호 · 앱키 · 시크릿)와 파일 키는 nil 이고 화면은 hiddenValue 로 가린다 (#1552).
+        public let value: String?
         /// 다른 필드도 가리키는 값이면 「함께 바뀌는 곳: 항목 › 필드 외 N」 (#1507).
         public let reference: String?
         /// 줄에 「복사」를 둔다: 텍스트 필드이고 항목이 삭제 예정이 아니다. 파일 키는 복사하지 않는다 (#1479, #1507).
@@ -282,14 +279,16 @@ public struct ItemOverview: Equatable {
     public let passwordsApp: String?
     public let deletion: String?
 
-    /// 값은 늘 가린다.
+    /// 가린 값의 자리 표시.
     public static let hiddenValue = "••••••"
 
     public static func make(_ item: VaultItem, in contents: VaultContents, at now: Date) -> ItemOverview {
         let registry = contents.adapterRegistry
         let fields = item.fields.map { field -> FieldLine in
             let others = ValuePath.others(ofValue: field.valueID, in: contents, excluding: item.id, field: field.name)
-            return FieldLine(name: field.name, purpose: field.purpose.label,
+            let stored = contents.value(id: field.valueID)
+            let shown = field.purpose.hidesValue || stored?.isFile != false ? nil : stored?.value
+            return FieldLine(name: field.name, purpose: field.purpose.label, value: shown,
                              reference: others.isEmpty ? nil : "함께 바뀌는 곳: \(ValuePath.summary(others))",
                              canCopy: FieldCopy.allows(field, of: item))
         }
@@ -313,19 +312,7 @@ public struct ItemOverview: Equatable {
     }
 }
 
-// MARK: 팝오버 · 설정
-
-/// 팝오버의 사용 안내 한 줄. 단축키는 앱이 실제로 등록한 값을 넣는다.
-public enum UsageGuide {
-    public static func text(hotKey: String) -> String {
-        "입력란에 커서 → \(hotKey) → 항목 줄 「입력」"
-    }
-
-    /// 사용 안내 줄에 마우스를 올리면 보이는 설명.
-    public static func help(hotKey: String) -> String {
-        "\(hotKey) 는 Nook 관리 윈도우를 엽니다. 항목 줄의 「입력」이 바로 전에 쓰던 앱의 입력란에 입력합니다"
-    }
-}
+// MARK: 상태 · 설정
 
 /// 셸에 알리는 상태 한 줄 (#1488). 셸의 화면에 보이고 같은 로그인 세션의 다른 프로세스도 볼 수 있어, 정해진 문구만 둔다.
 /// 사람이 할 일이 있으면 잠김 · 열림보다 먼저 알린다.
@@ -354,7 +341,7 @@ public enum VaultStatusLine: CaseIterable {
     }
 }
 
-/// 설정 화면(관리 윈도우의 톱니바퀴)의 섹션. 자주 쓰지 않는 것만 모은다. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
+/// 설정 화면(금고 윈도우의 톱니바퀴)의 섹션. 자주 쓰지 않는 것만 모은다. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
 public enum SettingsSection: String, CaseIterable, Identifiable {
     case vault
     case backup
@@ -373,29 +360,24 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
-/// 팝오버의 에이전트 줄에 붙는 조치 안내. 사람이 할 일이 있을 때만 있다.
+/// 금고 윈도우의 에이전트 조치 안내 줄. 사람이 할 일이 있을 때만 있다.
+/// 알림 권한이 꺼진 것은 알리지 않는다 (#1552): 실행은 이미 Touch ID 또는 암호로 승인받아, 같은 내용의 알림이 없어도 할 일이 없다.
 public enum AgentAttention: Equatable {
-    /// 알림 권한이 꺼져 있어 실행 알림이 보이지 않는다.
-    case notificationsOff
     /// 등록한 프로그램의 실행 파일이 바뀌어 다시 확인해야 실행된다.
     case adapterNeedsReconfirmation(String)
 
-    public static func evaluate(notificationsAllowed: Bool?, reconfirm: [String]) -> AgentAttention? {
-        if let name = reconfirm.first { return .adapterNeedsReconfirmation(name) }
-        if notificationsAllowed == false { return .notificationsOff }
-        return nil
+    public static func evaluate(reconfirm: [String]) -> AgentAttention? {
+        reconfirm.first.map(AgentAttention.adapterNeedsReconfirmation)
     }
 
     public var line: String {
         switch self {
-        case .notificationsOff: return "알림이 꺼져 있습니다 · 금고 설정 › 에이전트에서 켜기"
         case .adapterNeedsReconfirmation(let name): return "어댑터 「\(name)」 다시 확인 필요 · 금고 설정 › 어댑터"
         }
     }
 
     public var section: SettingsSection {
         switch self {
-        case .notificationsOff: return .agent
         case .adapterNeedsReconfirmation: return .adapter
         }
     }
@@ -491,7 +473,7 @@ public enum ItemLabel {
 
 // MARK: 입력 · 복사 (docs/design/secrets.md 「흐름」 단축키 입력, #1507)
 
-/// 관리 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
+/// 금고 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
 public enum InputButton: Equatable {
     /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 입력할 필드가 없다.
     case hidden

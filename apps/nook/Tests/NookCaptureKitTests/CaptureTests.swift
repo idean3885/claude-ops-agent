@@ -74,7 +74,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertNil(CaptureGeometry.selection(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 11, y: 12), in: screen))
     }
 
-    func test_도구_줄은_화면_끝에서도_화면_안에_보인다() {
+    func test_도구_막대는_화면_끝에서도_화면_안에_보인다() {
         let size = CGSize(width: 340, height: 34)
         for rect in [CGRect(x: 0, y: 0, width: 20, height: 20), CGRect(x: 780, y: 580, width: 20, height: 20), screen] {
             let origin = CaptureGeometry.toolbarOrigin(for: rect, size: size, in: screen)
@@ -82,7 +82,7 @@ final class CaptureTests: XCTestCase {
         }
     }
 
-    func test_도구_줄은_영역의_오른쪽_끝에_붙는다() {
+    func test_도구_막대는_영역의_오른쪽_끝에_붙는다() {
         let size = CGSize(width: 340, height: 34)
         func origin(_ rect: CGRect) -> CGPoint { CaptureGeometry.toolbarOrigin(for: rect, size: size, in: screen) }
         XCTAssertEqual(origin(CGRect(x: 100, y: 100, width: 400, height: 200)), CGPoint(x: 160, y: 300))
@@ -91,7 +91,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(origin(CGRect(x: 20, y: 100, width: 50, height: 50)).x, 0, "왼쪽으로 넘치면 화면 안으로 당긴다")
     }
 
-    func test_도구_줄에_덮인_모서리_손잡이도_잡힌다() throws {
+    func test_도구_막대에_덮인_꼭짓점_손잡이도_잡힌다() throws {
         let view = makeView()
         drag(view, [CGPoint(x: 150, y: 120), CGPoint(x: 720, y: 430)])
         view.layoutSubtreeIfNeeded()
@@ -167,7 +167,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(view.markups, [Markup(.box(first, filled: false))])
     }
 
-    func test_네_모서리를_끌면_맞은편은_그대로이고_영역이_바뀐다() {
+    func test_네_꼭짓점을_끌면_맞은편은_그대로이고_영역이_바뀐다() {
         for (corner, target, expected) in [
             (CGPoint(x: 200, y: 200), CGPoint(x: 150, y: 120), CGRect(x: 150, y: 120, width: 250, height: 280)),
             (CGPoint(x: 400, y: 200), CGPoint(x: 500, y: 120), CGRect(x: 200, y: 120, width: 300, height: 280)),
@@ -180,6 +180,34 @@ final class CaptureTests: XCTestCase {
             XCTAssertEqual(view.selection, expected, "\(corner)")
             window.close()
         }
+    }
+
+    // 상황: 영역 (200, 200)-(400, 400) 을 고른 뒤 네 변의 꼭짓점이 아닌 자리를 잡고 대각선으로 끈다 (#1552).
+    // 기대: 잡은 변만 움직이고 다른 축은 그대로다. 꼭짓점만 잡을 수 있으면 한 방향만 넓히려 해도 두 방향이 함께 바뀐다.
+    func test_네_변을_끌면_그_방향으로만_영역이_바뀐다() {
+        for (edge, target, expected) in [
+            (CGPoint(x: 260, y: 200), CGPoint(x: 900, y: 120), CGRect(x: 200, y: 120, width: 200, height: 280)),
+            (CGPoint(x: 330, y: 400), CGPoint(x: 10, y: 450), CGRect(x: 200, y: 200, width: 200, height: 250)),
+            (CGPoint(x: 200, y: 300), CGPoint(x: 150, y: 10), CGRect(x: 150, y: 200, width: 250, height: 200)),
+            (CGPoint(x: 400, y: 260), CGPoint(x: 520, y: 700), CGRect(x: 200, y: 200, width: 320, height: 200)),
+        ] {
+            let view = makeView()
+            drag(view, [CGPoint(x: 200, y: 200), CGPoint(x: 400, y: 400)])
+            drag(view, [edge, target])
+            XCTAssertEqual(view.selection, expected, "\(edge)")
+            window.close()
+        }
+    }
+
+    // 상황: 그려 둔 사각형 (200, 200)-(300, 300) 의 오른쪽 변 가운데를 잡고 오른쪽 아래로 끈다.
+    // 기대: 폭만 넓어지고 높이 · 위치는 그대로다.
+    func test_그려_둔_사각형의_변을_끌면_그_방향으로만_크기가_바뀐다() {
+        let view = makeView()
+        drag(view, [CGPoint(x: 100, y: 100), CGPoint(x: 500, y: 500)])
+        view.tool = .box
+        drag(view, [CGPoint(x: 200, y: 200), CGPoint(x: 300, y: 300)])
+        drag(view, [CGPoint(x: 300, y: 250), CGPoint(x: 360, y: 290)])
+        XCTAssertEqual(view.markups.first?.box, CGRect(x: 200, y: 200, width: 160, height: 100))
     }
 
     // 상황: 영역을 고른 뒤 그 안을 잡고 끈다.
@@ -267,7 +295,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(Array(points.prefix(path.count)), path)
     }
 
-    // 도구 줄의 세 버튼과 ⌘S 가 저마다 자기 일을 부른다. 뒤바뀌면 저장하려다 화면에 고정된다.
+    // 도구 막대의 세 버튼과 ⌘S 가 저마다 자기 일을 부른다. 뒤바뀌면 저장하려다 화면에 고정된다.
     func test_끝내는_버튼은_저마다_핀_저장_복사를_부른다() throws {
         let view = makeView()
         var actions: [CaptureView.Action] = []
@@ -310,7 +338,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(view.selection, CGRect(x: 100, y: 100, width: 400, height: 400))
     }
 
-    func test_그려_둔_사각형의_모서리를_끌면_크기가_안쪽을_끌면_자리가_바뀐다() {
+    func test_그려_둔_사각형의_꼭짓점을_끌면_크기가_안쪽을_끌면_자리가_바뀐다() {
         let view = makeView()
         let undo = key(6, .command)
         drag(view, [CGPoint(x: 100, y: 100), CGPoint(x: 500, y: 500)])
@@ -430,7 +458,7 @@ final class CaptureTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         let buttons = hoverButtons(in: view)
         XCTAssertEqual(buttons.count, 16)
-        XCTAssertEqual(buttons.suffix(4).map(\.toolTip), ["도구 줄 설정", "화면 위에 고정", "저장 (⌘S)", "복사 (Return)"],
+        XCTAssertEqual(buttons.suffix(4).map(\.toolTip), ["도구 막대 설정", "화면 위에 고정", "저장 (⌘S)", "복사 (Return)"],
                        "복사가 맨 끝, 설정은 캡처를 끝내는 버튼들 앞")
         let pen = try XCTUnwrap(buttons.first { $0.toolTip == "펜" })
         let undo = try XCTUnwrap(buttons.first { $0.toolTip?.hasPrefix("실행 취소") == true })
@@ -442,7 +470,7 @@ final class CaptureTests: XCTestCase {
             hover(button, .mouseExited)
             XCTAssertEqual(try pixels(button), before)
         }
-        // 올려 둔 채 도구 줄이 숨어도 배경이 남지 않는다.
+        // 올려 둔 채 도구 막대가 숨어도 배경이 남지 않는다.
         hover(pen, .mouseEntered)
         pen.superview?.superview?.isHidden = true
         XCTAssertFalse(pen.isHovering)
@@ -452,14 +480,14 @@ final class CaptureTests: XCTestCase {
         view.subviews.flatMap { ($0 as? T).map { [$0] } ?? descendants(type, in: $0) }
     }
 
-    func test_톱니바퀴를_누르면_도구_줄_아래로_설정이_이어지고_바꾼_값을_기억한다() throws {
+    func test_톱니바퀴를_누르면_도구_막대_아래로_설정이_이어지고_바꾼_값을_기억한다() throws {
         let view = makeView()
         drag(view, [CGPoint(x: 150, y: 120), CGPoint(x: 620, y: 430)])
         let toolbar = try XCTUnwrap(descendants(CaptureToolbar.self, in: view).first)
         let closed = toolbar.frame
-        let gear = try XCTUnwrap(hoverButtons(in: view).first { $0.toolTip == "도구 줄 설정" })
+        let gear = try XCTUnwrap(hoverButtons(in: view).first { $0.toolTip == "도구 막대 설정" })
         gear.performClick(nil)
-        XCTAssertEqual(toolbar.frame.origin, closed.origin, "도구 줄은 그 자리에 있고 아래로만 늘어난다")
+        XCTAssertEqual(toolbar.frame.origin, closed.origin, "도구 막대는 그 자리에 있고 아래로만 늘어난다")
         XCTAssertEqual(toolbar.frame.height, closed.height + ToolbarSettings.height)
         XCTAssertEqual(toolbar.frame.width, closed.width)
         XCTAssertEqual(ToolbarStyle.load(), .standard)
@@ -518,7 +546,7 @@ final class CaptureTests: XCTestCase {
         drag(view, [CGPoint(x: 200, y: 310)])
         if let arrow = hoverButtons(in: view).first(where: { $0.toolTip == "화살표" }) { hover(arrow, .mouseEntered) }
         if let dark = ProcessInfo.processInfo.environment["NOOK_CAPTURE_SETTINGS"] {
-            hoverButtons(in: view).first { $0.toolTip == "도구 줄 설정" }?.performClick(nil)
+            hoverButtons(in: view).first { $0.toolTip == "도구 막대 설정" }?.performClick(nil)
             if dark == "dark", let slider = descendants(NSSlider.self, in: view).first {
                 slider.doubleValue = 0.3
                 _ = slider.sendAction(slider.action, to: slider.target)

@@ -12,6 +12,9 @@ final class VaultKeyModel: ObservableObject {
         case newCode(String)
         /// 지문 목록이 바뀌어 잠겼다: 복구 코드로 연다.
         case recover
+        /// Touch ID 만으로 여는 키인데 지금 Touch ID 를 쓸 수 없다(덮개 닫힘 등): 덮개를 열거나 복구 코드로 연다 (#1552).
+        /// keepsTouchIDOnly 는 사람이 「Touch ID 만」을 고른 금고다. 아니면 이전 금고라 복구 코드로 열면 기본 방식으로 옮긴다.
+        case withoutTouchID(keepsTouchIDOnly: Bool)
         /// 새 기기: 백업 파일 + 복구 코드.
         case restore
         /// 보관한 코드가 이 금고의 것인지만 본다. 금고를 열거나 바꾸지 않는다.
@@ -65,6 +68,16 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
     /// 금고가 없으면 시작 화면, 지문 목록이 바뀌었으면 복구 코드 화면을 연다.
     func present() {
         present(vault.exists ? .recover : .start)
+    }
+
+    /// 지금 Touch ID 를 쓸 수 없어 금고를 열지 못했다. 이미 이 화면이면 입력 중인 코드를 지우지 않는다.
+    func presentWithoutTouchID() {
+        let keepsTouchIDOnly = (try? lock.policy(vault)) == .touchIDOnly
+        if window?.isVisible == true, model.screen == .withoutTouchID(keepsTouchIDOnly: keepsTouchIDOnly) {
+            window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        present(.withoutTouchID(keepsTouchIDOnly: keepsTouchIDOnly))
     }
 
     /// 금고 설정의 「복구 코드 확인」.
@@ -233,8 +246,10 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
             return "금고 파일이 아니거나 손상됐습니다."
         case VaultFile.Failure.alreadyExists:
             return "이미 금고가 있습니다. 지금 금고를 덮어쓰지 않습니다."
+        case EnclaveFailure.touchIDUnavailable:
+            return "지금 Touch ID 를 쓸 수 없습니다. 덮개를 열고 다시 하세요."
         case EnclaveFailure.unavailable:
-            return "Touch ID(보안 칩)를 쓸 수 없습니다. 시스템 설정에서 지문을 등록한 뒤 다시 하세요."
+            return "보안 칩을 쓸 수 없습니다. 시스템 설정에서 로그인 암호 · Touch ID 가 켜져 있는지 확인한 뒤 다시 하세요."
         default:
             return "실패했습니다 (\(LogCode(error: error).text))."
         }
@@ -261,6 +276,7 @@ private struct VaultKeyView: View {
             case .start: start
             case .newCode(let code): newCode(code)
             case .recover: codeEntry(restoring: false)
+            case .withoutTouchID(let keepsTouchIDOnly): withoutTouchID(keepsTouchIDOnly)
             case .restore: codeEntry(restoring: true)
             case .check: codeCheck
             }
@@ -282,12 +298,14 @@ private struct VaultKeyView: View {
     private var start: some View {
         GlassCard {
             SectionTitle("금고가 없습니다")
-            Text("새 금고는 Touch ID 로만 열리고, 등록된 지문이 바뀌거나 기기를 바꿀 때는 복구 코드로 엽니다.")
+            Text("새 금고는 Touch ID 또는 Mac 암호로 열립니다. 금고 설정에서 「Touch ID 만으로 열기」로 올릴 수 있습니다. 기기를 바꿀 때는 복구 코드로 엽니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("새 금고 만들기", action: actions.startNew)
+                    .buttonKind(.standard)
                 Button("백업에서 복구", action: actions.startRestore)
+                    .buttonKind(.standard)
             }
         }
     }
@@ -339,17 +357,36 @@ private struct VaultKeyView: View {
         SecretField("복구 코드", text: $model.typedCode, mistakes: model.mistakes)
     }
 
+    private func withoutTouchID(_ keepsTouchIDOnly: Bool) -> some View {
+        GlassCard {
+            SectionTitle("지금 Touch ID 를 쓸 수 없습니다")
+            Text(keepsTouchIDOnly
+                 ? "이 금고는 Touch ID 만으로 엽니다. 덮개를 닫았거나 Touch ID 가 잠겼으면 덮개를 열고 다시 여세요. 지금 열어야 하면 복구 코드로 여세요. 복구 코드로 열어도 Touch ID 만으로 다시 잠급니다."
+                 : "이 금고는 이전 방식(Touch ID 만)으로 잠겨 있습니다. 덮개를 열고 한 번 열거나 복구 코드로 열면, 그 뒤로는 Touch ID 또는 Mac 암호로 열립니다.")
+                .textStyle(.note)
+                .fixedSize(horizontal: false, vertical: true)
+            codeField
+            HStack {
+                Spacer()
+                Button("열기", action: actions.submitCode)
+                    .disabled(model.typedCode.isEmpty)
+                    .buttonKind(.primary)
+            }
+        }
+    }
+
     private func codeEntry(restoring: Bool) -> some View {
         GlassCard {
             SectionTitle(restoring ? "백업에서 복구" : "등록된 지문이 바뀌어 금고가 잠겼습니다")
             Text(restoring
-                 ? "백업 폴더의 금고 사본과 복구 코드로 열고 이 기기의 Touch ID 로 다시 잠급니다."
+                 ? "백업 폴더의 금고 사본과 복구 코드로 열고 이 기기의 보안 칩으로 다시 잠급니다. 인증 방식은 사본에서 고른 것을 그대로 씁니다."
                  : "복구 코드로 열고 지금 등록된 지문의 Touch ID 로 다시 잠급니다. 복구 코드는 그대로 씁니다.")
                 .textStyle(.note)
                 .fixedSize(horizontal: false, vertical: true)
             if restoring {
                 HStack {
                     Button("백업 파일 고르기", action: actions.chooseBackup)
+                        .buttonKind(.standard)
                     Text(model.backupFileName ?? "고르지 않음")
                         .textStyle(.note)
                 }

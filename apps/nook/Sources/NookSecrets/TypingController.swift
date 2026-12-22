@@ -2,7 +2,7 @@ import AppKit
 import NookCore
 import NookModules
 
-/// 단축키 입력 (docs/design/secrets.md 「흐름」 단축키 입력, #1507). 바로 전에 쓰던 앱을 늘 기억하고, 관리 윈도우 항목 줄의 「입력」을 누르면
+/// 단축키 입력 (docs/design/secrets.md 「흐름」 단축키 입력, #1507). 바로 전에 쓰던 앱을 늘 기억하고, 금고 윈도우 항목 줄의 「입력」을 누르면
 /// Nook 윈도우를 내린 뒤 기억한 앱이 그대로 앞일 때만 입력 순서대로 타이핑한다. 키보드로 고르는 입력 전용 목록은 없다.
 /// 타이핑은 자격 증명 전달 포트로 타이핑 어댑터에 요청한다(ADR-0053 「컴포넌트 다이어그램」 단축키 입력 → 판정 · 조립 → 포트, #1485).
 final class TypingController {
@@ -12,7 +12,7 @@ final class TypingController {
     private var target: NSRunningApplication?
     private var activations: NSObjectProtocol?
     private static let nookBundleIDs = Set(Module.all.map(\.bundleID) + [NookPaths.shellBundleID])
-    /// 입력하지 않았을 때 알린다. 앱이 관리 윈도우를 다시 띄우고 사유를 보인다.
+    /// 입력하지 않았을 때 알린다. 앱이 금고 윈도우를 다시 띄우고 사유를 보인다.
     var onRefused: ((InputDecision) -> Void)?
     /// 입력을 마쳤을 때 부른다. 진입 목적(비밀을 입력란에 넣기)을 이뤘으니 앱이 윈도우를 닫는다 (#1507 유저 플로우 1).
     var onTyped: (() -> Void)?

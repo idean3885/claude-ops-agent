@@ -24,7 +24,8 @@ public enum Space {
 
 /// 모서리 반지름.
 public enum Radius {
-    public static let card: CGFloat = 12
+    /// 카드 · 토스트. 값은 Nook Capture 의 도구 막대와 같이 쓴다(SurfaceStyle).
+    public static let card = SurfaceStyle.cornerRadius
     public static let keyCap: CGFloat = 6
     /// 테두리 없는 버튼의 호버 배경. 값은 Nook Capture 와 같이 쓴다.
     public static let iconButton = HoverStyle.cornerRadius
@@ -40,10 +41,23 @@ public enum Column {
     public static let slotButton: CGFloat = 24
     /// 편집 화면 필드 줄의 용도 선택.
     public static let purpose: CGFloat = 86
+    /// 상단 바 팝오버의 폭 (#1552). 셸과 Secrets 팝오버가 같은 폭이라 탭을 바꿔도 같은 자리 · 같은 폭이다.
+    /// 앱 설명이 한 줄로 짧아, 이름 · 설명 오른쪽이 비지 않을 만큼만 둔다(이전 420).
+    public static let panel: CGFloat = 360
+    /// 설정 슬라이더 폭 (#1552). 옆에 「기본값으로」가 같은 줄에 들어갈 만큼만 둔다.
+    public static let slider: CGFloat = 220
     /// 참조 추가 열 보기의 열 하나 폭 (#1507). 항목 이름 · 필드 줄(이름 · 용도)이 한 줄에 들어간다.
     public static let reference: CGFloat = 280
     /// 참조 추가 열 보기의 열 높이. 필드 열을 펼쳐도 윈도우 높이는 그대로이고 열 안이 스크롤된다.
     public static let referenceHeight: CGFloat = 440
+}
+
+/// 앱 아이콘 크기 (#1552). 앱 이름 옆에는 기호가 아니라 그 앱의 아이콘을 둔다.
+public enum AppIconSize {
+    /// 앱 화면(팝오버 · 모듈 탭)의 제목 줄.
+    public static let page: CGFloat = 44
+    /// 홈의 앱 목록 줄.
+    public static let row: CGFloat = 32
 }
 
 /// 화면에 머무는 시간(초).
@@ -52,6 +66,35 @@ public enum Duration {
     public static let toast: TimeInterval = 4
     /// 틀린 입력을 알리는 흔들림.
     public static let shake: TimeInterval = 0.4
+}
+
+/// 상태 신호등 (#1552). 상태는 이름 옆의 점 하나로 보이고, 같은 상태를 글자로 다시 적지 않는다.
+/// 화면은 상태를 이 셋 중 하나로 옮겨 StatusDot 으로 그린다.
+public enum StatusLight: Equatable {
+    /// 켜짐 · 열림 · 정상.
+    case on
+    /// 꺼짐 · 잠김 · 대기.
+    case off
+    /// 사람이 조치해야 함(없음 · 복구 필요 · 읽지 못함 · 권한 필요).
+    case alert
+
+    public var color: Color {
+        switch self {
+        case .on: return .green
+        case .off: return .gray
+        case .alert: return .red
+        }
+    }
+
+    /// 점 지름.
+    public static let size: CGFloat = 8
+}
+
+/// 토글 아이콘의 색 (#1552). 버튼(ButtonKind · IconButton)과 따로 정한다. 켜짐은 글자색(밝은 화면에서 검정), 꺼짐은 회색이다.
+/// 강조색(파랑)은 쓰지 않는다.
+public enum ToggleLook {
+    public static let on = Color.primary
+    public static let off = Color.secondary
 }
 
 /// 흐리게 보이는 정도.
@@ -65,12 +108,21 @@ public enum Palette {
     public static let muted = Color.secondary
     public static let warning = Color.orange
     public static let ok = Color.green
-    public static let cardBorder = Color.primary.opacity(0.08)
-    public static let cardBorderWidth: CGFloat = 1
+    /// 카드 테두리. 값은 Nook Capture 의 도구 막대와 같이 쓴다(SurfaceStyle).
+    public static let cardBorder = Color.primary.opacity(SurfaceStyle.borderOpacity)
+    public static let cardBorderWidth = SurfaceStyle.borderWidth
+    /// 가로 구분선(SeparatorLine)의 색과 가운데 두께 (#1552). 카드 테두리보다 조금 진해 카드 안 묶음 경계가 보인다.
+    public static let separator = Color.primary.opacity(0.16)
+    public static let separatorThickness: CGFloat = 1.5
+    /// 가로 구분선 양 끝의 얇아지는 구간 길이. 그 사이는 같은 굵기이고, 선 길이는 카드 안쪽 폭을 따른다.
+    /// 큰 화면을 지원하게 되면 이 값을 폭에 대한 비율로 바꾼다.
+    public static let separatorTaper: CGFloat = 24
     /// 마우스를 올린 테두리 없는 버튼의 배경. 어느 줄의 어느 버튼을 누를지 보이게 한다. 값은 Nook Capture 와 같이 쓴다.
     public static let hoverFill = Color.primary.opacity(HoverStyle.opacity)
     /// 열 보기에서 고른 줄 · 놓을 필드의 배경 (#1507). 어느 항목 · 필드에 값을 놓는지 보이게 한다.
     public static let selectedFill = Color.accentColor.opacity(0.18)
+    /// 미리보기 바탕 (#1552). 캡처 도구 막대 예시를 흰 화면 위에 놓아, 바꾼 밝기 · 불투명도가 실제 화면에서처럼 보이게 한다.
+    public static let previewBackdrop = Color.white
     /// 토스트의 배경 (#1512). 내용 위에 겹쳐 뜨므로 뒤 글자가 비치지 않게 불투명하다.
     public static let toastFill = Color(nsColor: .windowBackgroundColor)
 }

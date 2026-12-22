@@ -248,11 +248,11 @@ final class ReferenceAdditionTests: XCTestCase {
         let edited = try form.build()
 
         var asked: [String] = []
-        XCTAssertNil(try contents.saveReferencingExisting(edited, confirm: { asked = $0; return false }))
+        XCTAssertFalse(try contents.saveConfirmingLastReference(edited, confirm: { asked = $0; return false }))
         XCTAssertEqual(asked, ["dev/콘솔 › 암호"])
         XCTAssertEqual(contents, before, "취소했는데 금고가 바뀌었다")
 
-        XCTAssertEqual(try contents.saveReferencingExisting(edited, confirm: { _ in true }), [])
+        XCTAssertTrue(try contents.saveConfirmingLastReference(edited, confirm: { _ in true }))
         XCTAssertNil(contents.value(id: draft.item.fields[1].valueID))
     }
 
@@ -301,16 +301,11 @@ final class ReferenceAdditionTests: XCTestCase {
         third.addReference("암호", purpose: .password, valueID: first.item.fields[1].valueID)
         let contents = try vaultContents(first, second, third)
 
-        var draft = ItemDraft(item: emptyItem("새 항목"))
-        draft.addText("암호", fixtureValue(1))
-        var saving = contents
-        let referenced = try XCTUnwrap(try saving.saveReferencingExisting(draft, confirm: { _ in false }))
         let overview = ItemOverview.make(first.item, in: contents, at: now)
         var editing = RegisterForm.replacing(first.item, in: contents)
         editing.fields[1].value = fixtureValue(3)
 
         let expected: [(String?, String)] = [
-            (ExistingValueNotice.referenced(referenced), "이미 있는 값을 참조합니다: dev/A › 암호"),
             (ExistingValueNotice.duplicate(ValuePath.of(second.item, field: "pw")), "이미 있는 값입니다: dev/B › pw"),
             (overview.fields[1].reference, "함께 바뀌는 곳: dev/B › pw 외 1"),
             (editing.sharedChangeNotice(at: 1), "저장하면 함께 바뀝니다: dev/B › pw 외 1"),
@@ -321,7 +316,7 @@ final class ReferenceAdditionTests: XCTestCase {
         }
         let columnLines = contents.referenceSources(for: third.item.id).map(ItemLabel.text)
             + contents.referenceFields(of: first.item.id, for: third.item.id).map { "\($0.name) \($0.purpose.label)" }
-        let shown = (expected.map(\.1) + referenced + columnLines + [String(describing: draft)]).joined(separator: "\n")
+        let shown = (expected.map(\.1) + columnLines).joined(separator: "\n")
         XCTAssertFalse(shown.contains(fixtureValue(1)) || shown.contains(fixtureValue(3)) || shown.contains("dummy-user"),
                        "값 내용이 문구에 있다")
     }

@@ -1,6 +1,6 @@
 import AppKit
 
-/// 도구 줄 아래에 이어지는 설정 줄: 밝기 · 불투명도 · 기본값으로. 톱니바퀴를 누를 때만 보인다.
+/// 도구 막대 아래에 이어지는 설정 줄: 밝기 · 불투명도 · 기본값으로. 톱니바퀴를 누를 때만 보인다.
 final class ToolbarSettings: NSView {
     static let height: CGFloat = 34
 
@@ -45,7 +45,7 @@ final class ToolbarSettings: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) 를 쓰지 않는다") }
 
-    /// 도구 줄과 설정을 나누는 가로선.
+    /// 도구 막대와 설정을 나누는 가로선.
     override func draw(_ dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(0.2).setFill()
         NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()

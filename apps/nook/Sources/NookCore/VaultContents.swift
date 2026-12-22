@@ -163,59 +163,19 @@ public struct VaultContents: Equatable, Codable {
         pending.removeAll { $0.valueID == valueID }
     }
 
-    /// 편집 저장 (docs/design/secrets.md 「흐름」 값 참조, #1512). 이번에 넣은 값과 내용이 같은 값을 다른 항목이 쓰고 있으면 새 값을 두지 않고 그 값을
-    /// 가리킨다. 넣은 값을 여러 항목이 함께 쓰고 있었으면 가리키던 필드를 모두 옮긴다. 그 항목만 옮기면 같은 내용의 값이 둘로 남아 회전이 어긋난다.
-    /// 가리키게 된 기존 값의 「항목 › 필드」(값마다 하나)를 돌려준다. 화면은 이것을 토스트로 알린다.
-    /// 그 밖에 마지막 참조가 사라지는 값(삭제 예정 항목만 남는 값 포함)이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
-    /// 거절이면 이 본문을 바꾸지 않고 nil 이다. 확인 없이 값을 지우면 다른 항목에서 다시 쓸 값을 모르는 사이 잃는다.
+    /// 편집 저장 (docs/design/secrets.md 「흐름」 값 참조). 금고에 같은 내용의 값이 있어도 연결하지 않는다. 연결은 「참조 추가」로만 생긴다 (#1552).
+    /// 내용이 같을 뿐인 값을 묶으면 한쪽을 바꿀 때 사람이 모르는 다른 항목까지 바뀐다(#1512 의 자동 참조 결정 번복).
+    /// 마지막 참조가 사라지는 값(삭제 예정 항목만 남는 값 포함)이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
+    /// 거절이면 이 본문을 바꾸지 않고 false 다. 확인 없이 값을 지우면 다른 항목에서 다시 쓸 값을 모르는 사이 잃는다.
     @discardableResult
-    public mutating func saveReferencingExisting(_ draft: ItemDraft, confirm: ([String]) -> Bool) throws -> [String]? {
+    public mutating func saveConfirmingLastReference(_ draft: ItemDraft, confirm: ([String]) -> Bool) throws -> Bool {
         var next = self
         try next.save(draft)
-        var replaced: Set<UUID> = []
-        var paths: [String] = []
-        for field in draft.item.fields {
-            guard !replaced.contains(field.valueID), let written = draft.values.last(where: { $0.id == field.valueID }),
-                  let existing = next.existingValue(for: written) else { continue }
-            paths.append(existing.path)
-            next.redirect(from: written.id, to: existing.valueID)
-            replaced.insert(written.id)
-        }
-        // 기존 값으로 옮긴 값은 내용이 그대로 남아 있어 묻지 않는다.
-        let removedPaths = values.filter { !replaced.contains($0.id) && next.lastingUsages(ofValue: $0.id).isEmpty }
+        let removedPaths = values.filter { next.lastingUsages(ofValue: $0.id).isEmpty }
             .compactMap { value in lastingUsages(ofValue: value.id).first.flatMap { ValuePath.first(ofValue: value.id, in: $0) } }
-        guard removedPaths.isEmpty || confirm(removedPaths) else { return nil }
+        guard removedPaths.isEmpty || confirm(removedPaths) else { return false }
         self = next
-        return paths
-    }
-
-    /// 저장한 값 대신 가리킬 기존 값과 그 「항목 › 필드」. 아래는 가리키지 않고 따로 둔다.
-    /// - 빈 값: 아직 채우지 않은 필드끼리 묶인다.
-    /// - 옮길 항목 가운데 하나라도 이미 가리키는 값: 한 항목의 두 필드(계정 · 암호 등)가 묶여 한쪽을 바꾸면 둘 다 바뀐다.
-    /// - 비밀 값에 대한 비밀이 아닌 값: 비밀이 화면에 보이는 값이 된다.
-    /// - 삭제 예정 항목만 쓰는 값: 보이지 않는 항목을 가리키는 안내가 된다.
-    /// - 회전 보류가 남은 값: 옮기면 보류도 지워져 대상에서 이미 바꾼 새 값을 잃는다.
-    private func existingValue(for written: VaultValue) -> (valueID: UUID, path: String)? {
-        guard !written.value.isEmpty, !pending.contains(where: { $0.valueID == written.id }) else { return nil }
-        let moving = usages(ofValue: written.id)
-        for candidate in values where candidate.id != written.id && candidate.hasSameValue(as: written) {
-            guard candidate.isSecret || !written.isSecret,
-                  !moving.contains(where: { $0.fields.contains { $0.valueID == candidate.id } }),
-                  let user = visibleItems.first(where: { $0.fields.contains { $0.valueID == candidate.id } }),
-                  let field = user.fields.first(where: { $0.valueID == candidate.id }) else { continue }
-            return (candidate.id, ValuePath.of(user, field: field.name))
-        }
-        return nil
-    }
-
-    /// 한 값을 가리키던 모든 필드가 다른 값을 가리키게 하고, 참조가 없어진 값을 지운다.
-    private mutating func redirect(from oldID: UUID, to newID: UUID) {
-        for itemIndex in items.indices {
-            for fieldIndex in items[itemIndex].fields.indices where items[itemIndex].fields[fieldIndex].valueID == oldID {
-                items[itemIndex].fields[fieldIndex].valueID = newID
-            }
-        }
-        removeUnreferencedValues()
+        return true
     }
 
     // MARK: 저장

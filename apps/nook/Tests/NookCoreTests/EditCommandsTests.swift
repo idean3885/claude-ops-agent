@@ -9,9 +9,13 @@ final class EditCommandsTests: XCTestCase {
         XCTAssertEqual(paste?.shift, false)
     }
 
-    // 복사 · 오려두기가 들어오면 입력칸에서 클립보드로 나가는 길이 생긴다 (ADR-0051).
-    func test_들어오는_편집_동작만_두고_클립보드로_내보내는_동작은_두지_않는다() {
-        XCTAssertEqual(Set(EditCommands.all.map(\.action)), ["undo:", "redo:", "paste:", "selectAll:"])
+    // 메모 · 계정처럼 보이는 값은 복사 · 오려두기 · 붙여넣기가 모두 되어야 한다 (#1552). 가린 비밀 칸은 macOS 가 복사를 막는다.
+    func test_복사_오려두기_붙여넣기가_Command_C_X_V_로_간다() {
+        let keys = Dictionary(uniqueKeysWithValues: EditCommands.all.map { ($0.action, $0.key) })
+        XCTAssertEqual(keys["copy:"], "c")
+        XCTAssertEqual(keys["cut:"], "x")
+        XCTAssertEqual(keys["paste:"], "v")
+        XCTAssertEqual(Set(EditCommands.all.map(\.action)), ["undo:", "redo:", "cut:", "copy:", "paste:", "selectAll:"])
     }
 
     func test_같은_단축키가_두_동작에_걸리지_않는다() {

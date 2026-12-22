@@ -1,7 +1,7 @@
 import Foundation
 import NookCore
 
-/// 에이전트 상태 (#1468, #1485). 팝오버의 에이전트 줄과 설정의 에이전트 · 어댑터 섹션이 함께 본다. 값은 없다.
+/// 에이전트 상태 (#1468, #1485). 금고 윈도우의 조치 안내 줄과 설정의 에이전트 · 어댑터 섹션이 함께 본다. 값은 없다.
 /// 최근 실행은 앱 메모리에만 두고 파일로 남기지 않는다(ADR-0053 「결정과 근거」). 앱을 끄면 사라진다.
 final class AgentStatusModel: ObservableObject {
     /// 에이전트 요청(nook)을 받는가. 애드혹 서명 · launchd 밖 실행이면 받지 않는다 (#1468).
@@ -18,7 +18,7 @@ final class AgentStatusModel: ObservableObject {
     var lastRun: String? { recentRuns.first }
 
     var attention: AgentAttention? {
-        AgentAttention.evaluate(notificationsAllowed: notificationsAllowed, reconfirm: reconfirm)
+        AgentAttention.evaluate(reconfirm: reconfirm)
     }
 
     func record(_ line: String) {

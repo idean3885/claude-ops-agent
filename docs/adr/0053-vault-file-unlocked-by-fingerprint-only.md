@@ -1,6 +1,6 @@
 # ADR-0053: 암호 앱은 기기 안 금고 파일 하나를 원천으로 두고 Touch ID 로만 연다
 
-- 상태: accepted (마지막 수단 실행 `nook run` 과 「이름은 Nook 으로 한다」는 [ADR-0059](0059-nook-secrets-agent-path-is-adapter-only.md) 가 대체한다. 위임은 어댑터 하나, 명령은 `nook secrets`, #1537)
+- 상태: accepted (마지막 수단 실행 `nook run` 과 「이름은 Nook 으로 한다」는 [ADR-0059](0059-nook-secrets-agent-path-is-adapter-only.md) 가 대체한다. 위임은 어댑터 하나, 명령은 `nook secrets`, #1537. 「Touch ID 로만 연다」는 [ADR-0061](0061-nook-vault-opens-with-touch-id-or-password-by-default.md) 이 옵션으로 옮긴다. 기본은 Touch ID 또는 Mac 암호, #1552)
 - 일시: 2026-12-09
 - 관련: #1464 (설계), #1465 (이름), #1466 (항목 · 금고 파일), #1467 (잠금 · 복구), #1468 (에이전트 경로), #1469 (이관), #1470 (업데이트 작업), #1473 (기본 백업), #1483 (SSH 위임 · 항목 목록), #1485 (자격 증명 모델 · 자격 증명 전달 포트 · 화면). 대체: [ADR-0051](0051-menu-bar-app-alone-reads-login-cache.md), #1368, #1387, #1427, #1438
 

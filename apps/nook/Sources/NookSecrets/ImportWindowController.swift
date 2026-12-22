@@ -160,6 +160,7 @@ private struct ImportView: View {
             HStack {
                 Spacer()
                 Button("목록 읽기", action: readList)
+                    .buttonKind(.standard)
                     .disabled(model.origin == .service && model.serviceName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -171,7 +172,7 @@ private struct ImportView: View {
             if plan.items.isEmpty && plan.unusableKeys.isEmpty {
                 note("옮길 키가 없습니다.")
             }
-            ScrollView {
+            ScrollArea {
                 VStack(alignment: .leading, spacing: Space.row) {
                     ForEach(plan.items.indices, id: \.self) { index in
                         plannedRow(index)

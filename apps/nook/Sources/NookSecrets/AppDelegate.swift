@@ -22,14 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signals: [AnyObject] = []
     /// 셸에 마지막으로 알린 상태. 바뀌었을 때만 다시 알린다.
     private var reportedStatus: VaultStatusLine?
-    private var panel: StatusPanel?
-    /// 팝오버가 떠 있는 동안 셸 아이콘의 화면 좌표.
-    private var panelAnchor: NSRect?
-    private var outsideClickMonitor: Any?
-    /// 금고를 쓰는 팝오버 버튼 동작 동안 팝오버를 닫지 않는다 (#1424). 마스터 키를 풀 때 Touch ID 확인 대화상자가 뜰 수 있다.
-    private var panelHold = PanelHold()
-    private let popoverModel = StatusPopoverModel()
-    /// 에이전트 상태(요청 받음 · 알림 권한 · 최근 실행 · 다시 확인할 어댑터). 팝오버와 설정이 함께 본다. 메모리에만 둔다.
+    /// 에이전트 상태(요청 받음 · 알림 권한 · 최근 실행 · 다시 확인할 어댑터). 금고 윈도우의 설정이 본다. 메모리에만 둔다.
     private let agentStatus = AgentStatusModel()
     private let ruleSelection = RuleSelection()
     private var registerWindow: RegisterWindowController?
@@ -40,17 +33,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindowController?
     private var programSheet: NSWindow?
     private var importWindow: ImportWindowController?
-    /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 관리 윈도우의 「입력」으로 타이핑한다.
+    /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 금고 윈도우의 「입력」으로 타이핑한다.
     private lazy var typing: TypingController = {
         let typing = TypingController(vault: vault, port: deliveryPort)
         typing.onRefused = { [weak self] decision in self?.tellNotTyped(decision) }
         typing.onTyped = { [weak self] in self?.closeAfterPurpose() }
         return typing
     }()
-    /// ⌘Z 범위: 팝오버 목록 · 설정의 목록 각각에서 지운 삭제 예정 항목 (#1485).
-    private enum ListPlace { case popover, settings }
-    private var popoverDeletions = DeletionScope()
-    private var settingsDeletions = DeletionScope()
+    /// ⌘Z 범위: 금고 윈도우 목록에서 지운 삭제 예정 항목 (#1485). 삭제는 금고 윈도우에만 있다 (#1552).
+    private var deletions = DeletionScope()
     /// 10분 지난 삭제 예정 항목 정리: 금고를 열 때마다, 그리고 열린 동안의 주기 점검 (#1485). 잠겨 있으면 Touch ID 를 묻지 않고 건너뛴다.
     private lazy var purger = DeletionPurger(isUnlocked: { [weak self] in self?.isUnlocked ?? false },
                                              purge: { [weak self] in self?.purgeExpired() })
@@ -71,7 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        configurePopover()
         observeShell()
 
         // 손쉬운 사용 목록에는 앱이 한 번 요청해야 올라간다. 권한이 없으면 시작할 때 요청해
@@ -95,9 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeShell() {
         signals = [
             ModuleSignal.open.observe(.secrets) { [weak self] _ in self?.openFromHotKey() },
-            ModuleSignal.panel.observe(.secrets) { [weak self] info in self?.togglePanel(below: PanelAnchor.rect(info)) },
-            ModuleSignal.closePanel.observe(.secrets) { [weak self] _ in self?.closePanel() },
-            ModuleSignal.settings.observe(.secrets) { [weak self] _ in self?.openSettings(focus: nil) },
+            // 셸의 앱 화면 톱니바퀴: 금고 설정 (#1552).
+            ModuleSignal.settings.observe(.secrets) { [weak self] _ in self?.openSettings(focus: .vault) },
             ModuleSignal.report.observe(.secrets) { [weak self] _ in self?.reportStatus(always: true) },
             // 금고 잠금은 applicationWillTerminate 가 한다.
             ModuleSignal.quit.observe(.secrets) { _ in NSApp.terminate(nil) },
@@ -185,8 +174,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lock.onNeedsRecovery = { [weak self] in
             DispatchQueue.main.async { self?.openVaultKey() }
         }
+        lock.onTouchIDUnavailable = { [weak self] in
+            DispatchQueue.main.async { self?.vaultKeyScreen().presentWithoutTouchID() }
+        }
         lock.onUnlock = { [weak self] in
-            DispatchQueue.main.async { self?.purger.tick() }
+            DispatchQueue.main.async {
+                self?.purger.tick()
+                self?.migrateLegacyVault()
+            }
         }
         expiryTimer = Timer.scheduledTimer(withTimeInterval: Self.expiryCheckInterval, repeats: true) { [weak self] _ in
             self?.lock.expireIfDue()
@@ -233,7 +228,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func vaultKeyScreen() -> VaultKeyWindowController {
-        closePanel()
         if let vaultKeyWindow { return vaultKeyWindow }
         let window = VaultKeyWindowController(vault: vault, lock: lock)
         window.onFinish = { [weak self] in
@@ -244,12 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    /// 「Touch ID로 열기」. 확인 대화상자가 떠도 팝오버를 붙잡는다. 열면 바로 10분 지난 삭제 예정 항목을 정리한다.
-    private func unlock() {
-        holdingPanel { unlockVault() }
-        refreshModels()
-    }
-
+    /// 금고를 연다(Touch ID 또는 Mac 암호). 열면 바로 10분 지난 삭제 예정 항목을 정리한다.
     private func unlockVault() {
         do {
             _ = try vault.load()
@@ -267,7 +256,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 백업 폴더를 다른 폴더로 바꾸고 설정 파일에 둔 뒤 지금 금고를 바로 복사한다. 이전 폴더의 사본은 지우지 않는다.
     private func chooseBackupFolder() {
-        closePanel()
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -300,102 +288,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
     }
 
-    /// 셸의 상단 바 아이콘 바로 아래에 붙는 패널을 만든다. NSPopover 는 이 맥(macOS 26)에서 상단 바와
-    /// 떨어진 자리에 떠서, 위치를 직접 계산하는 테두리 없는 패널로 띄운다.
-    private func configurePopover() {
-        let actions = StatusPopoverActions(
-            openSettings: { [weak self] focus in self?.openSettings(focus: focus) },
-            openRegister: { [weak self] in self?.openNewItem() },
-            unlock: { [weak self] in self?.unlock() },
-            openVaultKey: { [weak self] in self?.openVaultKey() },
-            openItem: { [weak self] id in self?.openItem(id) },
-            delete: { [weak self] id in self?.holdingPanel { self?.delete(id, from: .popover) } },
-            restore: { [weak self] id in self?.holdingPanel { self?.restore(id) } },
-            openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
-            selectTab: { [weak self] tab in self?.selectTab(tab) }
-        )
-        let panel = StatusPanel(rootView: StatusPopoverView(model: popoverModel, agent: agentStatus, hotKey: Module.secrets.hotKey.label,
-                                                            actions: actions))
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
-        ) { [weak self] _ in self?.focusMoved() }
-        panel.onCancel = { [weak self] in self?.closePanel() }
-        captureWatch.onEnd = { [weak panel] in panel?.takeFocusBack() }
-        self.panel = panel
-    }
-
-    /// 셸의 panel 신호. 떠 있으면 닫는다.
-    private func togglePanel(below anchor: NSRect?) {
-        guard let panel else { return }
-        if panelAnchor != nil {
-            closePanel()
-            return
-        }
-        guard let anchor else { return }
-        panelAnchor = anchor
-        refreshModels()
-        NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        panel.show(below: anchor)
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            // 아이콘은 셸의 것이라 바깥 클릭으로 잡힌다. 여기서 닫으면 뒤따라오는 panel 신호가 다시 띄운다.
-            // 화면 맨 위를 누르면 좌표가 아이콘 경계에 놓여 한 점 넓혀 본다.
-            if let anchor = self?.panelAnchor, anchor.insetBy(dx: -1, dy: -1).contains(NSEvent.mouseLocation) { return }
-            self?.focusMoved()
-        }
-    }
-
-    /// 다른 탭을 골랐다. 자기 팝오버를 닫고 고른 탭을 셸에 알린다. 버튼 동작이 팝오버를 붙잡고 있어 닫지 못했으면 넘어가지 않는다.
-    private func selectTab(_ tab: PanelTab) {
-        guard tab != .module(.secrets) else { return }
-        closePanel()
-        guard panelAnchor == nil else { return }
-        ModuleSignal.selectTab.post(.secrets, tab.info)
-    }
-
-    /// 다른 곳을 눌렀거나 초점이 옮겨 갔다. 캡처가 가져간 것이면 열린 그대로 둔다.
-    private func focusMoved() {
-        if !captureWatch.isCapturing { closePanel() }
-    }
-
-    private func closePanel() {
-        guard panelHold.allowsClose, panelAnchor != nil else { return }
-        // orderOut 이 포커스 이동 알림으로 이 함수를 다시 부른다. 먼저 비워 panel-closed 를 한 번만 보낸다.
-        panelAnchor = nil
-        panel?.orderOut(nil)
-        if let monitor = outsideClickMonitor {
-            NSEvent.removeMonitor(monitor)
-            outsideClickMonitor = nil
-        }
-        ModuleSignal.panelClosed.post(.secrets)
-    }
-
-    /// Touch ID 확인 대화상자가 떠도 팝오버가 닫히지 않게 붙잡고 동작을 실행한다.
-    /// 대화상자가 남긴 포커스 이동 · 바깥 클릭은 동작이 끝난 뒤 메인 큐에서 처리되므로, 다음 차례에 놓고 팝오버를 다시 앞으로 가져온다.
-    private func holdingPanel(_ work: () -> Void) {
-        panelHold.begin()
-        work()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdReleaseDelay) { [weak self] in
-            guard let self, self.panelHold.end(), let panel = self.panel, panel.isVisible else { return }
-            panel.refit()
-            NSApp.activate(ignoringOtherApps: true)
-            panel.makeKeyAndOrderFront(nil)
-        }
-    }
-
-    private static let holdReleaseDelay: TimeInterval = 0.3
-    private let captureWatch = CaptureWatch()
     private let windowedApp = WindowedApp()
 
-    /// 팝오버 · 설정의 상태를 새로 읽는다: 목록 · 권한 · 백업 · 어댑터 등록표 · 설치된 모듈. 셸에 알릴 상태도 여기서 본다.
-    /// 팝오버를 여는 것만으로 Touch ID 를 묻지 않는다. 잠겨 있으면 목록 대신 「Touch ID로 열기」를 보인다.
+    /// 금고 윈도우의 상태를 새로 읽는다: 목록 · 권한 · 백업 · 어댑터 등록표. 셸에 알릴 상태도 여기서 본다.
     private func refreshModels() {
-        // 열린 채 내용이 바뀌면 SwiftUI 갱신이 끝난 다음 차례에 패널 크기를 다시 맞춘다 (#1483).
-        defer { DispatchQueue.main.async { [weak self] in self?.panel?.refit() } }
         reportStatus()
-        popoverModel.installed = InstalledModules().all
-        popoverModel.accessibilityTrusted = Accessibility.isTrusted(prompt: false)
         var vaultState = VaultSectionState()
+        vaultState.accessibilityOff = !Accessibility.isTrusted(prompt: false)
         var adapters = AdapterSectionState()
         let access = vaultAccess()
         if case .unlocked(let until) = lock.state { vaultState.unlockedUntil = until }
@@ -413,9 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if vaultState.access != .unreadable { vaultState.access = access }
-        popoverModel.access = vaultState.access
-        popoverModel.items = vaultState.items
-        popoverModel.pending = vaultState.rotationPending
+        if vault.exists { vaultState.policy = try? lock.policy(vault) }
         let backup = BackupSectionState(folder: NookSettings.load().backupFolderPath,
                                         failed: { if case .failed = vault.lastBackup { return true } else { return false } }())
         if let settings = settingsWindow?.model {
@@ -425,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func vaultAccess() -> StatusPopoverModel.VaultAccess {
+    private func vaultAccess() -> VaultAccess {
         guard vault.exists else { return .missing }
         switch lock.state {
         case .locked: return .locked
@@ -436,8 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 설정
 
-    /// 실행 중인 앱을 Spotlight · Finder · `open -a "Nook Secrets"` 로 다시 열면 관리 윈도우를 띄운다 (#1507).
-    /// 메뉴 막대가 좁아 상단 바 아이콘이 가려지면 셸의 팝오버에 닿을 수 없어, 이것이 입구다. 첫 화면에 항목 목록이 있다.
+    /// 실행 중인 앱을 Spotlight · Finder · `open -a "Nook Secrets"` 로 다시 열면 금고 윈도우를 띄운다 (#1507).
+    /// 메뉴 막대가 좁아 상단 바 아이콘이 가려지면 셸의 앱 화면에 닿을 수 없어, 이것이 입구다. 첫 화면에 항목 목록이 있다.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Dock 아이콘을 눌렀고 열린 윈도우가 있으면 그것을 앞으로 가져온다. 보던 화면을 바꾸지 않는다.
         if NSApp.windows.contains(where: { $0.isVisible && !($0 is NSPanel) && $0.styleMask.contains(.titled) }) { return true }
@@ -450,18 +347,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for window in NSApp.windows where window.isVisible && window.styleMask.contains(.closable) { window.performClose(sender) }
     }
 
-    /// 셸의 open 신호(단축키 · 시작 버튼). 관리 윈도우를 여는 전역 단축키는 이것 하나다: 신호를 받은 순간의 앞 앱을 기억하고 관리 윈도우(항목 목록)를 띄운다 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
+    /// 셸의 open 신호(단축키 · 시작 버튼). 금고 윈도우를 여는 전역 단축키는 이것 하나다: 신호를 받은 순간의 앞 앱을 기억하고 금고 윈도우(항목 목록)를 띄운다 (docs/design/secrets.md 「흐름」 단축키 입력, #1507).
     private func openFromHotKey() {
         typing.rememberFrontApp()
         showSettings(focus: nil)
     }
 
-    /// 탭(팝오버의 「금고 관리」 · 톱니바퀴 · 안내 줄) · 셸의 settings 신호 · 다시 열기로 연 관리 윈도우. 「입력」은 단축키로 열었을 때와 같다.
+    /// 셸의 settings 신호(앱 화면의 톱니바퀴) · 다시 열기로 연 금고 윈도우. 「입력」은 단축키로 열었을 때와 같다.
     private func openSettings(focus: SettingsSection?) {
         showSettings(focus: focus)
     }
 
-    /// 「입력」이 입력하지 않았으면 관리 윈도우를 다시 띄우고 사유를 알린다. 기억한 앱은 그대로 두어 다시 누를 수 있다.
+    /// 「입력」이 입력하지 않았으면 금고 윈도우를 다시 띄우고 사유를 알린다. 기억한 앱은 그대로 두어 다시 누를 수 있다.
     private func tellNotTyped(_ decision: InputDecision) {
         guard let notice = decision.notice() else { return }
         showSettings(focus: nil)
@@ -469,9 +366,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showSettings(focus: SettingsSection?) {
-        // 팝오버를 닫으면 어느 화면에서 열었는지 알 수 없어 먼저 본다.
+        // 어느 화면에서 열었는지는 지금 앞 화면으로 본다.
         let screen = NSScreen.main
-        closePanel()
         if settingsWindow == nil {
             settingsWindow = SettingsWindowController(
                 agent: agentStatus,
@@ -486,9 +382,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     openRegister: { [weak self] in self?.openNewItem() },
                     openItem: { [weak self] id in self?.openItem(id) },
                     type: { [weak self] id in self?.typing.type(id) },
-                    delete: { [weak self] id in self?.delete(id, from: .settings) },
-                    restore: { [weak self] id in self?.restore(id) }),
-                upkeep: VaultUpkeepActions(openImport: { [weak self] in self?.openImport() },
+                    delete: { [weak self] id in self?.delete(id) },
+                    restore: { [weak self] id in self?.restore(id) },
+                    openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() }),
+                upkeep: VaultUpkeepActions(setTouchIDOnly: { [weak self] on in self?.setTouchIDOnly(on) },
+                                           openImport: { [weak self] in self?.openImport() },
                                            checkRecoveryCode: { [weak self] in self?.vaultKeyScreen().presentCheck() },
                                            openPurposeReview: { [weak self] in self?.openPurposeReview() }),
                 backup: BackupSectionActions(changeFolder: { [weak self] in self?.chooseBackupFolder() },
@@ -504,9 +402,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                 reconfirm: { [weak self] kind in self?.reconfirm(kind) }))
         }
         refreshModels()
-        // 에이전트 카드가 설정 안에 있어도, 알림이 꺼졌다는 팝오버 안내는 관리 윈도우를 열 때마다 새로 본다.
+        // 금고 설정 「에이전트」 섹션의 알림 상태 줄이 보는 값이라, 금고 윈도우를 열 때마다 새로 본다(첫 화면 안내는 없다, #1552).
         notifier.authorization { [weak self] allowed in self?.agentStatus.notificationsAllowed = allowed }
         settingsWindow?.present(focus: focus, on: screen)
+        // 금고 윈도우를 연 것은 금고를 쓰겠다는 뜻이다. 잠겨 있으면 「금고 열기」를 한 번 더 누르게 하지 않고 바로 인증을 띄운다 (#1552).
+        // 설정 섹션으로 연 경우(백업 · 에이전트 안내)는 금고를 열 필요가 없어 띄우지 않는다. 취소하면 잠긴 채 「금고 열기」가 남는다.
+        if focus == nil, vaultAccess() == .locked {
+            DispatchQueue.main.async { [weak self] in
+                self?.unlockVault()
+                self?.refreshModels()
+            }
+        }
     }
 
     /// 「프로그램 등록」 1단계: 실행 파일을 고른다. 2단계는 이름 · 식별자 · 동작을 넣는 시트다.
@@ -616,23 +522,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openEditor(_ form: RegisterForm, context: EditContext) {
-        closePanel()
         if registerWindow == nil {
             let window = RegisterWindowController(vault: vault, rules: ruleSelection, originals: remainingOriginals,
                                                   confirmTouchID: { [vault, lock] reason in
                                                       try lock.confirm(try vault.readHeader(), reason: reason)
                                                   })
-            window.onSaved = { [weak self] id, passwordsApp, notice in
+            window.onSaved = { [weak self] id, passwordsApp in
                 self?.refreshModels()
-                guard let passwordsApp else {
-                    self?.openItem(id, notice: notice)
-                    return
-                }
                 self?.openItem(id)
                 // 저장 직후에는 이 앱이 앞이라 시스템 알림 배너가 뜨지 않는다. 다시 연 조회 화면에서 알린다 (#1509).
-                // 토스트는 이 안내를 닫은 뒤 띄운다. 함께 띄우면 안내를 읽는 사이 사라진다 (#1512).
-                self?.warnInSettings(passwordsApp.title, detail: passwordsApp.detail, on: self?.itemViewWindow?.window,
-                                     then: { self?.itemViewWindow?.notify(notice) })
+                guard let passwordsApp else { return }
+                self?.warnInSettings(passwordsApp.title, detail: passwordsApp.detail, on: self?.itemViewWindow?.window)
             }
             window.onCancelled = { [weak self] id in self?.openItem(id) }
             registerWindow = window
@@ -644,7 +544,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 항목을 열면 조회 화면이 먼저 뜬다 (#1485). 값은 보이지 않는다.
     private func openItem(_ id: UUID, notice: String? = nil) {
-        closePanel()
         do {
             let contents = try vault.load()
             guard let item = contents.item(id: id) else {
@@ -662,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 입력 · 복사로 진입 목적(비밀을 꺼내 쓰기)을 이뤘으면 조회 화면과 관리 윈도우를 닫는다 (#1507 유저 플로우 1 · 2).
+    /// 입력 · 복사로 진입 목적(비밀을 꺼내 쓰기)을 이뤘으면 조회 화면과 금고 윈도우를 닫는다 (#1507 유저 플로우 1 · 2).
     private func closeAfterPurpose() {
         itemViewWindow?.dismiss()
         settingsWindow?.window?.close()
@@ -732,7 +631,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 조회 화면의 「참조 추가」 (#1507). 진입은 항상 항목이다. 항목 목록 열 → 필드 열에서 체크한 값을 가리키는 필드들을 더한다.
     /// 금고 목록이 필요해 잠긴 뒤라면 Touch ID 를 받는다. 저장은 열 보기가 다시 Touch ID 를 받는다.
     private func openReference(_ itemID: UUID) {
-        closePanel()
         if let editor = registerWindow, SameItemWindows.conflicts(open: editor.openItemID, requested: itemID) {
             editor.focus()
             warnInSettings(SameItemWindows.message, detail: SameItemWindows.detail, on: editor.window)
@@ -819,9 +717,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 인증 방식을 고르기 전 금고를 기본(Touch ID 또는 Mac 암호)으로 옮긴다 (ADR-0061). 열린 직후 한 번이고 더 묻지 않는다.
+    /// 실패하면 금고는 그대로 Touch ID 만으로 열리고 다음에 열 때 다시 옮긴다.
+    private func migrateLegacyVault() {
+        do {
+            if try lock.migrateLegacy(vault) { AppLog.result("unlock-policy-migrate", host: nil, code: "ok") }
+        } catch {
+            AppLog.result("unlock-policy-migrate", host: nil, code: LogCode(error: error))
+        }
+    }
+
+    /// 설정 금고 섹션의 「Touch ID 만으로 열기」 (ADR-0061). 지금 방식으로 한 번 확인받고 새 방식의 보안 칩 키로 다시 감싼다.
+    /// 취소하면 아무것도 바꾸지 않는다.
+    private func setTouchIDOnly(_ on: Bool) {
+        let target: UnlockPolicy = on ? .touchIDOnly : .touchIDOrPassword
+        do {
+            try lock.changePolicy(vault, to: target, reason: on ? "Touch ID 만으로 열기 켜기" : "Touch ID 만으로 열기 끄기")
+            AppLog.result("unlock-policy", host: nil, code: "ok")
+        } catch EnclaveFailure.cancelled {
+            AppLog.result("unlock-policy", host: nil, code: "cancelled")
+        } catch {
+            AppLog.result("unlock-policy", host: nil, code: LogCode(error: error))
+            warnInSettings("인증 방식을 바꾸지 못했습니다.", detail: LogCode(error: error).text, on: nil)
+        }
+        refreshModels()
+        settingsWindow?.present(focus: .vault)
+    }
+
     /// 키체인에서 가져오기 (#1469). 앱이 키체인을 직접 읽어 금고에 넣고, 원래 항목은 지우지 않는다.
     private func openImport() {
-        closePanel()
         if importWindow == nil {
             let window = ImportWindowController(vault: vault)
             window.onFinish = { [weak self] in self?.refreshModels() }
@@ -832,7 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 항목을 지우면 삭제 예정이 되고(#1485) 그 목록의 ⌘Z 범위에 들어간다. 같은 쓰기에서 10분이 지난 삭제 예정 항목을 금고에서 지운다.
     /// 그 항목만 쓰는 값이 있으면 「항목 › 필드」와 함께 확인받고, 취소하면 지우지 않는다(#1507). 값은 삭제 확정 때 함께 지워진다.
-    private func delete(_ id: UUID, from place: ListPlace) {
+    private func delete(_ id: UUID) {
         do {
             let now = Date()
             let purged = try vault.update { contents -> [UUID] in
@@ -844,12 +768,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             AppLog.result("delete", host: nil, code: "ok")
             forgetOriginals(purged)
-            switch place {
-            case .popover: popoverDeletions.noteDeleted(id)
-            case .settings: settingsDeletions.noteDeleted(id)
-            }
-            let manager = place == .popover ? panel?.undoManager : settingsWindow?.window?.undoManager
-            manager?.registerUndo(withTarget: self) { target in target.undoDeletion(in: place) }
+            deletions.noteDeleted(id)
+            let manager = settingsWindow?.window?.undoManager
+            manager?.registerUndo(withTarget: self) { target in target.undoDeletion() }
             manager?.setActionName("삭제")
         } catch is NotConfirmed {
             AppLog.result("delete", host: nil, code: "not-confirmed")
@@ -871,14 +792,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ⌘Z: 그 목록에서 지운 삭제 예정 항목을 최근 것부터 하나 되살린다. 값 변경 · 회전 · 위임 · 인증 방식 저장은 대상이 아니다.
-    private func undoDeletion(in place: ListPlace) {
-        var scope = place == .popover ? popoverDeletions : settingsDeletions
+    private func undoDeletion() {
+        var scope = deletions
         do {
             let restored = try vault.update { contents in scope.undo(in: &contents, at: Date()) }
-            switch place {
-            case .popover: popoverDeletions = scope
-            case .settings: settingsDeletions = scope
-            }
+            deletions = scope
             AppLog.result("undo-delete", host: nil, code: restored == nil ? "none" : "ok")
         } catch {
             AppLog.result("undo-delete", host: nil, code: LogCode(error: error))
@@ -887,7 +805,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openAccessibilitySettings() {
-        closePanel()
         _ = Accessibility.isTrusted(prompt: true)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)

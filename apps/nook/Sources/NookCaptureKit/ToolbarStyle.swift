@@ -1,6 +1,6 @@
 import AppKit
 
-/// 도구 줄의 회색 밝기와 불투명도. 사람이 도구 줄의 톱니바퀴에서 바꾸고 다음 캡처에도 쓴다 (#1488).
+/// 도구 막대의 회색 밝기와 불투명도. 사람이 도구 막대의 톱니바퀴에서 바꾸고 다음 캡처에도 쓴다 (#1488).
 struct ToolbarStyle: Equatable {
     static let standard = ToolbarStyle(brightness: 0.74, opacity: 0.9)
     static let brightnessRange: ClosedRange<CGFloat> = 0.2...0.95

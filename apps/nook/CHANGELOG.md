@@ -1,5 +1,27 @@
 # 변경 기록
 
+## Unreleased
+
+- [minor nook feat 1552] 업데이트 후 첫 실행 때 바뀐 점 안내
+- [patch nook feat 1552] 바뀐 점을 제품별로 나눠 기록
+- [patch nook feat 1552] UI UX 개선
+- [minor secrets feat 1552] 금고 기본 인증을 Touch ID 또는 Mac 암호로 변경
+- [minor secrets feat 1552] 금고 설정에 Touch ID 전용 옵션 추가
+- [minor secrets feat 1552] 이전 금고는 업데이트 후 첫 1회만 Touch ID 또는 복구 코드 필요
+- [minor secrets feat 1552] 함께 쓰는 값에서 필드 하나만 떼는 연결 끊기 추가
+- [minor secrets feat 1552] 암호류는 가리고 계정과 주소는 보이는 것을 기본으로 변경
+- [patch secrets feat 1552] 비밀 값 입력 칸에 평문 보기 버튼 추가
+- [patch secrets feat 1552] 메모 등 입력 칸에서 복사 잘라내기 붙여넣기 지원
+- [patch secrets feat 1552] 잠긴 금고로 금고 윈도우를 열면 바로 인증 후 목록 표시
+- [patch secrets feat 1552] Secrets 단축키 변경 지원
+- [patch secrets feat 1552] UI UX 개선
+- [patch secrets fix 1552] 덮개를 닫아 Touch ID를 못 쓸 때 아무 안내 없던 문제 수정
+- [patch secrets fix 1552] 값이 같을 뿐인 필드가 서로 연결되던 문제 수정
+- [minor capture feat 1552] 캡처 단축키 변경 및 기본값 복원
+- [minor capture feat 1552] 영역과 사각형을 네 변에서도 끌어 크기 조절
+- [patch capture feat 1552] 캡처하지 않고 도구 막대 설정 열기
+- [patch capture feat 1552] UI UX 개선
+
 ## 0.33.0 (2026-12-20)
 
 - 파일 키를 「붙여 넣기로 추가」로 등록하고, 파일 키만 있는 항목은 「입력」이 키를 붙여 넣는다

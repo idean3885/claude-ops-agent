@@ -7,6 +7,7 @@ public final class CaptureApp: NSObject, NSApplicationDelegate {
     private var session: CaptureSession?
     private var isStarting = false
     private var pins: [PinPanel] = []
+    private var settingsWindow: CaptureSettingsWindow?
     private var isNookGone = false
     private var shooter: Any?
     /// 대기 중에 App Nap 으로 느려지지 않게 한다.
@@ -19,6 +20,8 @@ public final class CaptureApp: NSObject, NSApplicationDelegate {
         signals = [
             ModuleSignal.open.observe(.capture) { [weak self] _ in self?.start() },
             ModuleSignal.report.observe(.capture) { [weak self] _ in self?.report() },
+            // 셸의 앱 화면 톱니바퀴: 캡처하지 않고 도구 막대 설정을 연다 (#1552).
+            ModuleSignal.settings.observe(.capture) { [weak self] _ in self?.openSettings() },
         ]
         NotificationCenter.default.addObserver(self, selector: #selector(prepare),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -60,6 +63,11 @@ public final class CaptureApp: NSObject, NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         start()
         return false
+    }
+
+    private func openSettings() {
+        if settingsWindow == nil { settingsWindow = CaptureSettingsWindow() }
+        settingsWindow?.present()
     }
 
     private func start() {
