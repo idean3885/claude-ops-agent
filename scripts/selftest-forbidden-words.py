@@ -265,7 +265,10 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
 
-def run_hook(plugin_root: str, text: str) -> str:
+_ABSENT = object()
+
+
+def run_hook(plugin_root: str, text: str, last_message: object = _ABSENT) -> str:
     with tempfile.TemporaryDirectory() as home:
         transcript = os.path.join(home, "t.jsonl")
         with open(transcript, "w", encoding="utf-8") as f:
@@ -274,7 +277,8 @@ def run_hook(plugin_root: str, text: str) -> str:
         os.makedirs(os.path.join(home, ".claude"))
         env = dict(os.environ, HOME=home, CLAUDE_PLUGIN_ROOT=plugin_root)
         subprocess.run(["bash", os.path.join(plugin_root, "hooks", "forbidden-words-stop.sh")],
-                       input=json.dumps({"transcript_path": transcript}), text=True, env=env,
+                       input=json.dumps({"transcript_path": transcript, **({} if last_message is _ABSENT else {"last_assistant_message": last_message})}),
+                       text=True, env=env,
                        capture_output=True, timeout=30)
         pending = os.path.join(home, ".claude", ".forbidden-violations-pending")
         return open(pending, encoding="utf-8").read() if os.path.exists(pending) else ""
@@ -296,6 +300,24 @@ with tempfile.TemporaryDirectory() as bare:
     print(("OK  " if ok else "FAIL") + " 훅: 목록이 없으면 금지 표현 검사만 한다")
     failures += not ok
     hook_checks += 1
+
+# transcript 기록이 늦은 턴: 훅은 입력의 마지막 응답을 검사한다 (#1505)
+out = run_hook(ROOT, "직전 턴 응답은 깨끗하다.", "이번 턴 응답에서 그 값을 뺐다.")
+ok = "뺐" in out
+print(("OK  " if ok else "FAIL") + " 훅: transcript 가 늦어도 이번 턴 응답을 검사한다")
+failures += not ok
+hook_checks += 1
+out = run_hook(ROOT, "직전 턴 응답에서 그 값을 뺐다.", "이번 턴 응답은 깨끗하다.")
+ok = out == ""
+print(("OK  " if ok else "FAIL") + " 훅: 앞 턴 응답의 표현을 이번 턴 위반으로 남기지 않는다")
+failures += not ok
+hook_checks += 1
+
+out = run_hook(ROOT, "transcript 응답에서 그 값을 뺐다.", 123)
+ok = "뺐" in out
+print(("OK  " if ok else "FAIL") + " 훅: 마지막 응답 필드가 문자열이 아니면 transcript 를 검사한다")
+failures += not ok
+hook_checks += 1
 
 # 입력 훅: 재발 용어를 매 턴 싣고, 위반 기록이 있으면 함께 통지한다 (#1249)
 def run_prompt_hook(plugin_root: str, pending: str | None) -> str:
