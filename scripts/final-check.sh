@@ -35,6 +35,8 @@
 #      마지막 두 회차의 차단이 줄지 않았으면 멈춤 조건이라 사람 판단으로 넘긴다는 안내를 낸다 (#803)
 #      회차 줄이 있으면 같은 절에 `- 이슈 본문: <경로>` 가 있고 그 파일이 비어 있지 않아야 한다 (#928)
 #   i. 로컬에서 PR head 브랜치를 보고 있는데 로컬 HEAD 가 PR 의 head 커밋과 다름 (푸시 반영 지연 · 미푸시, #1212)
+#   k. 작성자가 아닌 사람 · 봇이 남긴 PR 댓글 · 리뷰 본문 중 노트의 ## 리뷰 · 댓글 대응 절에 식별자가 없는 것 (#1555).
+#      코드 줄 코멘트만 보는 b 로는 PR 댓글로 달린 리뷰 · 스캔 결과가 빠진다. 건마다 대응(반영 · 불반영 사유 · 답글 불요)을 한 줄 적는다. 조회 실패도 실패다
 #   j. PR 에 연결 이슈가 없음 (#1498). PR 은 이슈를 닫으려고 있다. 연결 이슈(닫는 키워드 · 이슈에서 만든 브랜치)가 0개이고
 #      PR 본문에 이슈 · 태스크 링크(외부 트래커 레포. 경로에 issues · tasks · browse · tickets 자리가 있는 URL)도 없으면 실패다.
 #      조직 PR 템플릿은 링크를 첫 줄이 아닌 절(「관련 태스크」 등)에 두므로 본문 전체에서 찾는다. 연결 이슈 조회에 실패해도 실패다
@@ -313,6 +315,41 @@ thread_notice() {
   while IFS= read -r thread; do printf '  - %s\n' "$thread"; done <<<"$threads"
 }
 
+# k. 리뷰 · 댓글 대응 (#1555). $1 노트 파일  $2 대상 목록(한 줄에 「식별자 작성자」). 통과면 아무것도 출력하지 않는다.
+# why: 최종 점검이 코드 줄 코멘트만 보면 PR 댓글로 달린 리뷰 · 스캔 지적이 남은 채 「머지 가능」으로 보고된다
+feedback_failure() {
+  local notes="$1" items="$2" body missing=""
+  [ -z "$items" ] && return 0
+  body=""
+  if [ -f "$notes" ]; then
+    body=$(LC_ALL=C awk -v want="리뷰 · 댓글 대응" '
+      /^##[[:space:]]/ { t=$0; sub(/^##[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); on=(t==want); next }
+      on && NF { print }
+    ' "$notes")
+  fi
+  while IFS=' ' read -r id author; do
+    [ -z "$id" ] && continue
+    # why: comment:1 이 comment:11 에 부분 일치하지 않게 숫자 경계로 찾는다
+    grep -qE -- "(^|[^0-9])${id}([^0-9]|$)" <<<"$body" || missing+="  - $id ($author)"$'\n'
+  done <<<"$items"
+  [ -z "$missing" ] && return 0
+  printf '노트의 ## 리뷰 · 댓글 대응 절에 대응이 없는 리뷰 · 댓글이 있다. 건마다 식별자와 대응 한 줄을 적는다\n%s' "$missing"
+}
+
+# k. 대상 목록. $1 PR 작성자  $2 PR 댓글 JSON(--slurp)  $3 리뷰 JSON(--slurp). 작성자 본인의 것과 본문이 빈 리뷰는 대상이 아니다.
+feedback_items() {
+  local me="$1" comments="$2" reviews="$3"
+  {
+    jq -r --arg me "$me" '.[][] | select(.user.login != $me) | "comment:\(.id) \(.user.login)"' <<<"$comments"
+    jq -r --arg me "$me" '.[][] | select(.user.login != $me and (.body // "") != "") | "review:\(.id) \(.user.login)"' <<<"$reviews"
+  } | sed '/^$/d'
+}
+
+# k. 조회 실패 판정. $1 PR 작성자  $2 댓글 조회 종료 코드  $3 리뷰 조회 종료 코드. 실패면 0 을 돌려준다.
+feedback_query_failed() {
+  [ -z "$1" ] || [ "$2" -ne 0 ] || [ "$3" -ne 0 ]
+}
+
 # 테스트가 함수만 불러 쓸 때는 여기서 멈춘다. gh 를 부르지 않는다.
 [ "${FINAL_CHECK_LIB:-}" = "1" ] && return 0
 
@@ -387,6 +424,17 @@ threads=$(gh api graphql -F owner="$owner" -F name="$name" -F pr="$PR" -f query=
 rc=$?
 if ! thread_notice "$rc" "$threads"; then
   fail b "리뷰 스레드를 조회하지 못했다. 조회를 고친 뒤 다시 실행한다"
+fi
+
+# k. 작성자가 아닌 사람 · 봇의 PR 댓글 · 리뷰 본문 (#1555)
+pr_author=$(gh pr view "$PR" --json author -q .author.login 2>/dev/null)
+fb_comments=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --slurp 2>/dev/null); fb_c_rc=$?
+fb_reviews=$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate --slurp 2>/dev/null); fb_r_rc=$?
+if feedback_query_failed "$pr_author" "$fb_c_rc" "$fb_r_rc"; then
+  fail k "PR 댓글 · 리뷰를 조회하지 못했다. 조회를 고친 뒤 다시 실행한다"
+else
+  fb_failure=$(feedback_failure "$NOTES" "$(feedback_items "$pr_author" "$fb_comments" "$fb_reviews")")
+  [ -n "$fb_failure" ] && { fail k "${fb_failure%%$'\n'*}"; sed -n '2,$p' <<<"$fb_failure"; }
 fi
 
 # c. CodeRabbit: 마지막 리뷰가 HEAD 에 달렸는가. 아니면 바뀐 부분을 자체 검증했다는 기록이 있어야 한다.
