@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Stop hook: 직전 어시스턴트 응답을 transcript에서 추출해 금지 표현 검출.
+# Stop hook: 직전 어시스턴트 응답의 금지 표현 검출.
+# 응답은 훅 입력의 last_assistant_message 를 쓴다. transcript 는 비동기로 기록되어 Stop 시점에 이번 턴의 마지막
+# 응답이 아직 없을 수 있어, 읽으면 한 턴 앞 응답을 검사한다 (#1505, Claude Code hooks 문서 Stop · transcript_path).
+# 필드가 없는 버전에서만 transcript 를 읽는다.
 # 위반 발견 시 .pending 파일에 기록 (다음 UserPromptSubmit hook이 주입 후 삭제).
 #
 # 룰: ${CLAUDE_PLUGIN_ROOT}/config/style-rules/forbidden-words.json (ADR-0026)
@@ -18,7 +21,10 @@ import json, os, re, sys
 
 input_data = json.loads(os.environ.get("HOOK_INPUT", "{}"))
 transcript = input_data.get("transcript_path", "")
-if not transcript or not os.path.exists(transcript):
+last_message = input_data.get("last_assistant_message")
+if not isinstance(last_message, str):
+    last_message = ""
+if not last_message and (not transcript or not os.path.exists(transcript)):
     sys.exit(0)
 
 plugin_path = os.environ["PLUGIN_RULES"]
@@ -42,24 +48,26 @@ try:
 except Exception:
     pass
 
-last_text = ""
-with open(transcript) as f:
-    for line in f:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entry = json.loads(line)
-        except Exception:
-            continue
-        if entry.get("type") != "assistant":
-            continue
-        msg = entry.get("message", {})
-        content = msg.get("content", [])
-        if isinstance(content, list):
-            texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
-            if texts:
-                last_text = "\n".join(texts)
+last_text = last_message
+# 필드가 없는 버전에서만 transcript 의 마지막 assistant 텍스트를 쓴다
+if not last_text:
+    with open(transcript) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except Exception:
+                continue
+            if entry.get("type") != "assistant":
+                continue
+            msg = entry.get("message", {})
+            content = msg.get("content", [])
+            if isinstance(content, list):
+                texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+                if texts:
+                    last_text = "\n".join(texts)
 
 if not last_text:
     sys.exit(0)
