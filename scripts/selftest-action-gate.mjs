@@ -524,6 +524,45 @@ function threadCase(name, rc, threads, wantStatus, wantLines) {
 threadCase('미해결 2건은 안내만', 0, 'a.java:1 (x)\nb.java:- (y)', 0, ['안내 b: 미해결 리뷰 스레드 2건. 실패로 세지 않는다. 상황 보고에 아래 목록을 싣는다', '  - a.java:1 (x)', '  - b.java:- (y)']);
 threadCase('미해결 0건은 조용히 통과', 0, '', 0, []);
 threadCase('조회 실패는 실패', 1, '', 1, []);
+// 리뷰 · 댓글 대응 (#1555). 작성자가 아닌 사람 · 봇의 PR 댓글 · 리뷰 본문은 노트에 건마다 대응이 있어야 통과한다. 함수만 불러 쓴다(FINAL_CHECK_LIB=1).
+const feedbackDir = mkdtempSync(join(tmpdir(), 'final-check-feedback-'));
+function feedbackCase(name, notes, items, wantPass, wantHas = []) {
+  const file = join(feedbackDir, `${typeCaseCount}.md`);
+  if (notes !== null) writeFileSync(file, notes);
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; feedback_failure "$2" "$3"', 'selftest', FC, file, items], { encoding: 'utf8' });
+  const out = (res.stdout || '').trim();
+  const ok = res.status === 0 && (wantPass ? out === '' : out !== '' && wantHas.every((w) => out.includes(w)));
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  리뷰 · 댓글 대응: ${name} — ${out.split('\n')[0] || '통과'}`);
+}
+feedbackCase('대상 없음은 통과', '## 교정\n해당 없음\n', '', true);
+feedbackCase('모두 대응', '## 리뷰 · 댓글 대응\n- comment:11 반영\n- review:22 불반영(사유)\n', 'comment:11 bot\nreview:22 alice', true);
+feedbackCase('빠진 건 목록', '## 리뷰 · 댓글 대응\n- comment:11 반영\n', 'comment:11 bot\nreview:22 alice', false, ['review:22 (alice)']);
+feedbackCase('숫자 부분 일치는 대응이 아니다', '## 리뷰 · 댓글 대응\n- comment:11 반영\n', 'comment:1 bot', false, ['comment:1 (bot)']);
+feedbackCase('다른 절에 적은 것은 대응이 아니다', '## 교정\n- comment:11 반영\n\n## 리뷰 · 댓글 대응\n없음\n', 'comment:11 bot', false, ['comment:11 (bot)']);
+feedbackCase('노트 파일 없음', null, 'comment:11 bot', false, ['comment:11 (bot)']);
+function itemsCase(name, me, comments, reviews, want) {
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; feedback_items "$2" "$3" "$4"', 'selftest', FC, me, JSON.stringify(comments), JSON.stringify(reviews)], { encoding: 'utf8' });
+  const got = (res.stdout || '').split('\n').filter(Boolean);
+  const ok = res.status === 0 && JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  리뷰 · 댓글 대상: ${name} — ${got.join(', ') || '없음'}`);
+}
+itemsCase('작성자 본인 것은 제외', 'me', [[{ id: 1, user: { login: 'me' } }, { id: 2, user: { login: 'bot' } }]], [[{ id: 3, user: { login: 'me' }, body: 'x' }]], ['comment:2 bot']);
+itemsCase('본문 빈 리뷰는 제외', 'me', [[]], [[{ id: 4, user: { login: 'alice' }, body: '' }, { id: 5, user: { login: 'bob' }, body: null }, { id: 6, user: { login: 'carol' }, body: 'LGTM' }]], ['review:6 carol']);
+function queryCase(name, me, crc, rrc, wantFailed) {
+  const res = spawnSync('bash', ['-c', 'set -uo pipefail; FINAL_CHECK_LIB=1 . "$1"; feedback_query_failed "$2" "$3" "$4"', 'selftest', FC, me, String(crc), String(rrc)], { encoding: 'utf8' });
+  const ok = (res.status === 0) === wantFailed;
+  if (!ok) failed++;
+  typeCaseCount++;
+  console.log(`${ok ? '  OK' : '  XX'}  리뷰 · 댓글 조회: ${name} — exit ${res.status}`);
+}
+queryCase('정상 조회', 'me', 0, 0, false);
+queryCase('작성자 조회 실패', '', 0, 0, true);
+queryCase('댓글 조회 실패', 'me', 1, 0, true);
+queryCase('리뷰 조회 실패', 'me', 0, 1, true);
 // 주장 검증 기록 (#772 · #810). 리뷰 준비 주장 검증을 건너뛴 노트를 통과시키지 않는다. 함수만 불러 쓴다(FINAL_CHECK_LIB=1).
 const reviewDir = mkdtempSync(join(tmpdir(), 'final-check-review-'));
 function reviewCase(name, notes, wantPass, reasonHas = '') {
