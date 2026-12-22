@@ -363,12 +363,13 @@ HOVER_MISSING="$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
   plain { if ($0 !~ /\.(hoverHighlight|textButtonHover)\(\)/) print FILENAME ":" FNR - 1; plain = 0 }
   /\.buttonStyle\(\.(plain|borderless)\)/ { plain = 1 }' {} +)"
 HOVER_MISSING="$HOVER_MISSING$(grep -rnE --include='*.swift' 'NSButton\([^)]+\)' "$SOURCES/NookCaptureKit" || true)"
+# 메뉴 항목(MenuItem)은 macOS 메뉴가 그려 뺀다(#1558).
 # 글자 버튼도 모두 .buttonKind 를 거쳐 호버 음영을 받는다 (#1552). 아이콘 · 토글 부품과 테두리 없는 버튼(.plain)은 위에서 본다.
 HOVER_MISSING="$HOVER_MISSING$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
   FNR == 1 { open = 0 }
   open && /\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/ { open = 0 }
   open && FNR - start > 8 { print FILENAME ":" start; open = 0 }
-  /(^|[^A-Za-z])Button\(/ && !/(IconButton|HoverButton|ToggleIcon)\(/ { if (open) print FILENAME ":" start; open = !/\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/; start = FNR }
+  /(^|[^A-Za-z])Button\(/ && !/(IconButton|HoverButton|ToggleIcon)\(/ && !/\/\/ 메뉴 항목$/ { if (open) print FILENAME ":" start; open = !/\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/; start = FNR }
   END { if (open) print FILENAME ":" start }' {} +)"
 if [ -z "$HOVER_MISSING" ] && grep -q 'HoverStyle.opacity' "$UI_PARTS/Tokens.swift" \
   && grep -q 'HoverStyle.opacity' "$SOURCES/NookCaptureKit/HoverButton.swift"; then

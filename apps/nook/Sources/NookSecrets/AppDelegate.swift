@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .locked: level = .idle
         case .missing, .needsRecovery, .accessibilityOff: level = .attention
         }
-        ModuleSignal.status.post(.secrets, ModuleStatus(level: level, text: line.text).info)
+        ModuleSignal.status.post(.secrets, ModuleStatus(level: level, text: line.text, version: RunningApp.version).info)
     }
 
     /// 금고를 만들거나 연 뒤 백업 폴더 설정이 없으면 기본 폴더로 정하고 바로 복사한다 (#1473). 이미 설치된 사용자도 다음 실행에 켜진다.
@@ -174,8 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lock.onNeedsRecovery = { [weak self] in
             DispatchQueue.main.async { self?.openVaultKey() }
         }
-        lock.onTouchIDUnavailable = { [weak self] in
-            DispatchQueue.main.async { self?.vaultKeyScreen().presentWithoutTouchID() }
+        lock.onTouchIDUnavailable = { [weak self] cause in
+            DispatchQueue.main.async { self?.vaultKeyScreen().presentWithoutTouchID(cause) }
         }
         lock.onUnlock = { [weak self] in
             DispatchQueue.main.async {
@@ -515,10 +515,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 항목
 
-    /// 「항목 등록」. 금고가 열려 있으면 「기존 값 참조」 선택지를 채운다. 잠겨 있으면 저장할 때 Touch ID 를 받는다.
+    /// 「항목 등록」 (#1558). 필드마다 기존 값에 연결할 수 있어 금고를 먼저 연다. 잠겨 있으면 여기서 인증을 받는다.
     private func openNewItem() {
-        let context = isUnlocked ? ((try? vault.load()).map { EditContext.make($0, editing: nil) } ?? EditContext()) : EditContext()
-        openEditor(.new, context: context)
+        guard openVaultForEditing(reason: "항목 등록 열기") else { return }
+        do {
+            openEditor(.creating(.login), context: EditContext.make(try vault.load(), editing: nil))
+        } catch {
+            AppLog.result("register-open", host: nil, code: LogCode(error: error))
+        }
     }
 
     private func openEditor(_ form: RegisterForm, context: EditContext) {

@@ -1,5 +1,16 @@
 # 변경 기록
 
+## Unreleased
+
+- [minor nook feat 1558] 홈에 앱마다 실행 중인 버전 표시, Nook 과 다르면 안내
+- [minor nook feat 1558] 업데이트 확인 버튼 추가, 홈을 열 때 1분 간격으로 확인
+- [patch nook fix 1558] Shift 만 함께 누른 글자 키는 단축키로 받지 않음
+- [minor secrets feat 1558] 새 항목은 종류를 고르면 정해진 필드가 순서대로 표시
+- [minor secrets feat 1558] 새 항목의 필드를 다른 항목의 값에 연결
+- [patch secrets fix 1558] Touch ID 를 쓸 수 없는 사유와 푸는 방법을 나눠 안내
+- [patch secrets feat 1558] 참조 추가와 필드 추가를 더 보기 메뉴로 이동
+- [patch secrets feat 1558] 스크롤 가장자리에 이어지는 내용을 알리는 그라데이션 표시
+
 ## 0.34.0 (2026-12-22)
 
 ### Nook

@@ -33,7 +33,8 @@ public final class CaptureApp: NSObject, NSApplicationDelegate {
 
     private func report() {
         let status = CGPreflightScreenCaptureAccess()
-            ? ModuleStatus(level: .ok, text: "준비됨") : ModuleStatus(level: .attention, text: "화면 녹화 권한이 꺼져 있습니다")
+            ? ModuleStatus(level: .ok, text: "준비됨", version: RunningApp.version)
+            : ModuleStatus(level: .attention, text: "화면 녹화 권한이 꺼져 있습니다", version: RunningApp.version)
         ModuleSignal.status.post(.capture, status.info)
     }
 

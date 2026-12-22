@@ -120,6 +120,40 @@ public struct IconButton: View {
     }
 }
 
+/// 「더 보기」 메뉴 (#1558). 자주 쓰지 않는 동작을 기본 화면에서 접어 둔다. 안에는 MenuItem 만 둔다.
+public struct MoreMenu<Content: View>: View {
+    let help: String
+    @ViewBuilder let content: Content
+
+    public init(help: String, @ViewBuilder content: () -> Content) {
+        self.help = help
+        self.content = content()
+    }
+
+    public var body: some View {
+        Menu("더 보기") { content }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .hoverHighlight()
+            .help(help)
+    }
+}
+
+/// 메뉴 안의 동작 하나 (#1558). macOS 메뉴가 모양과 선택 표시를 그려 버튼 모양(ButtonKind)을 걸지 않는다.
+public struct MenuItem: View {
+    let title: String
+    let action: () -> Void
+
+    public init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(title, action: action) // 메뉴 항목
+    }
+}
+
 /// 토글 아이콘 (#1552). 켜고 끄는 상태가 있는 아이콘(헤더 고정 · 값 보기)은 이 부품이고, 한 번 누르는 동작은 IconButton 이다.
 /// 켜짐 · 꺼짐은 아이콘 그림과 ToggleLook 색으로 보인다. 버튼 토큰(ButtonKind)과 색 · 모양을 섞지 않는다.
 public struct ToggleIcon: View {

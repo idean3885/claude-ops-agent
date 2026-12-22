@@ -32,7 +32,7 @@ public final class VaultLock: MasterKeySource {
     public var onNeedsRecovery: (() -> Void)?
     /// Touch ID 만으로 쓰는 키인데 지금 Touch ID 를 쓸 수 없을 때 부른다. 앱은 복구 코드로 여는 화면을 띄운다 (#1552).
     /// 키는 유효하므로 needsRecovery 로 바꾸지 않는다. 덮개를 열면 그대로 Touch ID 로 열린다.
-    public var onTouchIDUnavailable: (() -> Void)?
+    public var onTouchIDUnavailable: ((TouchIDBlock) -> Void)?
     /// 금고가 열린 순간 부른다(지문 · 복구 코드 · 새 금고). 금고를 여는 화면이 여럿이라, 여는 쪽마다 맡기면 하나를 빠뜨려도 드러나지 않는다.
     /// 여는 도중에 불리므로 받는 쪽은 금고를 바로 읽지 말고 다음 차례로 미룬다.
     public var onUnlock: (() -> Void)?
@@ -78,9 +78,9 @@ public final class VaultLock: MasterKeySource {
             invalidated = true
             onNeedsRecovery?()
             throw EnclaveFailure.invalidated
-        } catch EnclaveFailure.touchIDUnavailable {
-            onTouchIDUnavailable?()
-            throw EnclaveFailure.touchIDUnavailable
+        } catch EnclaveFailure.touchIDUnavailable(let cause) {
+            onTouchIDUnavailable?(cause)
+            throw EnclaveFailure.touchIDUnavailable(cause)
         }
     }
 

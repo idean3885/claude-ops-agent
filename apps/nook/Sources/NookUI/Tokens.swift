@@ -113,6 +113,8 @@ public enum Palette {
     public static let cardBorderWidth = SurfaceStyle.borderWidth
     /// 가로 구분선(SeparatorLine)의 색과 가운데 두께 (#1552). 카드 테두리보다 조금 진해 카드 안 묶음 경계가 보인다.
     public static let separator = Color.primary.opacity(0.16)
+    /// 스크롤 가장자리에서 이어지는 내용이 있음을 알리는 그라데이션의 가장 진한 쪽 (#1558).
+    public static let scrollShade = Color.primary.opacity(0.18)
     public static let separatorThickness: CGFloat = 1.5
     /// 가로 구분선 양 끝의 얇아지는 구간 길이. 그 사이는 같은 굵기이고, 선 길이는 카드 안쪽 폭을 따른다.
     /// 큰 화면을 지원하게 되면 이 값을 폭에 대한 비율로 바꾼다.

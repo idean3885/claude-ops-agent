@@ -36,14 +36,14 @@ public struct HotKeySettings: Equatable, Codable {
 
     /// 바꾸지 못하는 이유. nil 이면 바꿀 수 있다.
     public enum Rejection: Equatable {
-        /// 수식 키(⌃ ⌥ ⇧ ⌘) 없는 글자 · 숫자 키. 전역 단축키로 잡으면 그 글자를 어디서도 입력할 수 없다.
+        /// 수식 키가 없거나 ⇧ 뿐인 글자 · 숫자 키. 전역 단축키로 잡으면 그 글자(⇧ 면 대문자 · 기호)를 어디서도 입력할 수 없다 (#1558).
         case needsModifier
         /// 다른 모듈의 단축키와 같다.
         case taken(by: Module)
 
         public var text: String {
             switch self {
-            case .needsModifier: return "⌃ ⌥ ⇧ ⌘ 중 하나와 함께 누르세요(F1~F20 은 혼자 써도 됩니다)"
+            case .needsModifier: return "⌃ ⌥ ⌘ 중 하나와 함께 누르세요(F1~F20 은 혼자 써도 됩니다)"
             case .taken(let module): return "\(module.name) 의 단축키와 같습니다"
             }
         }
@@ -51,7 +51,7 @@ public struct HotKeySettings: Equatable, Codable {
 
     /// 그 모듈에 이 단축키를 줄 수 있는지 본다. 다른 앱과 겹치는지는 등록해 봐야 알므로 셸이 등록 결과로 판정한다.
     public func rejection(_ hotKey: HotKey, for module: Module, among modules: [Module] = Module.all) -> Rejection? {
-        let hasModifier = hotKey.control || hotKey.option || hotKey.shift || hotKey.command
+        let hasModifier = hotKey.control || hotKey.option || hotKey.command
         if !hasModifier && !HotKeyNames.isFunctionKey(hotKey.keyCode) { return .needsModifier }
         if let other = modules.first(where: { $0 != module && self.hotKey(for: $0).sameKeys(as: hotKey) }) { return .taken(by: other) }
         return nil

@@ -63,18 +63,47 @@ public struct ModuleStatus: Equatable {
 
     public let level: Level
     public let text: String
+    /// 알린 모듈이 지금 실행 중인 버전 (#1558). 설치 자리의 앱이 바뀌어도 떠 있는 동안은 시작할 때의 버전이다.
+    public let version: AppVersion?
 
-    public init(level: Level, text: String) {
+    public init(level: Level, text: String, version: AppVersion? = nil) {
         self.level = level
         self.text = text
+        self.version = version
     }
 
     public init?(_ info: [String: String]) {
         guard let level = info["level"].flatMap(Level.init), let text = info["text"], text.count <= 80 else { return nil }
-        self.init(level: level, text: text)
+        self.init(level: level, text: text, version: info["version"].flatMap(AppVersion.init))
     }
 
-    public var info: [String: String] { ["level": level.rawValue, "text": text] }
+    public var info: [String: String] {
+        var info = ["level": level.rawValue, "text": text]
+        info["version"] = version?.description
+        return info
+    }
+}
+
+/// 이 프로세스가 시작할 때의 앱 버전 (#1558). 처음 읽은 값을 그대로 쓴다. 모듈은 시작하자마자 상태를 알리며 읽는다.
+public enum RunningApp {
+    public static let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(AppVersion.init)
+}
+
+/// 홈의 앱 줄에 보이는 버전 (#1558). 셸과 모듈은 한 묶음으로 배포되어 번호가 같아야 한다.
+public struct ModuleVersionLine: Equatable {
+    public let text: String
+    /// Nook 과 다르거나, 버전을 알리지 않는 이전 앱이 떠 있다. 업데이트가 이 앱을 바꾸지 못한 것이다.
+    public let isMismatch: Bool
+
+    public static let mismatchHelp = "Nook 과 버전이 다릅니다. 이 앱을 제거한 뒤 다시 설치하세요"
+
+    /// status 는 모듈이 알린 상태(떠 있지 않으면 nil), installed 는 설치 자리의 버전, shell 은 Nook 의 버전이다.
+    public static func of(status: ModuleStatus?, installed: String?, shell: String?) -> ModuleVersionLine? {
+        let known = status == nil ? installed.flatMap(AppVersion.init) : status?.version
+        guard let shell = shell.flatMap(AppVersion.init) else { return known.map { .init(text: "버전 \($0)", isMismatch: false) } }
+        if let known { return .init(text: "버전 \(known)", isMismatch: known != shell) }
+        return status == nil ? nil : .init(text: "이전 버전", isMismatch: true)
+    }
 }
 
 /// 상단 바 아이콘의 화면 좌표. panel 신호에 싣는다.

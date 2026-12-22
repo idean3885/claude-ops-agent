@@ -18,7 +18,8 @@ public enum ReleaseCheck {
     /// 켜져 있는 동안의 간격.
     public static let interval: TimeInterval = 60 * 60
     /// 사람이 홈을 열었을 때는 이만큼만 지났어도 다시 본다. 여닫을 때마다 묻지 않을 만큼만 둔다.
-    public static let intervalOnOpen: TimeInterval = 10 * 60
+    /// 확인 직후 나온 릴리즈가 홈에 늦게 보이지 않게 짧다. 확인 한 번은 작은 요청 둘이다 (#1558).
+    public static let intervalOnOpen: TimeInterval = 60
     /// 때가 됐는지 보는 간격. interval 과 같게 두면 확인이 끝난 시각이 조금 늦어 한 번씩 건너뛴다.
     public static let tick: TimeInterval = 5 * 60
     private static let longest = 32

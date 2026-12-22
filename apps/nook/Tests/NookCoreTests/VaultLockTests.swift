@@ -280,9 +280,9 @@ final class VaultLockTests: XCTestCase {
         lock.lock()
         enclave.touchIDAvailable = false
         var told = 0
-        lock.onTouchIDUnavailable = { told += 1 }
+        lock.onTouchIDUnavailable = { _ in told += 1 }
 
-        XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? EnclaveFailure, .touchIDUnavailable) }
+        XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? EnclaveFailure, .touchIDUnavailable(.notReachable)) }
         XCTAssertEqual(told, 1)
         XCTAssertEqual(lock.state, .locked, "키는 유효하다")
 
@@ -290,6 +290,23 @@ final class VaultLockTests: XCTestCase {
         lock.lock()
         XCTAssertEqual(try vault.load().items, [item], "덮개를 닫은 채 Mac 암호로 열린다")
         XCTAssertEqual(enclave.asked.last, .touchIDOrPassword)
+    }
+
+    // 상황: Touch ID 만으로 여는 금고를 덮개 닫힘 · 지문 미등록 · 잠김에서 연다.
+    // 기대: 화면이 받는 사유가 실제 사유와 같다. 뭉치면 따라 해도 열리지 않는 안내가 보인다 (#1558).
+    func test_Touch_ID_를_못_쓰는_사유를_화면에_그대로_알린다() throws {
+        let enclave = FakeEnclave()
+        let lock = makeLock(enclave)
+        let (vault, _, _) = try setUp(lock, at: url, policy: .touchIDOnly)
+        lock.lock()
+        enclave.touchIDAvailable = false
+        var told: [TouchIDBlock] = []
+        lock.onTouchIDUnavailable = { told.append($0) }
+        for cause in TouchIDBlock.allCases {
+            enclave.touchIDBlock = cause
+            XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? EnclaveFailure, .touchIDUnavailable(cause)) }
+        }
+        XCTAssertEqual(told, TouchIDBlock.allCases)
     }
 
     // 상황: 「Touch ID 만으로 열기」를 고른 금고를 덮개를 닫은 채 복구 코드로 연다.
@@ -300,7 +317,7 @@ final class VaultLockTests: XCTestCase {
         let (vault, code, _) = try setUp(lock, at: url, policy: .touchIDOnly)
         lock.lock()
         enclave.touchIDAvailable = false
-        XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? EnclaveFailure, .touchIDUnavailable) }
+        XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? EnclaveFailure, .touchIDUnavailable(.notReachable)) }
         try lock.recover(vault, code: code)
         XCTAssertEqual(try lock.policy(vault), .touchIDOnly)
     }
