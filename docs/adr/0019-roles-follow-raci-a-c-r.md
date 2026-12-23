@@ -59,5 +59,5 @@ README 의 전문가 표도 명부(`skills/expert/SKILL.md`)와 따로 관리돼
 ## 결과
 
 - README 에 역할 표(A · C · R)를 두고 전문가 표를 명부 링크로 대체한다
-- README 「글」 절에 단계별 주체를 적는다
+- README 「글」 절에 단계별 주체 표기. 2026-12-23 [ADR-0014](0014-readme-space-what-why-first.md) 10조로 대체, 단계별 주체의 원천은 `write` 스킬
 - 새 실무자는 `agents/<분야>-operator.md` 로 두고 「한다 · 하지 않는다」 표를 갖는다

@@ -34,6 +34,21 @@
 
 지시·절차 문서와 관측 보고가 완곡에 대해 반대로 보이는 것은 두 표준이 부딪히는 것이 아니다. 대상 문서가 다르다. 지시문에는 완곡이 들어갈 이유가 없다. 관측 결과에는 근거 강도를 표시할 이유가 있다.
 
+### 규칙별 근거 한눈에 보기
+
+근거 없는 규칙은 두지 않는다. 규칙을 고칠 때 무엇을 근거로 세웠는지 여기서 찾는다. 위 표는 판본과 확인일을, 이 표는 규칙 묶음마다의 출처를 갖는다.
+
+| 규칙 | 근거 |
+|------|------|
+| 문단 · 목록 · 제목 · 코드 설명 | Google Developer Documentation Style Guide, Microsoft Writing Style Guide, Nielsen Norman Group 읽기 행태 연구, WCAG 1.3.1, Miller's Law |
+| 번역투 판정 | 번역투 8유형, Toury 1995(interference), Baker 1993(normalisation), Toral 2019(post-editese). 문헌 대응은 [scholarship.md](scholarship.md) |
+| AI 티 분류 골격 (A~J) | `epoko77-ai/im-not-ai` 차용. K 는 자체 확장 |
+| 정량 지표 14개 | 번역학 3분류로 인코딩. [metrics-spec.md](../metrics/metrics-spec.md) |
+| 에이전트가 읽는 문서 | `mattpocock/skills` 의 `writing-for-agents` 차용 |
+| 쓰기 과정 단계 | 국어과 교육과정 쓰기 과정(계획 · 초고 · 퇴고). 기계 대조는 산문 린터(Vale · textlint) 계보 |
+| 문서의 목적과 범위 | Barbara Minto 「The Pyramid Principle」, Google Technical Writing Course |
+| 톤 · 구두점 · 분량 | 자체 작성 |
+
 ## 조사하고 채택하지 않은 것
 
 기각도 판정이다. 적지 않으면 같은 것을 다시 발견한다.

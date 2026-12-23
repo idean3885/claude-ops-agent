@@ -156,11 +156,12 @@ provider 파일에 인증 방식, API endpoint, request body 형식, 필드 보�
 8. 브랜치가 있었으면 정리, 없었으면 스킵. 상태 파일이 있으면 [여러 레포 가이드 「완료」](multi-repo.md#완료) 2 · 3번으로 정리한다.
 9. workflow.json의 `currentIssues` 맵에서 현재 브랜치 항목 제거 (`del currentIssues[branch]`)
 10. **Extensions 실행**: provider에 post-complete Extensions이 정의되어 있으면 실행
-11. **위임 정확도 기록**: 이 이슈를 위임 하나로 보고 결과 정확도와 호출 정확도를 한 줄로 쌓는다 ([README 「위임은 목표를 얼마나 맞혔는지로 측정합니다」](../../../README.md))
+11. **위임 정확도 기록**: 이 이슈를 위임 하나로 보고 결과 정확도와 호출 정확도를 한 줄로 쌓는다. 위임은 「끝냈다」가 아니라 목표를 얼마나 맞혔는지로 말한다
     - 결과: 목표 항목 수 · 교정 없이 끝난 수 · 사용자 지적으로 되돌린 수 · 빠뜨린 수
     - 호출: 불러야 했던 판정 자리 수(사용자가 지시한 문서 전문가 단계, 가이드가 정한 검증 단계)와 그중 스스로 부른 수. 사용자가 요청하거나 지적한 뒤 부른 것은 부른 수에 넣지 않는다
     - `python3 ~/.claude/ops-agent/current/scripts/delegation-log.py add --goal "<이슈 제목>" --items <N> --done <N> --reverted <N> --missed <N> --calls-expected <N> --calls-made <N> --note "<원인 한 줄>"`
     - 기록하지 않고 완료 보고를 내지 않는다. 기록이 없으면 판정 주기에 쓸 표본이 비어, 장치를 고칠지 폐기할지 정할 근거가 사라진다
+    - 같은 원인(되돌림 · 누락)이 반복되면 그 원인을 막는 장치를 하나 둔다. 시범으로 등록하고 판정일(기본 1주)에 두 정확도로 유지 · 수정 · 폐기를 정한다. 통계는 `delegation-log.py report --days 30` 으로 본다
 
 ## Provider 연동 상세
 
