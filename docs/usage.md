@@ -19,7 +19,7 @@ claude plugin install ops-agent@ops-agent
 2. 세션 시작 메시지에 provider 와 git identity 가 표시되는지 확인
 3. "이슈 만들어줘" 라고 하면 `Skill(ops-agent:flow)` 호출이 표시되는지 확인
 
-규칙을 고쳤을 때는 버전을 올려야 반영됩니다. 설치는 버전 단위 스냅샷으로 캐시되므로 파일만 고치면 받는 쪽에 전달되지 않습니다.
+고친 규칙은 새 버전을 받아야 반영됩니다. 설치는 버전 단위 스냅샷으로 캐시되고, 새 버전은 PR 이 머지된 직후 워크플로가 릴리즈합니다.
 
 ```bash
 claude plugin marketplace update ops-agent
@@ -146,7 +146,7 @@ flowchart LR
 | 스크립트 | 용도 | 문서 |
 |----------|------|------|
 | `scripts/worktree-create.sh` | 같은 레포의 여러 PR 을 병렬로 볼 때 워크트리 분기 | [worktree.md](worktree.md) |
-| `scripts/bump-version.sh` | 버전 4곳 동시 갱신 | [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| `scripts/bump-version.sh` | 변경 항목을 Unreleased 에 적립 (`add`). 버전 갱신(`release`)은 머지 직후 워크플로가 실행 | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | `scripts/post-merge-sync.sh` | 머지 후 로컬 캐시 동기 | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | `scripts/action-gate-allow.sh` | 되돌리기 어려운 행위의 세션 허용 토글 | [action-gate.md](action-gate.md) |
 | `scripts/pre-merge-check.sh` | 머지 전 버전·CHANGELOG 대조 (검출 시 종료 코드 1) | [action-gate.md](action-gate.md) |
