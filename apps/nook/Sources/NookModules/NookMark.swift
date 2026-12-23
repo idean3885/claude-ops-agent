@@ -48,6 +48,17 @@ public enum NookMark {
         CGPath(ellipseIn: CGRect(x: 0.24, y: 0.48, width: 0.12, height: 0.12), transform: nil)
     }
 
+    /// Monitor: 오르내리는 값의 선과 지금 값의 점(채움).
+    public static func pulse() -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: [(0.06, 0.44), (0.24, 0.44), (0.38, 0.82), (0.56, 0.16), (0.68, 0.44), (0.78, 0.44)].map { CGPoint(x: $0.0, y: $0.1) })
+        return path
+    }
+
+    public static func pulseDot() -> CGPath {
+        CGPath(ellipseIn: CGRect(x: 0.8, y: 0.35, width: 0.18, height: 0.18), transform: nil)
+    }
+
     private static func arch(centerX: CGFloat, bottom: CGFloat, halfWidth: CGFloat, shoulder: CGFloat) -> CGPath {
         let path = CGMutablePath()
         path.move(to: CGPoint(x: centerX - halfWidth, y: bottom))

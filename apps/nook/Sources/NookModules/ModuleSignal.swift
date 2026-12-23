@@ -27,6 +27,8 @@ public enum ModuleSignal: String, CaseIterable {
     /// 화면 캡처를 시작했다 · 끝냈다. 그동안 팝오버를 닫지 않는다(CaptureWatch).
     case captureBegan = "capture-began"
     case captureEnded = "capture-ended"
+    /// 잰 점유율(MetricSample). Monitor 만 보낸다 (#1562).
+    case metrics
 
     public func name(_ module: Module) -> Notification.Name { Notification.Name("\(module.bundleID).\(rawValue)") }
 

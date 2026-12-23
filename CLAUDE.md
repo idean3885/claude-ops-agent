@@ -322,7 +322,7 @@ main ────────────────●─────
   ```bash
   python3 scripts/selftest-cluster-scope-check.py
   ```
-- [ ] **`apps/nook/` 를 고쳤으면 바뀐 점을 쌓고(`bash apps/nook/scripts/bump.sh add <patch|minor|major> <nook|secrets|capture> <feat|fix> <이슈번호> "한 줄"`) 자체 점검을 실행한다.** 앱 버전은 PR 에서 올리지 않는다. 머지 직후 릴리즈 워크플로가 한 번 올린다. 앱은 릴리즈에서 한 번만 빌드하고 PR 에서는 빌드하지 않는다. 공개한 앱은 바꿀 수 없으므로 Nook 변경은 PR 하나에 모으고, 릴리즈를 설치해 확인한 뒤 결함은 새 버전으로 고친다. 절차는 [「릴리즈와 확인」](apps/nook/docs/development.md#릴리즈와-확인)이다 (ADR-0057 개정, #1560). 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
+- [ ] **`apps/nook/` 를 고쳤으면 바뀐 점을 쌓고(`bash apps/nook/scripts/bump.sh add <patch|minor|major> <nook|secrets|capture|monitor> <feat|fix> <이슈번호> "한 줄"`) 자체 점검을 실행한다.** 앱 버전은 PR 에서 올리지 않는다. 머지 직후 릴리즈 워크플로가 한 번 올린다. 앱은 릴리즈에서 한 번만 빌드하고 PR 에서는 빌드하지 않는다. 공개한 앱은 바꿀 수 없으므로 Nook 변경은 PR 하나에 모으고, 릴리즈를 설치해 확인한 뒤 결함은 새 버전으로 고친다. 절차는 [「릴리즈와 확인」](apps/nook/docs/development.md#릴리즈와-확인)이다 (ADR-0057 개정, #1560). 서명이 하드닝 런타임을 잃거나 값이 로그 · 클립보드로 새도 앱은 그대로 동작해 신호가 없다.
   ```bash
   bash scripts/selftest-nook.sh
   ```

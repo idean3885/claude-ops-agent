@@ -18,6 +18,29 @@ public enum AppIconStyle {
     public static let lineWidth: CGFloat = 0.085
 }
 
+/// 한 색 아이콘 토큰 (#1562). 탭의 앱 기호와 메뉴 막대의 항목 아이콘(CPU · 메모리)이 같은 값 · 같은 그리기를 쓴다.
+/// 색은 정하지 않는다. 템플릿이라 macOS 가 밝기에 맞춰 입힌다.
+public enum MonoGlyphStyle {
+    /// 작은 크기에서도 선이 끊겨 보이지 않게 앱 아이콘보다 굵게 그린다. 그림 한 변에 대한 비율이다.
+    public static let lineWidth: CGFloat = AppIconStyle.lineWidth * 1.4
+
+    /// 그림을 가운데 · 같은 크기로 맞춰 rect 안에 그린다. 색은 context 의 것을 쓴다.
+    public static func draw(_ glyph: AppGlyph, in rect: CGRect, _ context: CGContext) {
+        let glyph = glyph.centered()
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.minY)
+        context.scaleBy(x: rect.width, y: rect.height)
+        context.setLineWidth(lineWidth)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        context.addPath(glyph.line)
+        context.strokePath()
+        context.addPath(glyph.dot)
+        context.fillPath()
+        context.restoreGState()
+    }
+}
+
 /// 앱마다 다른 그림: 선(stroke)과 점(fill). 좌표는 한 변이 1 인 정사각형이다.
 public struct AppGlyph {
     public let line: CGPath
@@ -27,6 +50,7 @@ public struct AppGlyph {
         switch module.id {
         case Module.secrets.id: return AppGlyph(line: NookMark.key(), dot: NookMark.keyDot())
         case Module.capture.id: return AppGlyph(line: NookMark.captureCorners(), dot: NookMark.captureDot())
+        case Module.monitor.id: return AppGlyph(line: NookMark.pulse(), dot: NookMark.pulseDot())
         default: return nil
         }
     }

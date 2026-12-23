@@ -60,6 +60,28 @@ public enum AppIconSize {
     public static let row: CGFloat = 32
 }
 
+/// 메뉴 막대의 항목 표시 (#1562). 항목이 하나면 한 줄로 크게, 둘이면 두 줄로 작게 보인다. 어느 쪽이든 줄마다 자기 아이콘이 있다.
+public enum MenuBarLook {
+    /// Nook 아이콘의 한 변.
+    public static let mark: CGFloat = 18
+    /// 상태 항목 그림의 높이. 메뉴 막대(22pt 이상) 안에 들어간다.
+    public static let height: CGFloat = 20
+    /// Nook 아이콘과 항목 사이.
+    public static let gap: CGFloat = 5
+
+    public struct Row {
+        public let icon: CGFloat
+        public let font: NSFont
+        /// 아이콘과 값 사이.
+        public let gap: CGFloat
+    }
+
+    public static let single = Row(icon: 14, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), gap: 4)
+    public static let stacked = Row(icon: 9, font: .monospacedDigitSystemFont(ofSize: 9, weight: .medium), gap: 3)
+
+    public static func row(count: Int) -> Row { count > 1 ? stacked : single }
+}
+
 /// 화면에 머무는 시간(초).
 public enum Duration {
     /// 토스트 (#1512). 「항목 › 필드」 한 줄을 읽을 만큼이다.

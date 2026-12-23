@@ -3,8 +3,18 @@ import AppKit
 import XPC
 
 /// 설치된 모듈을 띄우고 일을 시키는 유일한 자리 (#1488). 여는 대상은 설치 자리의 앱으로 고정한다.
-/// 모듈은 Nook 번들 밖에 있고 LaunchServices 로 띄워야 macOS 권한이 셸이 아니라 모듈에 붙는다. 자식 프로세스로 띄우지 않는다.
+/// 모듈은 Nook 번들 밖에 있고 LaunchServices 로 띄워야 macOS 권한이 셸이 아니라 모듈에 붙는다.
 enum ModuleLauncher {
+    /// Monitor. 보일 값이 있는 동안만 떠 있다 (#1562).
+    static let monitor = OnDemandApp { arguments, failed in launch(.monitor, arguments: arguments, onFailure: failed) }
+
+    /// Monitor 의 상태 신호를 받았다. 신호는 아무 프로세스나 보낼 수 있고 셸은 이 번호의 프로세스를 끝낸다.
+    /// macOS 가 Monitor 로 아는 번호만 받는다.
+    static func monitorReported(_ info: [String: String]) {
+        guard let pid = MonitorArguments.sender(info), instances(.monitor).contains(where: { $0.processIdentifier == pid }) else { return }
+        monitor.started(pid)
+    }
+
     /// 셸이 시작할 때 미리 띄워 둔다. 아무것도 시작하지 않고 기다린다. launchd 가 띄우는 모듈은 부르지 않는다.
     /// 설치 명령이 먼저 띄워 둔 모듈을 또 열면 「다시 열기」로 받아 캡처를 시작한다. 떠 있으면 두고 간다.
     static func standby(_ module: Module) {
@@ -49,7 +59,7 @@ enum ModuleLauncher {
         return plist["CFBundleShortVersionString"] as? String
     }
 
-    static func isRunning(_ module: Module) -> Bool { !instances(module).isEmpty }
+    static func isRunning(_ module: Module) -> Bool { module.onDemand ? monitor.isRunning : !instances(module).isEmpty }
 
     private static func isReady(_ module: Module) -> Bool { instances(module).contains { $0.isFinishedLaunching } }
 
@@ -68,6 +78,8 @@ enum ModuleLauncher {
         // 앞으로 가져오지 않는다. 가져오면 화면을 멈추기 전에 열려 있던 메뉴가 닫힌다.
         configuration.activates = false
         configuration.arguments = arguments
+        // 끝나는 중인 앞의 것을 다시 쓰면 새 인자가 전해지지 않는다. 둘이 함께 뜨는 것은 OnDemandApp 이 막는다.
+        configuration.createsNewApplicationInstance = module.onDemand
         NSWorkspace.shared.openApplication(at: NookPaths.app(module), configuration: configuration) { _, error in
             guard let error else { return ShellLog.result("module-launch", module, code: "ok") }
             ShellLog.result("module-launch", module, code: ShellLog.Code(error: error))

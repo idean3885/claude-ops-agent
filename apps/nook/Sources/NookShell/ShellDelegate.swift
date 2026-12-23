@@ -28,6 +28,11 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     private var signals: [AnyObject] = []
     private var modelChanges: AnyCancellable?
     private static let lastTabKey = "lastTab"
+    /// 메뉴 막대에 보일 항목 (#1562).
+    private static let metricsKey = "menuBarMetrics"
+    private static let intervalKey = "menuBarMetricsInterval"
+    /// 마지막으로 받은 값. 화면(model.sample)에는 Monitor 화면을 보는 동안만 넘긴다.
+    private var sample: MetricSample?
     /// 바뀐 점을 확인한 마지막 버전 (#1552).
     private static let notesSeenKey = "notesSeen"
     /// 이 키가 있으면 바뀐 점 기록이 생기기 전 버전을 쓴 맥이다. 0.28.0 부터 켤 때마다 새 버전을 확인하며 적는다.
@@ -39,7 +44,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         observeModules()
         refreshInstalled()
         for module in model.installed {
-            if !module.launchedByAgent { ModuleLauncher.standby(module) }
+            if !module.launchedByAgent, !module.onDemand { ModuleLauncher.standby(module) }
             ModuleSignal.report.post(module)
         }
         // 업데이트로 다시 시작했거나 아직 보지 않은 바뀐 점이 있으면 홈을 연다. 아이콘이 상단 바에 자리를 잡은 뒤에 띄운다.
@@ -71,15 +76,61 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
 
     private func configureStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = StatusIcon.make()
         item.button?.target = self
         item.button?.action = #selector(iconClicked)
         statusItem = item
+        model.metrics = MetricSelection(saved: UserDefaults.standard.stringArray(forKey: Self.metricsKey))
+        model.interval = MetricInterval(saved: UserDefaults.standard.integer(forKey: Self.intervalKey))
+        ModuleLauncher.monitor.onEnd = { [weak self] in
+            self?.model.statuses[Module.monitor.id] = nil
+            self?.setSample(nil)
+        }
+        showStatusItem()
         // 동작은 뗄 때 불린다. 모듈 팝오버는 누를 때 닫히므로 누른 순간을 적어 둔다.
         iconPressMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             if let self, let window = self.statusItem?.button?.window, event.window === window { self.iconPressedAt = event.timestamp }
             return event
         }
+    }
+
+    /// 표식 오른쪽에 켠 항목의 값을 보인다 (#1562). Monitor 가 없거나 끝나면 표식만 남는다.
+    private func showStatusItem() {
+        let image = StatusIcon.make(sample, showing: model.metrics.ordered)
+        statusItem?.button?.image = image
+        statusItem?.button?.setAccessibilityLabel(image.accessibilityDescription)
+    }
+
+    private func toggleMetric(_ metric: Metric) {
+        model.metrics.toggle(metric)
+        UserDefaults.standard.set(model.metrics.saved, forKey: Self.metricsKey)
+        showStatusItem()
+        keepMonitor()
+    }
+
+    private func setInterval(_ interval: MetricInterval) {
+        guard interval != model.interval else { return }
+        model.interval = interval
+        UserDefaults.standard.set(interval.rawValue, forKey: Self.intervalKey)
+        keepMonitor()
+    }
+
+    /// 보일 값이 있는 동안만 Monitor 를 띄운다 (#1562). 시작 · 항목과 주기 바꾸기 · 팝오버 열고 닫기 · 설치 뒤에 부른다.
+    /// 스스로 끝난 Monitor 도 다음에 부를 때 다시 뜬다. 설치 · 제거하는 중에는 띄우지 않는다.
+    private func keepMonitor() {
+        let needed = model.installed.contains(.monitor) && model.job == nil && model.metrics.needsMeasuring(pageOpen: monitorPageOpen)
+        let arguments = MonitorArguments(interval: model.interval, shell: ProcessInfo.processInfo.processIdentifier)
+        ModuleLauncher.monitor.keep(needed ? arguments.list : nil)
+    }
+
+    private var monitorPageOpen: Bool { toggle.owner == .shell && model.tab == .module(.monitor) }
+
+    private func setSample(_ sample: MetricSample?) {
+        func texts() -> [String?] { model.metrics.ordered.map { self.sample?.text($0) } }
+        let before = texts()
+        self.sample = sample
+        // 닫힌 팝오버도 값이 바뀌면 화면 전체를 다시 계산해, 메뉴 막대를 그리는 것만큼 CPU 를 쓴다(실측, docs/design/monitor.md).
+        if monitorPageOpen { model.sample = sample }
+        if texts() != before { showStatusItem() }
     }
 
     @objc private func iconClicked() {
@@ -133,6 +184,8 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             recordHotKey: { [weak self] in self?.beginRecording($0) },
             cancelRecording: { [weak self] in self?.endRecording() },
             resetHotKey: { [weak self] in self?.resetHotKey($0) },
+            toggleMetric: { [weak self] in self?.toggleMetric($0) },
+            setInterval: { [weak self] in self?.setInterval($0) },
             confirmNotes: { [weak self] in self?.confirmNotes() },
             openChangelog: { NSWorkspace.shared.open(ReleaseNotes.changelogURL) }
         )
@@ -162,6 +215,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             return
         }
         model.tab = tab
+        model.sample = sample
         model.confirming = nil
         updates.check()
         switch tab {
@@ -169,6 +223,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         case .module(let module): ModuleSignal.report.post(module)
         }
         showPanel(below: anchor)
+        keepMonitor()
     }
 
     private func showPanel(below anchor: NSRect) {
@@ -196,6 +251,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             outsideClickMonitor = nil
         }
         toggle.closed(.shell, at: ProcessInfo.processInfo.systemUptime)
+        keepMonitor()
     }
 
     /// 지금 떠 있는 팝오버를 닫는다. 셸의 것이면 직접, 모듈의 것이면 신호로.
@@ -247,12 +303,14 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
 
     /// 설치 자리를 새로 읽고 탭 · 단축키를 맞춘다.
     private func refreshInstalled() {
+        defer { keepMonitor() }
         let installed = InstalledModules().all
         guard installed != model.installed else { return }
         model.installed = installed
         if case .module(let module) = model.tab, !installed.contains(module) { model.tab = .home }
         let ids = Set(installed.map(\.id))
         model.statuses = model.statuses.filter { ids.contains($0.key) }
+        if !installed.contains(.monitor) { setSample(nil) }
         hotKeys = hotKeys.filter { ids.contains($0.key) }
         for module in installed where hotKeys[module.id] == nil && model.recording != module {
             registerHotKey(module)
@@ -261,7 +319,8 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotKey(_ module: Module) {
-        let (hotKey, status) = makeHotKey(hotKeySettings.hotKey(for: module), for: module)
+        guard let key = hotKeySettings.hotKey(for: module) else { return }
+        let (hotKey, status) = makeHotKey(key, for: module)
         ShellLog.result("hotkey-register", module, code: ShellLog.Code(status: status))
         hotKeys[module.id] = hotKey
     }
@@ -274,7 +333,9 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showHotKeys() {
-        model.hotKeyLabels = Dictionary(uniqueKeysWithValues: Module.all.map { ($0.id, hotKeySettings.hotKey(for: $0).label) })
+        model.hotKeyLabels = Dictionary(uniqueKeysWithValues: Module.all.compactMap { module in
+            hotKeySettings.hotKey(for: module).map { (module.id, $0.label) }
+        })
         model.customHotKeys = Set(Module.all.filter(hotKeySettings.isCustom).map(\.id))
     }
 
@@ -352,7 +413,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     /// 다른 앱이 써서 등록되지 않으면 지금 단축키를 그대로 두고 안내한다. 저장 때 기본값과 같은 키는 바꾼 것으로 남지 않는다(set).
     private func resetHotKey(_ module: Module) {
         endRecording()
-        apply(module.hotKey, to: module)
+        if let hotKey = module.hotKey { apply(hotKey, to: module) }
     }
 
     /// 모듈의 주 동작을 시작한다(단축키 · 시작 버튼). 단축키로 캡처하면 팝오버도 다른 화면처럼 그대로 두고 찍는다.
@@ -382,12 +443,19 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
 
     private func observeModules() {
         for module in Module.all {
-            signals.append(ModuleSignal.status.observe(module) { [weak self] in self?.received(ModuleStatus($0), from: module) })
+            signals.append(ModuleSignal.status.observe(module) { [weak self] in
+                if module.onDemand { ModuleLauncher.monitorReported($0) }
+                self?.received(ModuleStatus($0), from: module)
+            })
             signals.append(ModuleSignal.panelClosed.observe(module) { [weak self] _ in
                 self?.toggle.closed(.module(module), at: ProcessInfo.processInfo.systemUptime)
             })
             signals.append(ModuleSignal.selectTab.observe(module) { [weak self] in self?.moduleSelected(PanelTab($0), from: module) })
         }
+        signals.append(ModuleSignal.metrics.observe(.monitor) { [weak self] in
+            guard let self, self.model.installed.contains(.monitor) else { return }
+            self.setSample(MetricSample($0))
+        })
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appTerminated),
                                                           name: NSWorkspace.didTerminateApplicationNotification, object: nil)
     }

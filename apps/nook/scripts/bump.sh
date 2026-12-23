@@ -3,7 +3,7 @@
 # 로컬에서 설치해 쓰며 고치는 동안 VERSION 은 마지막 릴리즈 그대로다. 미리 올리면 같은 번호의 서로 다른 앱이 생기고,
 # 릴리즈한 뒤에도 번호가 같아 로컬 설치본에 업데이트가 안내되지 않는다.
 # 롤포워드: 롤백할 때도 이전 코드를 더 높은 번호로 다시 낸다. 번호를 내리지 않는다.
-#   bump.sh add <patch|minor|major> <nook|secrets|capture> <feat|fix> <이슈번호> "바뀐 점 한 줄"
+#   bump.sh add <patch|minor|major> <nook|secrets|capture|monitor> <feat|fix> <이슈번호> "바뀐 점 한 줄"
 #             제품 절(Nook 은 셸 · 공통) 아래 feat 는 기능 추가 및 개선, fix 는 버그 수정 절에 들어간다. 한 줄은 개조식으로 60자 안,
 #             한글 · 영문 · 숫자 · 공백 · , . / + - 만 쓴다(업데이트 뒤 말풍선에 그대로 보인다, #1552).
 #   bump.sh next      다음 버전을 출력한다. 쌓인 것이 없으면 빈 출력
@@ -18,13 +18,13 @@ import datetime, pathlib, re, sys, unicodedata
 KINDS = ["patch", "minor", "major"]
 # 제품 id → 절 이름. Nook 은 셸과 공통 부분이고, 그 뒤는 Nook 앱의 모듈 목록(Module.all)과 같은 id · 이름 · 순서다.
 # 모듈 목록과 어긋나면 ReleaseNotesTests 가 실패한다.
-PRODUCTS = {"nook": "Nook", "secrets": "Secrets", "capture": "Capture"}
+PRODUCTS = {"nook": "Nook", "secrets": "Secrets", "capture": "Capture", "monitor": "Monitor"}
 SECTIONS = {"feat": "#### 기능 추가 및 개선", "fix": "#### 버그 수정"}
 ISSUE_URL = "https://github.com/idean3885/claude-ops-agent/issues/"
 LIMIT = 60
-USAGE = 'bump.sh: add <patch|minor|major> <nook|secrets|capture> <feat|fix> <이슈번호> "바뀐 점 한 줄" · next · release'
+USAGE = 'bump.sh: add <patch|minor|major> <nook|secrets|capture|monitor> <feat|fix> <이슈번호> "바뀐 점 한 줄" · next · release'
 HEADER = "## Unreleased\n"
-ITEM = re.compile(r"- \[(patch|minor|major) (nook|secrets|capture) (feat|fix) (\d+)\] (.+)")
+ITEM = re.compile(r"- \[(patch|minor|major) (nook|secrets|capture|monitor) (feat|fix) (\d+)\] (.+)")
 ALLOWED = re.compile(r"[가-힣A-Za-z0-9 ,./+\-]+")
 args = sys.argv[1:]
 log, version = pathlib.Path("CHANGELOG.md"), pathlib.Path("VERSION")

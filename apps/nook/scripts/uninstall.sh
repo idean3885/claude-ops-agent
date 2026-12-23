@@ -99,7 +99,7 @@ rm -f "${AGENTS:?}/$PREVIOUS_BUNDLE_ID.plist.new"
 for NAME in "${WORK_FILES[@]}"; do rm -f "${SUPPORT:?}/$NAME"; done
 rm -rf "${SUPPORT:?}/update.lock" "${HOME:?}/Library/Logs/Nook" "${HOME:?}/Library/Caches/Nook"
 # 창 위치 · 마지막 탭 · 캡처 도구 설정. 비밀 값은 없다.
-for BUNDLE_ID in "$PREVIOUS_BUNDLE_ID" "$SHELL_BUNDLE_ID" "$PREVIOUS_BUNDLE_ID.capture"; do
+for BUNDLE_ID in "$PREVIOUS_BUNDLE_ID" "$SHELL_BUNDLE_ID" "$PREVIOUS_BUNDLE_ID.capture" "$PREVIOUS_BUNDLE_ID.monitor"; do
   "$DEFAULTS" delete "$BUNDLE_ID" >/dev/null 2>&1 || true
   rm -f "${HOME:?}/Library/Preferences/$BUNDLE_ID.plist"
 done

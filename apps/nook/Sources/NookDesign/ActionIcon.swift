@@ -25,4 +25,7 @@ public enum ActionIcon: String, CaseIterable {
     /// 화면 영역을 고정하거나 푼다 (#1552). 고정된 동안은 채운 핀이 보이고, 누르면 푼다.
     case pin = "pin"
     case unpin = "pin.fill"
+    /// 메뉴 막대에 보일 항목의 체크 (#1562). 켜면 채운 체크다.
+    case checked = "checkmark.square.fill"
+    case unchecked = "square"
 }

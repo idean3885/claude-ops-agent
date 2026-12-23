@@ -1,5 +1,11 @@
 # 변경 기록
 
+## Unreleased
+
+- [minor monitor feat 1562] 메뉴 막대의 Nook 아이콘 옆에 CPU, 메모리 점유율 표시
+- [minor monitor feat 1562] CPU, 메모리를 각각 켜고 끄는 토글 추가
+- [minor monitor feat 1562] 갱신 주기를 2초, 5초, 10초 중에 선택
+
 ## 0.35.0 (2026-12-22)
 
 ### Nook

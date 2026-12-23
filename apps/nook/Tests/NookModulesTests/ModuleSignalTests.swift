@@ -11,6 +11,7 @@ final class ModuleSignalTests: XCTestCase {
             "io.github.idean3885.nook.settings", "io.github.idean3885.nook.report", "io.github.idean3885.nook.quit",
             "io.github.idean3885.nook.status", "io.github.idean3885.nook.panel-closed", "io.github.idean3885.nook.select-tab",
             "io.github.idean3885.nook.capture-began", "io.github.idean3885.nook.capture-ended",
+            "io.github.idean3885.nook.metrics",
         ])
     }
 
