@@ -1,12 +1,24 @@
 # 변경 기록
 
-## Unreleased
+## 0.36.0 (2026-12-23)
 
-- [minor monitor feat 1562] 메뉴 막대의 Nook 아이콘 옆에 CPU, 메모리 점유율 표시
-- [minor monitor feat 1562] CPU, 메모리를 각각 켜고 끄는 토글 추가
-- [minor monitor feat 1562] 갱신 주기를 2초, 5초, 10초 중에 선택
-- [patch nook fix 1562] 업데이트를 마친 뒤에도 완료 문구가 계속 보이던 문제 수정
-- [patch nook feat 1562] 업데이트 확인을 새로고침 아이콘으로 바꾸고 업데이트 버튼을 파란색으로 강조
+### Nook
+
+#### 기능 추가 및 개선
+
+- 업데이트 확인을 새로고침 아이콘으로 바꾸고 업데이트 버튼을 파란색으로 강조 ([#1562](https://github.com/idean3885/claude-ops-agent/issues/1562))
+
+#### 버그 수정
+
+- 업데이트를 마친 뒤에도 완료 문구가 계속 보이던 문제 수정 ([#1562](https://github.com/idean3885/claude-ops-agent/issues/1562))
+
+### Monitor
+
+#### 기능 추가 및 개선
+
+- 메뉴 막대의 Nook 아이콘 옆에 CPU, 메모리 점유율 표시 ([#1562](https://github.com/idean3885/claude-ops-agent/issues/1562))
+- CPU, 메모리를 각각 켜고 끄는 토글 추가 ([#1562](https://github.com/idean3885/claude-ops-agent/issues/1562))
+- 갱신 주기를 2초, 5초, 10초 중에 선택 ([#1562](https://github.com/idean3885/claude-ops-agent/issues/1562))
 
 ## 0.35.0 (2026-12-22)
 
