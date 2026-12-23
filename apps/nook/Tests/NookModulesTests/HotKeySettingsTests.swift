@@ -13,6 +13,7 @@ final class HotKeySettingsTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    private let captureKey = HotKey(keyCode: 0x7A, key: "fn F1")
     private let commandShift4 = HotKey(keyCode: 0x15, shift: true, command: true, key: "4")
 
     // 상황: 처음 설치했거나 설정 파일이 깨졌다.
@@ -74,7 +75,7 @@ final class HotKeySettingsTests: XCTestCase {
         let settings = HotKeySettings()
         let sameAsSecrets = HotKey(keyCode: 0x25, control: true, option: true, command: true, key: "l")
         XCTAssertEqual(settings.rejection(sameAsSecrets, for: .capture), .taken(by: .secrets))
-        XCTAssertNil(settings.rejection(Module.capture.hotKey, for: .capture), "자기 키는 겹침이 아니다")
+        XCTAssertNil(settings.rejection(captureKey, for: .capture), "자기 키는 겹침이 아니다")
     }
 
     func test_키_이름은_F_키에_fn_을_붙이고_글자는_대문자로_쓴다() {
@@ -90,8 +91,8 @@ final class HotKeySettingsTests: XCTestCase {
     func test_기본값으로_돌릴_때도_다른_모듈이_그_기본_키를_쓰면_거부한다() {
         var settings = HotKeySettings()
         settings.set(HotKey(keyCode: 0x15, shift: true, command: true, key: "4"), for: .capture)
-        settings.set(Module.capture.hotKey, for: .secrets)
-        XCTAssertEqual(settings.rejection(Module.capture.hotKey, for: .capture), .taken(by: .secrets))
-        XCTAssertNil(HotKeySettings().rejection(Module.capture.hotKey, for: .capture))
+        settings.set(captureKey, for: .secrets)
+        XCTAssertEqual(settings.rejection(captureKey, for: .capture), .taken(by: .secrets))
+        XCTAssertNil(HotKeySettings().rejection(captureKey, for: .capture))
     }
 }

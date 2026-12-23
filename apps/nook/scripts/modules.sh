@@ -95,6 +95,7 @@ load_module() {  # load_module <목록 파일> <id>
       M_EXECUTABLE="$(module_field "$1" "$i" executable)"
       M_APP_NAME="$(module_field "$1" "$i" appName)"
       M_BY_AGENT="$(module_field "$1" "$i" launchedByAgent)"
+      M_ON_DEMAND="$(module_field "$1" "$i" onDemand)"
       [[ "$M_BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ && "$M_EXECUTABLE" =~ ^[A-Za-z0-9]+$ && "$M_APP_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ]*\.app$ ]] || return 1
       M_ID="$id"
       M_APP="$SUPPORT/$M_APP_NAME"
@@ -196,6 +197,8 @@ PLIST
   plutil -lint "$M_AGENT_PLIST.new" >/dev/null && mv -f "$M_AGENT_PLIST.new" "$M_AGENT_PLIST"
 }
 launch_module() {
+  # 셸이 필요한 동안만 띄운다. 여기서 열면 셸이 모르는 프로세스가 된다 (#1562).
+  if [ "${M_ON_DEMAND:-}" = true ]; then return 0; fi
   if [ "$M_BY_AGENT" = true ]; then
     write_module_agent && register "$M_BUNDLE_ID" "$M_AGENT_PLIST" || return 1
   else
@@ -204,6 +207,8 @@ launch_module() {
   wait_running "$M_EXECUTABLE" 10
 }
 stop_module() {
+  # 화면 코드가 없어 앱 종료 요청을 받지 못한다. 저장할 것도 없어 바로 끝낸다.
+  if [ "${M_ON_DEMAND:-}" = true ] && running "$M_EXECUTABLE"; then "$PKILL" -U "$UID" -x "$M_EXECUTABLE" || true; fi
   quit_app "$M_BUNDLE_ID" "$M_EXECUTABLE" || true
   if [ "$M_BY_AGENT" = true ]; then unregister "$M_BUNDLE_ID" || return 1; fi
   wait_stopped "$M_EXECUTABLE" 5

@@ -30,7 +30,17 @@ final class ShellModel: ObservableObject {
     /// 업데이트 뒤 아직 확인하지 않은 바뀐 점. 있으면 홈 맨 위에 보인다 (#1552).
     @Published var notes: ReleaseNotes?
 
-    func hotKeyLabel(_ module: Module) -> String { hotKeyLabels[module.id] ?? module.hotKey.label }
+    /// 메뉴 막대에 보일 항목과 Monitor 화면에 보일 값 (#1562). 값은 그 화면을 보는 동안만 바뀐다.
+    @Published var metrics = MetricSelection()
+    @Published var sample: MetricSample?
+    @Published var interval = MetricInterval.standard
+
+    /// 떠 있지 않은 모듈의 상태 문구. 보일 항목을 모두 끄면 Monitor 는 일부러 끝나 있다.
+    func stoppedText(_ module: Module) -> String {
+        module == .monitor && metrics.shown.isEmpty ? "보일 항목이 없어 측정하지 않습니다" : "실행 중이 아닙니다"
+    }
+
+    func hotKeyLabel(_ module: Module) -> String { hotKeyLabels[module.id] ?? module.hotKey?.label ?? "" }
 }
 
 struct ModuleFailure: Equatable {
@@ -54,6 +64,9 @@ struct ShellActions {
     let recordHotKey: (Module) -> Void
     let cancelRecording: () -> Void
     let resetHotKey: (Module) -> Void
+    /// 메뉴 막대에 보일 항목 켜고 끄기 (#1562).
+    let toggleMetric: (Metric) -> Void
+    let setInterval: (MetricInterval) -> Void
     /// 바뀐 점 확인 · 전체 변경 기록 열기 (#1552).
     let confirmNotes: () -> Void
     let openChangelog: () -> Void
@@ -82,35 +95,72 @@ struct ShellPanelView: View {
     private func modulePage(_ module: Module) -> some View {
         AppHeader(icon: ModuleIcon.image(for: module), symbol: module.symbol, name: module.name, summary: module.summary)
         GlassCard {
-            StatusLine(module: module, status: model.statuses[module.id])
-            HStack(spacing: Space.group) {
-                if model.recording == module {
-                    Text("새 단축키를 누르세요")
-                        .textStyle(.note)
-                    Button("취소", action: actions.cancelRecording)
-                        .buttonKind(.secondary)
-                } else {
-                    Text("단축키 \(model.hotKeyLabel(module))")
-                        .textStyle(.note)
-                    Button("바꾸기") { actions.recordHotKey(module) }
-                        .buttonKind(.secondary)
-                        .help("누른 키 조합을 이 앱의 단축키로 씁니다. Esc 는 취소입니다")
-                    // 한 줄에 들어가도록 기본값으로 돌아가기는 아이콘이다 (#1552).
-                    if model.customHotKeys.contains(module.id) {
-                        IconButton(.restore, help: "기본 단축키 \(module.hotKey.label) 로 돌아갑니다") { actions.resetHotKey(module) }
-                    }
-                }
-                // 모든 앱이 같은 줄이다: 단축키 · 시작 버튼 · 설정 톱니바퀴 (#1552). 설정은 그 앱을 시작하지 않아도 열린다.
-                Spacer()
-                Button(module.openTitle) { actions.open(module) }
-                    .buttonKind(.primary)
-                IconButton(.settings, help: "\(module.name) 설정") { actions.settings(module) }
+            StatusLine(module: module, status: model.statuses[module.id], stopped: model.stoppedText(module))
+            if module == .monitor {
+                metricToggles
+                intervalPicker
             }
+            if let openTitle = module.openTitle { startLine(module, openTitle) }
             if let notice = model.hotKeyNotice, notice.module == module {
                 Text(notice.text)
                     .textStyle(.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// 메뉴 막대에 보일 항목 (#1562). 둘 다 끄면 Nook 아이콘만 남는다.
+    @ViewBuilder
+    private var metricToggles: some View {
+        Text("메뉴 막대에 보일 항목")
+            .textStyle(.note)
+        VStack(spacing: Space.hairline) {
+            ForEach(Metric.allCases) { metric in
+                MetricToggle(metric, value: model.sample?.text(metric), isOn: model.metrics.shown.contains(metric)) {
+                    actions.toggleMetric(metric)
+                }
+            }
+        }
+    }
+
+    private var intervalPicker: some View {
+        HStack(spacing: Space.group) {
+            Text("갱신 주기")
+                .textStyle(.note)
+            Spacer()
+            Picker("갱신 주기", selection: Binding(get: { model.interval }, set: actions.setInterval)) {
+                ForEach(MetricInterval.allCases) { Text($0.name).tag($0) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        }
+    }
+
+    /// 단축키 · 시작 버튼 · 설정. 주 동작이 있는 앱만 보인다.
+    private func startLine(_ module: Module, _ openTitle: String) -> some View {
+        HStack(spacing: Space.group) {
+            if model.recording == module {
+                Text("새 단축키를 누르세요")
+                    .textStyle(.note)
+                Button("취소", action: actions.cancelRecording)
+                    .buttonKind(.secondary)
+            } else {
+                Text("단축키 \(model.hotKeyLabel(module))")
+                    .textStyle(.note)
+                Button("바꾸기") { actions.recordHotKey(module) }
+                    .buttonKind(.secondary)
+                    .help("누른 키 조합을 이 앱의 단축키로 씁니다. Esc 는 취소입니다")
+                // 한 줄에 들어가도록 기본값으로 돌아가기는 아이콘이다 (#1552).
+                if model.customHotKeys.contains(module.id), let hotKey = module.hotKey {
+                    IconButton(.restore, help: "기본 단축키 \(hotKey.label) 로 돌아갑니다") { actions.resetHotKey(module) }
+                }
+            }
+            // 모든 앱이 같은 줄이다: 단축키 · 시작 버튼 · 설정 톱니바퀴 (#1552). 설정은 그 앱을 시작하지 않아도 열린다.
+            Spacer()
+            Button(openTitle) { actions.open(module) }
+                .buttonKind(.primary)
+            IconButton(.settings, help: "\(module.name) 설정") { actions.settings(module) }
         }
     }
 
@@ -141,11 +191,9 @@ struct ShellPanelView: View {
             }
             if let update = model.available {
                 Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
-                    .buttonKind(.secondary)
+                    .buttonKind(.callToAction)
             } else if model.updateProgress == nil {
-                Button("업데이트 확인", action: actions.checkUpdate)
-                    .buttonKind(.secondary)
-                    .help("새 버전이 나왔는지 지금 확인합니다")
+                IconButton(.refresh, help: "업데이트 확인", action: actions.checkUpdate)
             }
             Spacer()
             Button("종료", action: actions.quit)
@@ -170,7 +218,7 @@ private struct ModuleTitle: View {
                 Text(module.summary)
                     .textStyle(.note)
                 if showsPermission {
-                    Text("필요한 권한: \(module.permission)")
+                    Text("필요한 권한: \(module.permission ?? "없음")")
                         .textStyle(.fine)
                 }
             }
@@ -182,6 +230,8 @@ private struct ModuleTitle: View {
 private struct StatusLine: View {
     let module: Module
     let status: ModuleStatus?
+    /// 떠 있지 않을 때의 문구.
+    let stopped: String
 
     var body: some View {
         HStack(spacing: Space.row) {
@@ -192,7 +242,7 @@ private struct StatusLine: View {
     }
 
     private var text: String {
-        status?.text ?? (ModuleLauncher.isRunning(module) ? "상태를 확인하는 중" : "실행 중이 아닙니다")
+        status?.text ?? (ModuleLauncher.isRunning(module) ? "상태를 확인하는 중" : stopped)
     }
 
     private var light: StatusLight {
@@ -229,7 +279,7 @@ private struct ModuleRow: View {
         // 확인받는 동안에는 아래 줄의 「제거」 하나만 보인다.
         if isInstalled, !isWorking, model.confirming != module {
             HStack(spacing: Space.group) {
-                StatusLine(module: module, status: model.statuses[module.id])
+                StatusLine(module: module, status: model.statuses[module.id], stopped: model.stoppedText(module))
                 if let version { Text(version.text).textStyle(version.isMismatch ? .warning : .fine) }
                 Spacer()
                 control
@@ -260,8 +310,10 @@ private struct ModuleRow: View {
             }
             .fixedSize()
         } else if isInstalled {
-            Button(module.openTitle) { actions.open(module) }
-                .buttonKind(.secondary)
+            if let openTitle = module.openTitle {
+                Button(openTitle) { actions.open(module) }
+                    .buttonKind(.secondary)
+            }
             Button("제거") { model.confirming = module }
                 .buttonKind(.secondary)
                 .disabled(model.job != nil)

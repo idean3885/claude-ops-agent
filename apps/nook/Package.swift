@@ -10,6 +10,7 @@ let package = Package(
         // 모듈. 각자 별도 앱으로 설치한다. 목록은 NookModules/Module.swift 다.
         .executable(name: "NookSecrets", targets: ["NookSecrets"]),
         .executable(name: "NookCapture", targets: ["NookCapture"]),
+        .executable(name: "NookMonitor", targets: ["NookMonitor"]),
         // 에이전트용 명령줄 도구. Secrets 번들에 nook 으로 넣는다(build.sh).
         .executable(name: "NookCLI", targets: ["NookCLI"]),
         // 빌드 때 앱 아이콘과 모듈 목록 파일을 만드는 도구. 번들에 넣지 않는다.
@@ -30,11 +31,15 @@ let package = Package(
         // Capture 모듈
         .target(name: "NookCaptureKit", dependencies: ["NookDesign", "NookModules", "NookUI"]),
         .executableTarget(name: "NookCapture", dependencies: ["NookCaptureKit"]),
+        // Monitor 모듈
+        .target(name: "NookMonitorKit", dependencies: ["NookModules"]),
+        .executableTarget(name: "NookMonitor", dependencies: ["NookMonitorKit"]),
         // 빌드 도구
         .executableTarget(name: "NookAssets", dependencies: ["NookModules"]),
         .testTarget(name: "NookUITests", dependencies: ["NookUI"]),
         .testTarget(name: "NookModulesTests", dependencies: ["NookModules"]),
         .testTarget(name: "NookCaptureKitTests", dependencies: ["NookCaptureKit"]),
+        .testTarget(name: "NookMonitorKitTests", dependencies: ["NookMonitorKit"]),
         .testTarget(name: "NookCoreTests", dependencies: ["NookCore", "NookModules"]),
         .testTarget(name: "NookKeychainTests", dependencies: ["NookKeychain", "NookCore"]),
     ]

@@ -1,5 +1,6 @@
 import Combine
 import NookDesign
+import NookModules
 import SwiftUI
 
 /// 공용 부품 (#1474). 화면은 여기 부품과 Tokens.swift 의 이름으로 짠다.
@@ -56,7 +57,7 @@ public struct LabeledRow<Content: View>: View {
 /// 버튼의 쓰임.
 /// - primary: 화면의 주 동작. macOS 기본 버튼(강조 색)이고 Return 으로 누른다. 화면에 하나만 둔다.
 /// - secondary: 카드 줄 안의 보조 동작. 작은 크기로 둔다.
-/// 글자 버튼의 종류. 화면의 글자 버튼은 모두 이 셋 중 하나다(selftest 가 확인한다).
+/// 글자 버튼의 종류. 화면의 글자 버튼은 모두 이 넷 중 하나다(selftest 가 확인한다).
 public enum ButtonKind {
     /// 화면의 주 동작. macOS 기본 버튼이고 Return 으로 누른다. 화면에 하나만 둔다.
     case primary
@@ -64,6 +65,8 @@ public enum ButtonKind {
     case secondary
     /// 윈도우 아래 줄 · 안내 화면의 보통 크기 동작(종료 · 새 금고 만들기 등).
     case standard
+    /// 때가 됐을 때만 나타나 눌러 주기를 바라는 동작(업데이트, #1562). 작은 크기이고 Return 으로 누르지 않는다.
+    case callToAction
 }
 
 public extension View {
@@ -72,10 +75,18 @@ public extension View {
     @ViewBuilder
     func buttonKind(_ kind: ButtonKind) -> some View {
         switch kind {
-        case .primary: buttonStyle(.bordered).keyboardShortcut(.defaultAction).modifier(ButtonHover())
+        case .primary: modifier(CallToActionLook()).keyboardShortcut(.defaultAction).modifier(ButtonHover())
         case .secondary: buttonStyle(.bordered).controlSize(.small).modifier(ButtonHover())
         case .standard: buttonStyle(.bordered).modifier(ButtonHover())
+        case .callToAction: modifier(CallToActionLook()).controlSize(.small).modifier(ButtonHover())
         }
+    }
+}
+
+/// 클릭을 유도하는 버튼의 모양 (#1562). 주 버튼과 업데이트 버튼이 같이 써서 한 번에 바뀐다.
+private struct CallToActionLook: ViewModifier {
+    func body(content: Content) -> some View {
+        content.buttonStyle(.borderedProminent).tint(CallToAction.color)
     }
 }
 
@@ -184,6 +195,44 @@ public struct ToggleIcon: View {
         .help(help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// 메뉴 막대에 보일 항목 한 줄 (#1562): 체크 · 항목 아이콘 · 이름 · 지금 값. 줄 전체를 눌러 켜고 끈다.
+/// 켜짐 · 꺼짐은 체크 그림과 ToggleLook 색으로 보인다. 항목 아이콘은 메뉴 막대와 같은 그림이다.
+public struct MetricToggle: View {
+    let metric: Metric
+    let value: String?
+    let isOn: Bool
+    let action: () -> Void
+
+    /// value 는 지금 값이고, 아직 재지 않았으면 nil 이다.
+    public init(_ metric: Metric, value: String?, isOn: Bool, action: @escaping () -> Void) {
+        self.metric = metric
+        self.value = value
+        self.isOn = isOn
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) { line }
+            .buttonStyle(.plain)
+            .hoverHighlight()
+            .help(isOn ? "메뉴 막대에서 \(metric.name) 를 숨깁니다" : "메뉴 막대에 \(metric.name) 를 보입니다")
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private var line: some View {
+        HStack(spacing: Space.group) {
+            Image(systemName: (isOn ? ActionIcon.checked : .unchecked).rawValue)
+            Image(nsImage: MonoIcon.make(metric.glyph, name: metric.name))
+            Text(metric.name).textStyle(.emphasis)
+            Spacer()
+            Text(value ?? "-").textStyle(.code)
+        }
+        .foregroundStyle(isOn ? ToggleLook.on : ToggleLook.off)
+        .padding(Space.tight)
+        .contentShape(Rectangle())
     }
 }
 

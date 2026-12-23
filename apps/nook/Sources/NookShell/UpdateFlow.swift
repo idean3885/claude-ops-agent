@@ -194,7 +194,8 @@ final class UpdateFlow {
         if status.state == .succeeded {
             let version = "버전 \(status.version ?? AppUpdater.installedVersion ?? "-")"
             justUpdated = true
-            model.updateNotice = "업데이트를 마쳤습니다 · \(version)"
+            // 홈에는 적지 않는다. 버전 자리에 새 버전이 보이고, 문구를 두면 지울 때를 놓쳐 계속 남는다 (#1562).
+            model.updateNotice = nil
             notify(title: "Nook 업데이트를 마쳤습니다", body: version)
             ShellLog.result("update-result", code: "succeeded")
         } else {

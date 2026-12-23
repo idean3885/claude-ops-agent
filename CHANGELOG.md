@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Added
+* Nook Monitor 앱 추가. 메뉴 막대에 CPU · 메모리 점유율 표시 (#1562)
+
 ## [12.13.1] - 2026-12-23
 
 ### Changed

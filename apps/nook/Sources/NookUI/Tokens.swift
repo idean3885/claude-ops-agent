@@ -60,6 +60,28 @@ public enum AppIconSize {
     public static let row: CGFloat = 32
 }
 
+/// 메뉴 막대의 항목 표시 (#1562). 항목이 하나면 한 줄로 크게, 둘이면 두 줄로 작게 보인다. 어느 쪽이든 줄마다 자기 아이콘이 있다.
+public enum MenuBarLook {
+    /// Nook 아이콘의 한 변.
+    public static let mark: CGFloat = 18
+    /// 상태 항목 그림의 높이. 메뉴 막대(22pt 이상) 안에 들어간다.
+    public static let height: CGFloat = 20
+    /// Nook 아이콘과 항목 사이.
+    public static let gap: CGFloat = 5
+
+    public struct Row {
+        public let icon: CGFloat
+        public let font: NSFont
+        /// 아이콘과 값 사이.
+        public let gap: CGFloat
+    }
+
+    public static let single = Row(icon: 14, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), gap: 4)
+    public static let stacked = Row(icon: 9, font: .monospacedDigitSystemFont(ofSize: 9, weight: .medium), gap: 3)
+
+    public static func row(count: Int) -> Row { count > 1 ? stacked : single }
+}
+
 /// 화면에 머무는 시간(초).
 public enum Duration {
     /// 토스트 (#1512). 「항목 › 필드」 한 줄을 읽을 만큼이다.
@@ -95,6 +117,12 @@ public enum StatusLight: Equatable {
 public enum ToggleLook {
     public static let on = Color.primary
     public static let off = Color.secondary
+}
+
+/// 클릭 유도 (#1562). 눌러 주기를 바라는 버튼을 마우스를 올리기 전에도 눈에 띄게 한다. 호버 음영(Palette.hoverFill)과 따로다.
+/// 지금은 강조색(파랑) 하나다. 깜빡임 같은 효과를 더할 때도 여기와 CallToActionLook 만 고친다.
+public enum CallToAction {
+    public static let color = Color.accentColor
 }
 
 /// 흐리게 보이는 정도.

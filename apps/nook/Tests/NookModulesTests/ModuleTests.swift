@@ -3,8 +3,8 @@ import XCTest
 
 /// 사람이 손에 익힌 단축키와 이어받은 식별자는 바뀌어도 컴파일에 신호가 없다 (#1488).
 final class ModuleTests: XCTestCase {
-    func test_캡처는_fn_F1_Secrets_는_제어_옵션_명령_L_이다() {
-        let capture = Module.capture.hotKey, secrets = Module.secrets.hotKey
+    func test_캡처는_fn_F1_Secrets_는_제어_옵션_명령_L_이다() throws {
+        let capture = try XCTUnwrap(Module.capture.hotKey), secrets = try XCTUnwrap(Module.secrets.hotKey)
         XCTAssertEqual(capture.keyCode, 0x7A, "F1")
         XCTAssertEqual([capture.control, capture.option, capture.command], [false, false, false])
         XCTAssertEqual(secrets.keyCode, 0x25, "L")

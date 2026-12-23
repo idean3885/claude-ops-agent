@@ -313,6 +313,10 @@ rm -rf "$SUPPORT_DIR/update.lock" "$SUPPORT_DIR/update-request"
 grep -A6 'if updates.resume() || hasNotes {' "$SOURCES/NookShell/ShellDelegate.swift" | grep -q 'self.open(.home)' || UPDATE_FAILS="$UPDATE_FAILS 다시켜면홈"
 # 판정(UpdateWait)은 단위 테스트가 보고, 여기서는 켜져 있는 앱이 그 판정으로 기다림을 끝내는지 본다.
 grep -A1 'wait.isLost(progress' "$SOURCES/NookShell/UpdateFlow.swift" | grep -q 'stopWaiting()' || UPDATE_FAILS="$UPDATE_FAILS 기다림끝냄"
+# 마친 뒤의 문구를 홈에 두면 지울 때를 놓쳐 계속 남는다. 새 버전 번호로 보인다 (#1562).
+grep -q 'updateNotice = "업데이트를 마쳤습니다' "$SOURCES/NookShell/UpdateFlow.swift" && UPDATE_FAILS="$UPDATE_FAILS 마친문구남음"
+grep -A1 'action: actions.update)' "$SOURCES/NookShell/ShellPanelView.swift" | grep -q 'buttonKind(.callToAction)' || UPDATE_FAILS="$UPDATE_FAILS 업데이트버튼모양"
+grep -q 'IconButton(.refresh, help: "업데이트 확인", action: actions.checkUpdate)' "$SOURCES/NookShell/ShellPanelView.swift" || UPDATE_FAILS="$UPDATE_FAILS 확인아이콘"
 { [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"
@@ -400,6 +404,22 @@ else
   fail "앱 화면 톱니바퀴 → settings 신호 → 앱 설정 열기 연결이 빠졌다"
 fi
 
+# 13g. Monitor 가 잰 값은 metrics 신호로만 셸에 오고 셸이 메뉴 막대에 그린다 (docs/design/monitor.md, #1562).
+#     Monitor 가 AppKit 을 실으면 메모리가 세 배가 되고, 닫힌 팝오버에 값을 넘기면 CPU 를 더 쓴다. 둘 다 동작은 같아 다른 신호가 없다.
+#     한쪽이 빠지면 Nook 아이콘만 보이는데 빌드 · 단위 테스트에는 신호가 없다. 측정 코드가 셸에 들어오면 설치하지 않은 사람에게도 실행된다.
+MONITOR_SRC="$SOURCES/NookMonitorKit"
+MEASURE_OUTSIDE="$(code_lines 'host_statistics|mach_host_self' "$SOURCES" | grep -v "^$MONITOR_SRC/" || true)"
+MONITOR_UI="$(code_lines 'import[[:space:]]+(AppKit|SwiftUI|Cocoa|NookUI|NookDesign)' "$MONITOR_SRC" "$SOURCES/NookMonitor" "$SOURCES/NookModules" || true)"
+if grep -q 'ModuleSignal\.metrics\.post(\.monitor' "$MONITOR_SRC/MonitorApp.swift" \
+  && grep -q 'ModuleSignal\.metrics\.observe(\.monitor)' "$SHELL_SRC/ShellDelegate.swift" \
+  && grep -q 'StatusIcon\.make(sample, showing: model\.metrics\.ordered)' "$SHELL_SRC/ShellDelegate.swift" \
+  && grep -q 'if monitorPageOpen { model\.sample = sample }' "$SHELL_SRC/ShellDelegate.swift" \
+  && [ -z "$MEASURE_OUTSIDE$MONITOR_UI" ]; then
+  ok "Monitor 가 잰 점유율을 셸이 메뉴 막대에 그리고, 측정 코드는 Monitor 에만, 화면 코드는 Monitor 밖에만 있다"
+else
+  fail "Monitor 측정 → metrics 신호 → 메뉴 막대 연결이 빠졌거나 측정 코드가 밖에 있거나 화면 코드를 싣는다"; echo "$MEASURE_OUTSIDE$MONITOR_UI"
+fi
+
 # 13d. 금고가 열리면 10분 지난 삭제 예정 항목을 정리한다 (#1488). 앱이 잠금의 알림에 정리를 잇지 않으면 다시 열었을 때 지난 항목이 보인다.
 if awk '/lock\.onUnlock = / { on = NR } on && NR <= on + 2 && /purger\.tick\(\)/ { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/AppDelegate.swift"; then
   ok "금고가 열리면 지난 삭제 예정 항목을 정리한다"
@@ -475,13 +495,13 @@ HOTKEY_APPLY="$(func_body "$SHELL_MAIN" apply)"
 REJECT_AT="$(grep -n 'hotKeySettings\.rejection(' <<<"$HOTKEY_APPLY" | head -1 | cut -d: -f1)"
 MAKE_AT="$(grep -n 'makeHotKey(hotKey, for: module)' <<<"$HOTKEY_APPLY" | head -1 | cut -d: -f1)"
 { [ "$(grep -c . <<<"$HOTKEY_MADE")" = 1 ] && grep -q '/NookShell/.*GlobalHotKey(hotKey)' <<<"$HOTKEY_MADE" && [ -z "$HOTKEY_KEYS" ] \
-  && grep -q 'makeHotKey(hotKeySettings\.hotKey(for: module), for: module)' "$SHELL_MAIN" \
+  && grep -A1 'guard let key = hotKeySettings\.hotKey(for: module) else { return }' "$SHELL_MAIN" | grep -q 'makeHotKey(key, for: module)' \
   && [ -n "$REJECT_AT" ] && [ -n "$MAKE_AT" ] && [ "$REJECT_AT" -lt "$MAKE_AT" ] \
   && [ "$(grep -c 'makeHotKey(' "$SHELL_MAIN")" = 3 ]; } || HOTKEY_FAILS="$HOTKEY_FAILS 목록밖키"
 { [ "$(grep -c . <<<"$HOTKEY_CALLS")" = 1 ] && grep -q '/NookShell/.*start(module)' <<<"$HOTKEY_CALLS"; } || HOTKEY_FAILS="$HOTKEY_FAILS 눌렀을때"
 # 「기본값으로」도 판정을 거친다 (#1552): 판정 없이 저장하면 다른 모듈이 이미 쓰는 기본 키로 두 모듈이 같은 키가 된다.
 HOTKEY_RESET="$(func_body "$SHELL_MAIN" resetHotKey)"
-{ grep -q 'apply(module\.hotKey, to: module)' <<<"$HOTKEY_RESET" && ! grep -q '\.save(' <<<"$HOTKEY_RESET"; } || HOTKEY_FAILS="$HOTKEY_FAILS 기본값판정"
+{ grep -q 'if let hotKey = module\.hotKey { apply(hotKey, to: module) }' <<<"$HOTKEY_RESET" && ! grep -q '\.save(' <<<"$HOTKEY_RESET"; } || HOTKEY_FAILS="$HOTKEY_FAILS 기본값판정"
 grep -q 'deliver(\.open, to: module)' <<<"$HOTKEY_START" || HOTKEY_FAILS="$HOTKEY_FAILS 여는자리"
 grep -q 'ModuleLauncher\.deliver(signal, to: module' <<<"$HOTKEY_SEND" || HOTKEY_FAILS="$HOTKEY_FAILS open보내기"
 grep -q 'wake(service)' <<<"$HOTKEY_WAKE" || HOTKEY_FAILS="$HOTKEY_FAILS launchd가띄움"
@@ -666,8 +686,8 @@ fi
 
 # 23. 셸과 캡처는 금고 코드를 싣지 않고, 셸은 화면 녹화 · 손쉬운 사용 권한을 쓰지 않는다 (docs/design/nook.md, #1488).
 #     셸에 하나라도 들어오면 macOS 권한이 셸로 올라가거나 금고 목록이 Secrets 프로세스 밖으로 나온다. 공용 부품에 들어와도 셸 · 캡처에 실린다.
-VAULT_IMPORTS="$(code_lines 'import[[:space:]]+([a-z]+[[:space:]]+)?Nook(Core|Keychain)' "$SOURCES/NookShell" "$SOURCES/NookCapture" "$SOURCES/NookCaptureKit" "$SOURCES/NookUI" "$SOURCES/NookDesign" "$SOURCES/NookModules")"
-VAULT_DEPENDS="$(grep -E 'arget\(name: "(NookShell|NookCapture|NookCaptureKit|NookUI|NookDesign|NookModules)"' "$PKG/Package.swift" | grep -E '"Nook(Core|Keychain)"' || true)"
+VAULT_IMPORTS="$(code_lines 'import[[:space:]]+([a-z]+[[:space:]]+)?Nook(Core|Keychain)' "$SOURCES/NookShell" "$SOURCES/NookCapture" "$SOURCES/NookCaptureKit" "$SOURCES/NookMonitor" "$SOURCES/NookMonitorKit" "$SOURCES/NookUI" "$SOURCES/NookDesign" "$SOURCES/NookModules")"
+VAULT_DEPENDS="$(grep -E 'arget\(name: "(NookShell|NookCapture|NookCaptureKit|NookMonitor|NookMonitorKit|NookUI|NookDesign|NookModules)"' "$PKG/Package.swift" | grep -E '"Nook(Core|Keychain)"' || true)"
 SHELL_RIGHTS="$(code_lines 'ScreenCaptureKit|CG(Request|Preflight)|CGWindowList|CGDisplayCreateImage|AXIsProcessTrusted|AXUIElement|CGEvent|IOHID' "$SOURCES/NookShell" "$SOURCES/NookUI" "$SOURCES/NookDesign" "$SOURCES/NookModules")"
 if [ -f "$SHELL_MAIN" ] && [ -z "$VAULT_IMPORTS$VAULT_DEPENDS$SHELL_RIGHTS" ]; then
   ok "셸 · 캡처 · 공용 부품에 금고 코드가 없고, 셸에 화면 녹화 · 손쉬운 사용 API 가 없다"
@@ -731,7 +751,7 @@ done
 printf '#!/bin/bash\ncase "$*" in *--show-bin-path*) echo "%s" ;; esac\n' "$STUB_BIN" > "$FAKE_SWIFT/swift"; chmod +x "$FAKE_SWIFT/swift"
 stub_build() {  # stub_build <이름> → $LAB/<이름>/Nook.app
   local exe
-  for exe in NookShell NookSecrets NookCapture NookCLI; do
+  for exe in NookShell NookSecrets NookCapture NookMonitor NookCLI; do
     printf 'const char *build = "%s-%s"; int main(void) { return build[0] == 0; }\n' "$1" "$exe" | cc -x c -o "$STUB_BIN/$exe" - || return 1
   done
   PATH="$FAKE_SWIFT:$PATH" NOOK_SIGN_ID=- NOOK_DIST="$LAB/$1" NOOK_SCRATCH="$LAB/scratch" bash "$PKG/scripts/build.sh" >>"$LAB/build.log" 2>&1
@@ -785,6 +805,24 @@ else
   link_at() { [ "$(readlink "$H/.local/bin/nook")" = "$1" ]; }
   report() { if [ -z "$LAB_FAILS" ]; then ok "$1"; else fail "$1:$LAB_FAILS"; fi; LAB_FAILS=""; }
   LAB_FAILS=""
+
+  # 셸이 필요한 동안만 띄우는 모듈(Monitor, #1562). 설치 · 업데이트 명령이 띄우면 셸 번호를 몰라 바로 끝나고 설치가 실패로 보인다.
+  # 화면 코드가 없어 종료 요청을 받지 못하므로(hold) 제거할 때 기다리지 않고 바로 끝낸다.
+  new_home monitor
+  monitor_is() { same_app "Nook Monitor.app" NookMonitor "$1" monitor; }
+  expect 준비 install_nook v1
+  expect 설치 modules install monitor
+  expect 앱 monitor_is v1
+  expect 업데이트 install_nook v2
+  expect 업데이트:앱 monitor_is v2
+  refuse 설치명령이띄움 grep -q '^open .*Nook Monitor.app' "$STATE/log"
+  refuse 실행 running_app NookMonitor
+  : > "$STATE/run-NookMonitor"; : > "$STATE/hold-NookMonitor"; mv "$STATE/log" "$STATE/log.install"
+  expect 제거 modules remove monitor
+  expect 바로끝냄 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | cut -d' ' -f1 | tr '\n' ,)" = "pkill,"
+  refuse 남은프로세스 running_app NookMonitor
+  refuse 남은앱 test -e "$NS/Nook Monitor.app"
+  report "Monitor 는 설치 명령이 띄우지 않고, 제거하면 바로 끝나 남지 않는다"
 
   # 새 설치: 모듈 0개. 셸 · 모듈 작업 · 업데이트 작업만 등록하고 안내한다. 모듈 작업은 요청 파일만 보고 스스로 시작하지 않는다.
   new_home fresh

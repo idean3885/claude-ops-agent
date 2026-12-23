@@ -23,7 +23,7 @@ public struct HotKeySettings: Equatable, Codable {
         try AtomicFile.write(try encoder.encode(self), to: url)
     }
 
-    public func hotKey(for module: Module) -> HotKey { overrides[module.id] ?? module.hotKey }
+    public func hotKey(for module: Module) -> HotKey? { overrides[module.id] ?? module.hotKey }
 
     public func isCustom(_ module: Module) -> Bool { overrides[module.id] != nil }
 
@@ -53,7 +53,7 @@ public struct HotKeySettings: Equatable, Codable {
     public func rejection(_ hotKey: HotKey, for module: Module, among modules: [Module] = Module.all) -> Rejection? {
         let hasModifier = hotKey.control || hotKey.option || hotKey.command
         if !hasModifier && !HotKeyNames.isFunctionKey(hotKey.keyCode) { return .needsModifier }
-        if let other = modules.first(where: { $0 != module && self.hotKey(for: $0).sameKeys(as: hotKey) }) { return .taken(by: other) }
+        if let other = modules.first(where: { $0 != module && self.hotKey(for: $0)?.sameKeys(as: hotKey) == true }) { return .taken(by: other) }
         return nil
     }
 }

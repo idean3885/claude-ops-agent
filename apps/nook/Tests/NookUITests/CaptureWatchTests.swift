@@ -1,5 +1,6 @@
+import NookModules
 import XCTest
-@testable import NookModules
+@testable import NookUI
 
 /// 캡처하는 동안 팝오버를 닫지 않는 판단 (#1488).
 final class CaptureWatchTests: XCTestCase {
