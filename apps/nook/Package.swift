@@ -30,10 +30,10 @@ let package = Package(
         .executableTarget(name: "NookCLI", dependencies: ["NookCore"]),
         // Capture 모듈
         .target(name: "NookCaptureKit", dependencies: ["NookDesign", "NookModules", "NookUI"]),
-        .executableTarget(name: "NookCapture", dependencies: ["NookCaptureKit"]),
+        .executableTarget(name: "NookCapture", dependencies: ["NookCaptureKit", "NookModules"]),
         // Monitor 모듈
         .target(name: "NookMonitorKit", dependencies: ["NookModules"]),
-        .executableTarget(name: "NookMonitor", dependencies: ["NookMonitorKit"]),
+        .executableTarget(name: "NookMonitor", dependencies: ["NookMonitorKit", "NookModules"]),
         // 빌드 도구
         .executableTarget(name: "NookAssets", dependencies: ["NookModules"]),
         .testTarget(name: "NookUITests", dependencies: ["NookUI"]),

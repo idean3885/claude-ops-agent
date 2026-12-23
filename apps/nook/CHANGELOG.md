@@ -1,5 +1,12 @@
 # 변경 기록
 
+## Unreleased
+
+- [minor nook feat 1565] 한 번 확인으로 안의 앱까지 모두 지우는 Nook 삭제 추가
+- [minor secrets feat 1565] 삭제하면 금고도 지우고 백업도 지울지 질문
+- [patch nook fix 1565] 앱이 잘못됐을 때 내용을 두고 앱만 바꾸는 다시 설치 추가
+- [patch monitor fix 1565] 삭제해도 표시 항목과 갱신 주기 설정이 남던 문제 수정
+
 ## 0.37.0 (2026-12-23)
 
 ### Secrets

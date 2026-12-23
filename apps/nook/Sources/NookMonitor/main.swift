@@ -2,4 +2,6 @@
 import NookModules
 import NookMonitorKit
 
+ModuleRemoval.runIfRequested(.monitor)
+
 MonitorApp(MonitorArguments(CommandLine.arguments)).run()

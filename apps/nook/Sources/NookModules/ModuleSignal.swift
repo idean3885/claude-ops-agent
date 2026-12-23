@@ -97,7 +97,7 @@ public struct ModuleVersionLine: Equatable {
     /// Nook 과 다르거나, 버전을 알리지 않는 이전 앱이 떠 있다. 업데이트가 이 앱을 바꾸지 못한 것이다.
     public let isMismatch: Bool
 
-    public static let mismatchHelp = "Nook 과 버전이 다릅니다. 이 앱을 제거한 뒤 다시 설치하세요"
+    public static let mismatchHelp = "Nook 과 버전이 다릅니다. 「다시 설치」를 누르세요"
 
     /// status 는 모듈이 알린 상태(떠 있지 않으면 nil), installed 는 설치 자리의 버전, shell 은 Nook 의 버전이다.
     public static func of(status: ModuleStatus?, installed: String?, shell: String?) -> ModuleVersionLine? {

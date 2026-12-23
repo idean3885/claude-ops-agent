@@ -4,7 +4,7 @@
 
 ## 흐름
 
-보일 항목이 있으면 Nook 이 Monitor 를 실행합니다 → Monitor 가 정한 주기(기본 5초)마다 CPU · 메모리 점유율을 재서 숫자 둘만 Nook 에 보냅니다 → Nook 이 메뉴 막대의 자기 아이콘 오른쪽에 켠 항목을 표시합니다. 항목을 모두 끄고 Monitor 탭도 닫으면 Nook 이 Monitor 를 끝냅니다. Monitor 가 끝나거나 제거되면 Nook 아이콘만 남고, Nook 이 끝나면 Monitor 도 끝납니다(#1562).
+보일 항목이 있으면 Nook 이 Monitor 를 실행합니다 → Monitor 가 정한 주기(기본 5초)마다 CPU · 메모리 점유율을 재서 숫자 둘만 Nook 에 보냅니다 → Nook 이 메뉴 막대의 자기 아이콘 오른쪽에 켠 항목을 표시합니다. 항목을 모두 끄고 Monitor 탭도 닫으면 Nook 이 Monitor 를 끝냅니다. Monitor 가 끝나거나 삭제되면 Nook 아이콘만 남고, Nook 이 끝나면 Monitor 도 끝납니다(#1562).
 
 사람이 확인하는 것: Monitor 탭에서 CPU · 메모리를 켜고 끄면 메뉴 막대가 바로 바뀌고, 다시 시작해도 선택과 주기가 남습니다.
 

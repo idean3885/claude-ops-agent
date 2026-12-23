@@ -107,6 +107,16 @@ else
   fail "앱 로그 통로가 허용 목록과 다르다: func=$FUNCS init=$INITS Logger=$LOGGER_IN raw=$RAW_IN calls=$CALLS_OK/$CALLS_TOTAL 셸=$SHELL_LOG_OK($SHELL_INITS)"; echo "$EXTENSIONS$OUTSIDE"
 fi
 
+# 4c. 하위 앱은 모두 삭제 약속을 지킨다 (docs/removal-policy.md, #1565). 빠진 앱은 지워도 데이터가 남는다.
+REMOVAL_GAPS=""
+for code in "$MODULES_IN_APP"/*.nookmodule; do
+  exe="$(plutil -extract CFBundleExecutable raw -o - "$code/Contents/Info.plist" 2>/dev/null)"; id="$(basename "$code" .nookmodule)"
+  [ "$(plutil -extract NookRemovesData raw -o - "$code/Contents/Info.plist" 2>/dev/null)" = true ] || REMOVAL_GAPS="$REMOVAL_GAPS $id:번들표시"
+  grep -q "^ModuleRemoval.runIfRequested(\.$id" "$SOURCES/$exe/main.swift" 2>/dev/null || REMOVAL_GAPS="$REMOVAL_GAPS $id:main"
+  grep -qi "^| $id | " "$PKG/docs/removal-policy.md" 2>/dev/null || REMOVAL_GAPS="$REMOVAL_GAPS $id:정책서"
+done
+if [ -z "$REMOVAL_GAPS" ] && [ -f "$APP/Contents/Resources/uninstall.sh" ]; then ok "하위 앱이 모두 삭제 정책을 따름"; else fail "삭제 정책을 따르지 않는 앱:$REMOVAL_GAPS"; fi
+
 # 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
 #    입구는 허용 목록이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488) ·
 #    입력 흐름의 파일 키 붙여 넣기(placeForPaste, 2초 뒤 지움) · 등록 화면의 「붙여 넣기로 추가」(takeFileKeyText, 읽은 뒤 지움) (#1544).
@@ -734,16 +744,25 @@ case "$name" in
     app=""; reply=""
     while [ $# -gt 0 ]; do case "$1" in --stdout) reply="$2"; shift ;; --args) break ;; *.app) app="$1" ;; esac; shift; done
     if [ -n "$reply" ]; then echo "accessibility=true" > "$reply"; elif [ -n "$app" ]; then start "$app"; fi ;;
-  osascript) for run in "$state"/run-*; do if [ "$(cat "$run" 2>/dev/null)" = "$last" ] && [ ! -e "$state/hold-${run##*/run-}" ]; then rm -f "$run"; fi; done ;;
+  osascript)
+    case "$*" in *"display dialog"*) [ ! -e "$state/say-cancel" ]; exit ;; esac
+    for run in "$state"/run-*; do if [ "$(cat "$run" 2>/dev/null)" = "$last" ] && [ ! -e "$state/hold-${run##*/run-}" ]; then rm -f "$run"; fi; done ;;
   pgrep) [ -e "$state/run-$last" ] ;;
   pkill) [ -e "$state/hard-$last" ] || rm -f "$state/run-$last" ;;
   sw_vers) cat "$state/macos" 2>/dev/null || echo 14.5 ;;
+  # 키체인. 인증서마다 파일 하나다.
+  security)
+    name="$(printf '%s\n' "$@" | sed -n '/^-c$/{n;p;}')"
+    case "$1" in
+      find-certificate) [ -e "$state/cert-$name" ] ;;
+      delete-*) [ ! -e "$state/keep-cert" ] && rm -f "$state/cert-$name" ;;
+    esac ;;
   # 실제 tccutil 처럼 앱이 자리에 있을 때만 된다.
   tccutil) for app in "$HOME/Library/Application Support/Nook"/*.app "$HOME/Apps/Nook.app"; do [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" = "$last" ] && { echo "$last" >> "$state/revoked"; exit 0; }; done; exit 64 ;;
 esac
 FAKE
 chmod +x "$FAKE_BIN/fake"
-for command in launchctl open osascript pgrep pkill defaults tccutil sw_vers; do ln -s fake "$FAKE_BIN/$command"; done
+for command in launchctl open osascript pgrep pkill defaults tccutil security sw_vers; do ln -s fake "$FAKE_BIN/$command"; done
 # 개발 도구를 부르면 기록하고 실패한다. 설치 · 업데이트는 개발 도구 없이 끝나야 한다 (#1533).
 NO_DEV="$LAB/no-dev"; mkdir -p "$NO_DEV"
 for tool in git swift swiftc xcrun xcodebuild xcode-select clang cc make lipo python3; do
@@ -751,10 +770,24 @@ for tool in git swift swiftc xcrun xcodebuild xcode-select clang cc make lipo py
 done
 # 가짜 swift 는 빌드하지 않고 대역 실행 파일의 자리만 알려 준다. 모듈 목록 · 아이콘을 만드는 NookAssets 만 진짜다.
 printf '#!/bin/bash\ncase "$*" in *--show-bin-path*) echo "%s" ;; esac\n' "$STUB_BIN" > "$FAKE_SWIFT/swift"; chmod +x "$FAKE_SWIFT/swift"
+# 앱의 대역은 삭제 약속(--remove-data)만 흉내 낸다. 진짜 앱은 HOME 을 바꿔도 실제 금고를 지우므로 여기서 부르지 않는다.
+# 백업을 지울지의 답은 fake-state/delete-backup 이다. 진짜 앱이 지우는 것은 VaultRemovalTests 가 본다.
+cat > "$LAB/remove-data" <<'REMOVE'
+#!/bin/bash
+state="$HOME/fake-state"; ns="$HOME/Library/Application Support/Nook"
+echo "remove-data $1" >> "$state/log"
+[ ! -e "$state/refuse-$1" ] || exit 1
+if [ "$1" = NookSecrets ]; then
+  rm -f "$ns/vault.nook" "$ns/settings.json" "$ns/password-rules.json" "$ns/remaining-originals.json"
+  [ ! -e "$state/delete-backup" ] || rm -rf "$HOME/Documents/Nook 백업"
+fi
+exit 0
+REMOVE
+chmod +x "$LAB/remove-data"
 stub_build() {  # stub_build <이름> → $LAB/<이름>/Nook.app
   local exe
   for exe in NookShell NookSecrets NookCapture NookMonitor NookCLI; do
-    printf 'const char *build = "%s-%s"; int main(void) { return build[0] == 0; }\n' "$1" "$exe" | cc -x c -o "$STUB_BIN/$exe" - || return 1
+    printf '#include <string.h>\n#include <unistd.h>\nconst char *build = "%s-%s"; int main(int c, char **v) { if (c > 1 && !strcmp(v[1], "--remove-data")) return execl("%s", "remove-data", "%s", (char *)0); return build[0] == 0; }\n' "$1" "$exe" "$LAB/remove-data" "$exe" | cc -x c -o "$STUB_BIN/$exe" - || return 1
   done
   PATH="$FAKE_SWIFT:$PATH" NOOK_SIGN_ID=- NOOK_DIST="$LAB/$1" NOOK_SCRATCH="$LAB/scratch" bash "$PKG/scripts/build.sh" >>"$LAB/build.log" 2>&1
 }
@@ -803,6 +836,7 @@ else
   put_request() { printf '{"action":"%s","module":"%s","request":"2027-01-15T08:00:00Z"}' "$1" "$2" > "$NS/module-request"; }
   job_status() { [ "$(plist "$NS/module-status.json" "$1")" = "$2" ]; }
   put_vault() { mkdir -p "$NS" "$H/Documents/Nook 백업"; echo vault > "$NS/vault.nook"; echo settings > "$NS/settings.json"; echo backup > "$H/Documents/Nook 백업/vault.nook"; }
+  backup_only() { [ ! -e "$NS/vault.nook" ] && [ ! -e "$NS/settings.json" ] && [ "$(cat "$H/Documents/Nook 백업/vault.nook")" = backup ]; }
   vault_kept() { [ "$(cat "$NS/vault.nook" "$NS/settings.json" "$H/Documents/Nook 백업/vault.nook" | tr '\n' ,)" = vault,settings,backup, ]; }
   link_at() { [ "$(readlink "$H/.local/bin/nook")" = "$1" ]; }
   report() { if [ -z "$LAB_FAILS" ]; then ok "$1"; else fail "$1:$LAB_FAILS"; fi; LAB_FAILS=""; }
@@ -820,9 +854,13 @@ else
   refuse 설치명령이띄움 grep -q '^open .*Nook Monitor.app' "$STATE/log"
   refuse 실행 running_app NookMonitor
   : > "$STATE/run-NookMonitor"; : > "$STATE/hold-NookMonitor"; mv "$STATE/log" "$STATE/log.install"
+  printf '{"overrides":{"monitor":{"key":"M"},"capture":{"key":"C"}}}' > "$NS/hotkeys.json"
   expect 제거 modules remove monitor
-  expect 바로끝냄 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | cut -d' ' -f1 | tr '\n' ,)" = "pkill,"
+  expect 바로끝냄 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | grep -v 'display dialog' | cut -d' ' -f1 | tr '\n' ,)" = "pkill,"
   refuse 남은프로세스 running_app NookMonitor
+  # Nook 이 가진 Monitor 의 설정도 지운다. 다른 앱의 것은 둔다 (#1565).
+  for key in menuBarMetrics menuBarMetricsInterval; do expect "Nook의설정:$key" grep -qx "defaults delete io.github.idean3885.nook.shell $key" "$STATE/log"; done
+  expect Nook의단축키 test "$(plist "$NS/hotkeys.json" overrides.capture.key),$(plutil -extract overrides.monitor.key raw -o /dev/null "$NS/hotkeys.json" >/dev/null 2>&1 && echo 남음)" = "C,"
   refuse 남은앱 test -e "$NS/Nook Monitor.app"
   report "Monitor 는 설치 명령이 띄우지 않고, 제거하면 바로 끝나 남지 않는다"
 
@@ -854,6 +892,10 @@ else
   expect 서비스 grep -q '<key>io.github.idean3885.nook.agent</key>' "$LA/io.github.idean3885.nook.plist"
   expect 링크 link_at "$NS/Nook Secrets.app/Contents/Helpers/nook"
   expect 뒷정리 clean_after
+  # 「다시 설치」: 이미 설치된 앱에 낸 설치 요청은 앱만 바꾼다. 데이터 삭제를 부르면 금고가 사라진다 (#1565).
+  put_request install secrets; expect 다시설치 modules job; expect 다시설치:상태 job_status state succeeded
+  expect 다시설치:앱 secrets_is v1; expect 다시설치:실행 running_app NookSecrets; expect 다시설치:금고 vault_kept
+  refuse 다시설치:데이터삭제 grep -q '^remove-data' "$STATE/log"; refuse 다시설치:권한회수 test -e "$STATE/revoked"
   BEFORE="$(cat "$NS/module-status.json")"
   expect 요청없는작업 modules job
   expect 요청없으면상태그대로 test "$(cat "$NS/module-status.json")" = "$BEFORE"
@@ -871,7 +913,12 @@ else
   expect 금고보존 vault_kept
   report "설치 요청이 상태 파일로 끝나고, 업데이트는 설치된 모듈만 바꾸며 작업 등록을 내리지 않는다"
 
-  # 제거: 정상 종료를 먼저 요청하고, 금고 · 설정 · 백업은 남는다. 그 뒤 업데이트해도 되살아나지 않는다. 다시 설치하면 이어서 쓴다.
+  # 삭제 (#1565): 정상 종료를 먼저 요청하고, 데이터는 앱이 스스로 지운다. 그 뒤 업데이트해도 되살아나지 않는다.
+  # 앱이 데이터를 지우지 못하거나 이전 버전이라 지울 줄 모르면 앱을 남긴다.
+  : > "$STATE/refuse-NookSecrets"; put_request remove secrets
+  expect 못지움 code_is 1 modules job; expect 못지움:사유 job_status reason data-failed
+  expect 못지움:앱 secrets_is v2; expect 못지움:실행 running_app NookSecrets; expect 못지움:금고 vault_kept; rm "$STATE/refuse-NookSecrets"
+  : > "$STATE/say-cancel"; expect 취소 code_is 1 modules remove secrets; expect 취소:그대로 secrets_is v2; expect 취소:금고 vault_kept; rm "$STATE/say-cancel"
   mv "$STATE/log" "$STATE/log.update"; put_request remove secrets
   expect 작업 modules job
   expect 상태 job_status state succeeded
@@ -882,17 +929,16 @@ else
   expect 종료요청 grep -q '^osascript .*io.github.idean3885.nook$' "$STATE/log"
   refuse 강제종료 grep -q '^pkill' "$STATE/log"
   expect 다른모듈은그대로 capture_is v2
-  expect 금고보존 vault_kept
+  expect 데이터는앱이지움 grep -qx "remove-data NookSecrets" "$STATE/log"; expect 백업은답한대로 backup_only
   expect 업데이트 install_nook v1
   refuse 업데이트뒤되살아남 test -e "$NS/Nook Secrets.app"
   expect 업데이트:캡처 capture_is v1
   mv "$STATE/log" "$STATE/log.remove"; : > "$STATE/hold-NookCapture"
   expect 끝나지않는앱제거 modules remove capture
-  expect 기다린뒤강제 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | cut -d' ' -f1 | tr '\n' ,)" = "osascript,pkill,"
+  expect 기다린뒤강제 test "$(grep -E '^(osascript|pkill)' "$STATE/log" | grep -v 'display dialog' | cut -d' ' -f1 | tr '\n' ,)" = "osascript,pkill,"
   expect 없는모듈제거 modules remove capture
   expect 다시설치 modules install secrets
-  expect 다시설치:금고 vault_kept
-  report "제거는 정상 종료를 먼저 요청하고 금고를 남기며, 업데이트해도 되살아나지 않는다"
+  report "삭제는 정상 종료를 먼저 요청하고 데이터를 앱이 지우며, 지우지 못하면 앱을 남기고, 업데이트해도 되살아나지 않는다"
 
   # 셸 교체 실패 (#1525). 업데이트가 어디서 실패하든 쓰던 Nook 이 그대로 돌고 있어야 한다.
   shell_is() { cmp -s "$SHELL_AT/Contents/MacOS/NookShell" "$LAB/$1/Nook.app/Contents/MacOS/NookShell" && codesign --verify --deep --strict "$SHELL_AT" 2>/dev/null; }
@@ -1021,77 +1067,75 @@ else
   new_home vault-only; put_vault; expect 금고만 install_nook v1; expect 금고만:모듈없음 no_modules
   report "이전 버전에서 올라오면 Secrets 와 캡처를 이어서 설치하고, 실패 뒤 다시 실행해도 빠지지 않으며, 제거한 것은 되살리지 않는다"
 
-  # 지인의 흐름: 처음 설치 → 모듈 둘 → 지우기 → 다시 설치 → Secrets 를 설치하면 남은 금고를 그대로 쓴다.
+  # Nook 전체 삭제 (docs/removal-policy.md, #1565): 안의 앱 → Nook 순서로 지우고 남는 것이 없다.
   uninstall() { lab -- "$PKG/scripts/uninstall.sh" "$@"; }
-  traces() {  # 지운 뒤 남은 파일. 금고 · 설정 · 백업 · 인증서 표식과 시험 도구의 파일은 뺀다
-    find "$H" \( -type f -o -type l -o -name '*.app' \) ! -path "$STATE/*" ! -path "$H/Documents/*" | grep -vE '/Application Support/Nook/(vault\.nook|settings\.json|password-rules\.json|remaining-originals\.json|signing-key-acl-v2)$' || true
+  put_uninstall() { printf '{"action":"uninstall","request":"2027-01-15T08:00:00Z"}' > "$NS/module-request"; }
+  traces() {  # 지운 뒤 남은 것. 백업과 시험 도구의 파일은 뺀다
+    find "$H" \( -type f -o -type l -o -name '*.app' -o -path "$NS" \) ! -path "$STATE/*" ! -path "$H/Documents/*"
+    ls "$STATE" | grep -E '^(reg|run|cert)-'
   }
-  new_home friend; mkdir -p "$NS"; echo 'ops-agent local code signing' > "$NS/signing-key-acl-v2"
-  expect 처음설치 install_nook v1; expect 처음설치:모듈없음 no_modules
-  expect Secrets설치 modules install secrets; expect 캡처설치 modules install capture; put_vault
-  echo '{}' > "$NS/password-rules.json"; echo '{}' > "$NS/remaining-originals.json"
-  # 앱 · 작업이 쓰면서 남기는 것
-  for file in update-status.json update-notified module-status.json usage.log; do echo x > "$NS/$file"; done
-  mkdir -p "$H/Library/Logs/Nook" "$H/Library/Caches/Nook/dist" "$H/Library/Caches/Nook/build" "$H/Library/Preferences" "$LAB/nook-run"
-  echo x > "$H/Library/Logs/Nook/modules.log"; echo x > "$H/Library/Caches/Nook/build/x"; echo key > "$LAB/nook-run/0-key"
-  for id in nook nook.shell nook.capture; do echo x > "$H/Library/Preferences/io.github.idean3885.$id.plist"; done
-  expect 지우기 uninstall
-  expect 지우기:흔적없음 test -z "$(traces)"; [ -z "$(traces)" ] || traces | sed 's/^/  남음 /'
-  expect 지우기:등록없음 test -z "$(ls "$STATE" | grep '^reg-')"
-  expect 지우기:실행없음 test -z "$(ls "$STATE" | grep '^run-')"
-  refuse 지우기:꺼낸파일키 test -e "$LAB/nook-run"
-  expect 지우기:금고보존 vault_kept
-  for file in password-rules.json remaining-originals.json signing-key-acl-v2; do expect "지우기:$file" test -f "$NS/$file"; done
-  expect 지우기:금고자리안내 grep -qF "$NS (vault.nook settings.json" "$LAB/last.log"
-  expect 지우기:백업안내 grep -qF "$H/Documents/Nook 백업" "$LAB/last.log"
-  for id in nook nook.capture nook.shell; do expect "지우기:권한회수:$id" grep -qx "io.github.idean3885.$id" "$STATE/revoked"; done
-  expect 한번더지우기 uninstall; expect 한번더지우기:금고보존 vault_kept
-  expect 다시설치 install_nook v2
-  expect 다시설치:모듈없음 no_modules
-  expect 다시설치:안내 grep -q '설치된 앱 없음' "$LAB/last.log"
-  expect 다시설치:Secrets modules install secrets
-  expect 다시설치:앱 secrets_is v2; expect 다시설치:금고그대로 vault_kept
-  # 셸이 깨지거나 없어도, 이전 버전이어도 지운다. 이름이 같은 다른 앱과 남의 nook 명령은 두고 간다.
-  mv "$SHELL_AT" "$H/fake-state/shell-gone"; expect 셸없이지우기 uninstall; expect 셸없이지우기:흔적없음 test -z "$(traces)"
-  new_home friend-old; put_vault; old_nook "$SHELL_AT"; expect 이전버전지우기 uninstall
-  expect 이전버전지우기:흔적없음 test -z "$(traces)"; refuse 이전버전지우기:실행중 running_app Nook; expect 이전버전지우기:금고보존 vault_kept
+  clean() { [ -z "$(traces)" ] || { traces | sed 's/^/  남음 /'; return 1; }; }
+  full_home() {  # full_home <이름> → 앱 셋과 앱 · 작업이 쓰면서 남기는 것이 모두 있는 상태
+    local file id
+    new_home "$1"
+    expect "$1:설치" install_nook v1; put_vault
+    for id in secrets capture monitor; do expect "$1:$id" modules install "$id"; done
+    for file in password-rules.json remaining-originals.json update-status.json update-notified module-status.json hotkeys.json usage.log; do echo x > "$NS/$file"; done
+    echo 'ops-agent local code signing' > "$NS/signing-key-acl-v2"; : > "$STATE/cert-ops-agent local code signing"
+    mkdir -p "$H/Library/Logs/Nook" "$H/Library/Caches/Nook/dist" "$H/Library/Caches/Nook/build" "$H/Library/Preferences"
+    echo x > "$H/Library/Logs/Nook/modules.log"; echo x > "$H/Library/Caches/Nook/build/x"
+    for id in nook nook.shell nook.capture nook.monitor; do
+      echo x > "$H/Library/Preferences/io.github.idean3885.$id.plist"
+      mkdir -p "$H/Library/Caches/io.github.idean3885.$id"; echo x > "$H/Library/Caches/io.github.idean3885.$id/x"
+    done
+    mv "$STATE/log" "$STATE/log.install"
+  }
+  whole() { secrets_is v1 && capture_is v1 && monitor_is v1 && vault_kept && running_app NookShell && running_app NookSecrets && [ -e "$STATE/cert-ops-agent local code signing" ]; }
+
+  full_home uninstall
+  : > "$STATE/say-cancel"; expect 취소 code_is 1 uninstall; expect 취소:그대로 whole; rm "$STATE/say-cancel"
+  expect 옵션거부 code_is 64 uninstall --delete-vault; expect 옵션거부:그대로 whole
+  : > "$STATE/log"; : > "$STATE/delete-backup"
+  expect 삭제 uninstall; expect 삭제:흔적없음 clean; refuse 삭제:백업 test -e "$H/Documents/Nook 백업"
+  expect 삭제:한번만물음 test "$(grep -c 'display dialog' "$STATE/log")" = 1
+  expect 삭제:앱이모두스스로지움 test "$(grep -c '^remove-data ' "$STATE/log")" = 3
+  # Nook 이 먼저 끝나면 실패했을 때 알릴 곳이 없다.
+  expect 삭제:Nook은마지막 awk '/^remove-data / { app = NR } /^osascript .*nook.shell$/ { shell = NR } END { exit !(app && shell > app) }' "$STATE/log"
+  for id in nook nook.capture nook.monitor nook.shell; do expect "삭제:권한회수:$id" grep -qx "io.github.idean3885.$id" "$STATE/revoked"; done
+  expect 한번더 uninstall; expect 한번더:흔적없음 clean
+  expect 다시설치 install_nook v2; expect 다시설치:모듈없음 no_modules
+  report "Nook 삭제는 한 번 묻고 안의 앱 → Nook 순서로 지우며, 앱 · 등록 · 권한 · 금고 · 백업 · 인증서가 남지 않는다"
+
+  # Nook 화면에서 삭제: launchd 작업이 자기가 든 앱까지 지운다. 이미 확인받아 다시 묻지 않는다. 작업 등록은 맨 끝에 내린다.
+  full_home uninstall-job
+  put_uninstall; expect 작업 modules job; expect 작업:흔적없음 clean
+  refuse 작업:다시물음 grep -q 'display dialog' "$STATE/log"
+  expect 작업:백업은답한대로 test "$(cat "$H/Documents/Nook 백업/vault.nook")" = backup
+  expect 작업:등록은맨끝 test "$(grep '^launchctl bootout' "$STATE/log" | tail -1 | sed 's/.*\///')" = io.github.idean3885.nook.modules
+  # 한 앱이 지우지 못하면 멈춘다. Nook 은 계속 돌고, 다시 삭제할 수 있다.
+  full_home uninstall-stops
+  : > "$STATE/refuse-NookSecrets"; put_uninstall
+  expect 멈춤 code_is 1 modules job; expect 멈춤:사유 job_status reason data-failed; expect 멈춤:어느앱 job_status module secrets
+  expect 멈춤:Nook running_app NookShell; expect 멈춤:Secrets secrets_is v1; expect 멈춤:금고 vault_kept; expect 멈춤:작업등록 test -e "$STATE/reg-io.github.idean3885.nook.modules"
+  rm "$STATE/refuse-NookSecrets"; put_uninstall; expect 다시삭제 modules job; expect 다시삭제:흔적없음 clean
+  # 삭제할 줄 모르는 이전 버전의 앱이 있으면 아무것도 지우기 전에 멈춘다. 부르면 지우지 않고 떠 버린다.
+  full_home uninstall-old-app
+  for app in "$NS/Nook Secrets.app" "$SHELL_AT/Contents/Resources/Modules/secrets.nookmodule"; do plutil -remove NookRemovesData "$app/Contents/Info.plist"; adhoc "$app"; done
+  adhoc "$SHELL_AT"
+  expect 이전앱 code_is 1 uninstall; refuse 이전앱:부름 grep -q '^remove-data' "$STATE/log"; expect 이전앱:캡처그대로 capture_is v1; expect 이전앱:금고 vault_kept
+  report "Nook 화면에서 삭제하면 자기 작업까지 정리하고, 한 앱이라도 지우지 못하면 Nook 을 남기고 멈춘다"
+
+  # Nook 이 없거나(휴지통에 버림) 이전 버전이어도 지운다. 이름이 같은 다른 앱과 남의 nook 명령은 두고 간다.
+  full_home no-shell; mv "$SHELL_AT" "$STATE/shell-gone"; expect 셸없이 uninstall; expect 셸없이:흔적없음 clean
+  # 지울 수 없는 것은 자리를 알린다: 금고를 지울 Secrets 가 어디에도 없을 때, 키체인이 거부할 때.
+  new_home friend-old; put_vault; old_nook "$SHELL_AT"; expect 이전버전 uninstall
+  refuse 이전버전:실행중 running_app Nook; refuse 이전버전:앱 test -e "$SHELL_AT"; expect 이전버전:금고 vault_kept; expect 이전버전:안내 grep -qF "$NS" "$LAB/last.log"
+  full_home cert-stays; : > "$STATE/keep-cert"; expect 인증서거부 uninstall
+  expect 인증서거부:안내 grep -q '키체인 접근에서 「ops-agent local code signing」' "$LAB/last.log"; expect 인증서거부:표식 test -f "$NS/signing-key-acl-v2"
   new_home friend-other; mkdir -p "$SHELL_AT/Contents" "$H/.local/bin"; echo mine > "$H/.local/bin/nook"
   printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.nook</string></dict></plist>' > "$SHELL_AT/Contents/Info.plist"
   expect 다른앱 uninstall; expect 다른앱:보존 test -f "$SHELL_AT/Contents/Info.plist"; expect 남의명령:보존 test -f "$H/.local/bin/nook"
-  report "처음 설치 → 지우기 → 다시 설치: 금고 · 백업만 남고, 모듈은 0개에서 다시 시작하며, Secrets 는 남은 금고를 그대로 쓴다"
-
-  # 금고까지 지우기는 사람이 터미널에서 문구를 직접 넣을 때만 한다. 거부하면 아무것도 지우지 않는다. 백업은 그래도 남긴다.
-  on_terminal() {  # on_terminal <입력할 문구> → 가짜 터미널에서 --delete-vault 를 실행한다
-    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$LAB" HOME="$H" NOOK_SHELL_APP="$SHELL_AT" NOOK_TEST_BIN="$FAKE_BIN" "$(command -v python3)" -I -c '
-import os, pty, sys
-pid, terminal = pty.fork()
-if pid == 0:
-    os.execv("/bin/bash", ["/bin/bash", sys.argv[1], "--delete-vault"])
-seen = b""
-answered = False
-while True:
-    try:
-        data = os.read(terminal, 4096)
-    except OSError:
-        break
-    if not data:
-        break
-    seen += data
-    if not answered and "입력한다: ".encode() in seen:
-        os.write(terminal, (sys.argv[2] + "\n").encode())
-        answered = True
-sys.stdout.buffer.write(seen)
-sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))' "$PKG/scripts/uninstall.sh" "$1" >"$LAB/last.log" 2>&1
-  }
-  new_home delete-vault; put_vault; expect 설치 install_nook v1; expect Secrets설치 modules install secrets; echo x > "$NS/.vault.nook.A.tmp"
-  untouched() { vault_kept && secrets_is v1 && running_app NookSecrets && running_app NookShell; }
-  expect 비대화형거부 code_is 77 uninstall --delete-vault </dev/null; expect 비대화형거부:그대로 untouched
-  expect 파이프거부 code_is 77 eval 'yes "delete vault" | uninstall --delete-vault'; expect 파이프거부:그대로 untouched
-  expect 다른문구 code_is 1 on_terminal yes; expect 다른문구:그대로 untouched
-  expect 문구입력 on_terminal 'delete vault'
-  refuse 문구입력:설정폴더 test -e "$NS"
-  expect 문구입력:백업보존 test "$(cat "$H/Documents/Nook 백업/vault.nook")" = backup
-  report "금고까지 지우기는 사람이 터미널에서 문구를 넣을 때만 하고, 백업은 남긴다"
+  report "Nook 이 없어도 삭제되고, 지우지 못한 것은 자리를 알리며, Nook 이 만들지 않은 것은 두고 간다"
 
   # 설치 전 점검. 맞지 않으면 아무것도 바꾸기 전에 할 일을 알리고 멈춘다.
   new_home preflight

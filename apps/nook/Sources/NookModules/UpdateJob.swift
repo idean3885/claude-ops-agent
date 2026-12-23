@@ -71,7 +71,7 @@ public struct UpdateStatus: Equatable, Codable {
         case "app-mismatch": return "받은 앱이 원본과 달라 설치하지 않았습니다. 잠시 뒤 다시 누르세요"
         case "not-newer": return "이미 최신 버전입니다"
         case "install-failed": return "설치하지 못했습니다. 서명 확인에서 「허용」을 누르지 않았으면 다시 누르세요"
-        case "apps-failed": return "Nook 은 새 버전이 되었지만 안의 앱을 바꾸지 못했습니다. 홈에서 그 앱을 제거한 뒤 다시 설치하세요"
+        case "apps-failed": return "Nook 은 새 버전이 되었지만 안의 앱을 바꾸지 못했습니다. 홈에서 그 앱의 「다시 설치」를 누르세요"
         case "setup-failed": return "Nook 은 새 버전이 되었지만 설치를 마무리하지 못했습니다. 안내 문서의 설치 명령을 한 번 실행하세요"
         case "interrupted": return "중간에 끊겼습니다. 다시 누르세요"
         default: return "새 버전을 확인하지 못했습니다. 다시 누르세요"

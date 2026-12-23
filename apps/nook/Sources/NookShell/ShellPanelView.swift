@@ -8,11 +8,14 @@ final class ShellModel: ObservableObject {
     @Published var installed: [Module] = []
     /// 모듈 id → 모듈이 알린 상태. 모듈이 끝나면 지운다.
     @Published var statuses: [String: ModuleStatus] = [:]
-    /// 진행 중인 설치 · 제거.
+    /// 진행 중인 설치 · 삭제.
     @Published var job: ModuleJobWatch?
     @Published var failure: ModuleFailure?
-    /// 제거할지 확인받는 중인 모듈.
+    /// 삭제할지 확인받는 중인 모듈.
     @Published var confirming: Module?
+    /// Nook 전체를 삭제할지 확인받는 중 (#1565).
+    @Published var confirmingUninstall = false
+    @Published var uninstallFailure: String?
     /// 공개된 최신 버전이 더 높을 때만 있다. 있으면 업데이트 버튼이 보인다.
     @Published var available: AppUpdate?
     /// 업데이트하는 동안 지금 하는 일. 있으면 버전 자리에 움직이는 점과 함께 보인다.
@@ -56,6 +59,8 @@ struct ShellActions {
     let settings: (Module) -> Void
     let install: (Module) -> Void
     let remove: (Module) -> Void
+    /// 안의 앱까지 Nook 을 모두 삭제한다 (#1565).
+    let uninstall: () -> Void
     let update: () -> Void
     /// 새 버전이 있는지 바로 확인 (#1558).
     let checkUpdate: () -> Void
@@ -177,25 +182,35 @@ struct ShellPanelView: View {
         ForEach(Module.all) { module in
             GlassCard { ModuleRow(module: module, model: model, actions: actions) }
         }
+        if UninstallCard.isShown(model) {
+            GlassCard { UninstallCard(model: model, actions: actions) }
+        }
         footer
     }
+
+    /// 업데이트 버튼에 지금 버전이 있으면 따로 적지 않는다. 둘 다 두면 버튼 글자가 잘린다 (#1565).
+    private var versionLine: String? { model.available == nil ? "버전 \(AppUpdater.installedVersion ?? "-")" : nil }
 
     private var footer: some View {
         HStack(spacing: Space.group) {
             if let progress = model.updateProgress {
                 ProgressText(progress)
-            } else {
-                Text(model.updateNotice ?? "버전 \(AppUpdater.installedVersion ?? "-")")
+            } else if let line = model.updateNotice ?? versionLine {
+                Text(line)
                     .textStyle(.fine)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let update = model.available {
                 Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
                     .buttonKind(.callToAction)
+                    .fixedSize()
             } else if model.updateProgress == nil {
                 IconButton(.refresh, help: "업데이트 확인", action: actions.checkUpdate)
             }
             Spacer()
+            Button("Nook 삭제") { model.confirmingUninstall = true }
+                .buttonKind(.secondary)
+                .disabled(model.job != nil || model.updateProgress != nil)
             Button("종료", action: actions.quit)
                 .buttonKind(.standard)
                 .keyboardShortcut("q", modifiers: .command)
@@ -254,7 +269,7 @@ private struct StatusLine: View {
     }
 }
 
-/// 홈의 모듈 하나. 설치했으면 상태 · 열기 · 제거, 아니면 필요한 권한 · 설치다. 확인과 진행도 같은 자리에서 보인다.
+/// 홈의 모듈 하나. 설치했으면 상태 · 열기 · 삭제, 아니면 필요한 권한 · 설치다. 확인과 진행도 같은 자리에서 보인다.
 /// 확인을 대화상자로 띄우면 팝오버가 포커스를 잃고 닫힌다.
 private struct ModuleRow: View {
     let module: Module
@@ -276,7 +291,7 @@ private struct ModuleRow: View {
             Spacer()
             if !isInstalled || isWorking { control }
         }
-        // 확인받는 동안에는 아래 줄의 「제거」 하나만 보인다.
+        // 확인받는 동안에는 아래 줄의 「삭제」 하나만 보인다.
         if isInstalled, !isWorking, model.confirming != module {
             HStack(spacing: Space.group) {
                 StatusLine(module: module, status: model.statuses[module.id], stopped: model.stoppedText(module))
@@ -285,17 +300,27 @@ private struct ModuleRow: View {
                 control
             }
             if version?.isMismatch == true {
-                Text(ModuleVersionLine.mismatchHelp)
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                reinstallLine(ModuleVersionLine.mismatchHelp)
             }
         }
         if model.confirming == module {
             confirmation
         }
         if let failure = model.failure, failure.module == module {
-            Text(failure.text)
+            if isInstalled { reinstallLine(failure.text) } else { Text(failure.text).textStyle(.warning) }
+        }
+    }
+
+    /// 앱이 잘못됐을 때의 길. 삭제하면 저장한 내용까지 지워지므로, 앱만 새로 바꾸는 버튼을 함께 둔다 (#1565).
+    private func reinstallLine(_ text: String) -> some View {
+        HStack(spacing: Space.group) {
+            Text(text)
                 .textStyle(.warning)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("다시 설치") { actions.install(module) }
+                .buttonKind(.secondary)
+                .disabled(model.job != nil)
         }
     }
 
@@ -305,7 +330,7 @@ private struct ModuleRow: View {
             HStack(spacing: Space.row) {
                 ProgressView()
                     .controlSize(.small)
-                Text(request.action == .install ? "설치 중" : "제거 중")
+                Text(request.action == .install ? "설치 중" : "삭제 중")
                     .textStyle(.note)
             }
             .fixedSize()
@@ -314,7 +339,7 @@ private struct ModuleRow: View {
                 Button(openTitle) { actions.open(module) }
                     .buttonKind(.secondary)
             }
-            Button("제거") { model.confirming = module }
+            Button("삭제") { model.confirming = module }
                 .buttonKind(.secondary)
                 .disabled(model.job != nil)
         } else {
@@ -325,14 +350,60 @@ private struct ModuleRow: View {
     }
 
     private var confirmation: some View {
+        RemovalConfirmation(title: "\(module.name) 를 삭제하시겠습니까?", detail: "저장한 내용과 설정도 함께 삭제합니다. 되살릴 수 없습니다",
+                            confirm: { actions.remove(module) }, cancel: { model.confirming = nil })
+    }
+}
+
+/// 삭제 확인 (docs/removal-policy.md, #1565). 안의 앱도 Nook 도 같은 물음과 같은 버튼이다.
+private struct RemovalConfirmation: View {
+    let title: String
+    let detail: String
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
         HStack(spacing: Space.group) {
-            Text(module == .secrets ? "제거할까요? 권한은 회수하고 금고와 백업은 남깁니다" : "제거할까요? 권한은 회수하고 설정은 남깁니다")
-                .textStyle(.note)
+            VStack(alignment: .leading, spacing: Space.hairline) {
+                Text(title)
+                    .textStyle(.note)
+                Text(detail)
+                    .textStyle(.fine)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
-            Button("제거") { actions.remove(module) }
+            Button("삭제", action: confirm)
                 .buttonKind(.secondary)
-            Button("취소") { model.confirming = nil }
+            Button("취소", action: cancel)
                 .buttonKind(.secondary)
+        }
+    }
+}
+
+/// Nook 전체 삭제 (#1565). 확인 · 진행 · 실패를 홈 아래의 같은 자리에서 보인다.
+private struct UninstallCard: View {
+    @ObservedObject var model: ShellModel
+    let actions: ShellActions
+
+    static func isShown(_ model: ShellModel) -> Bool {
+        model.confirmingUninstall || model.uninstallFailure != nil || model.job?.request.action == .uninstall
+    }
+
+    var body: some View {
+        if model.job?.request.action == .uninstall {
+            HStack(spacing: Space.row) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Nook 삭제 중")
+                    .textStyle(.note)
+            }
+        } else if model.confirmingUninstall {
+            RemovalConfirmation(title: "Nook 을 삭제하시겠습니까?", detail: "안의 앱과 저장한 암호 · 설정도 함께 삭제합니다. 되살릴 수 없습니다",
+                                confirm: actions.uninstall, cancel: { model.confirmingUninstall = false })
+        } else if let failure = model.uninstallFailure {
+            Text(failure)
+                .textStyle(.warning)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

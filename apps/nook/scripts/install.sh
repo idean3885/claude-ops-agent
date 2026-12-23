@@ -103,7 +103,7 @@ fi
 
 # 0b. 모듈 구조 이전의 Nook 에서 올라오면 Secrets 를 이어서 설치한다. 이전 앱을 바꾸거나 지우기 전에 표식을 남겨, 중간에 실패해 다시 실행해도 빠지지 않게 한다.
 #     근거는 사람이 Secrets 를 제거하면 남지 않는 것만 쓴다: 이전 앱 자체(번들 ID), 이전 앱을 가리키는 LaunchAgent.
-#     금고 파일은 근거가 아니다. 제거해도 남으므로, 근거로 쓰면 제거한 Secrets 가 업데이트 때 되살아난다.
+#     금고 파일은 근거가 아니다. 0.37.0 까지는 제거해도 남았으므로, 근거로 쓰면 제거한 Secrets 가 업데이트 때 되살아난다.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
 is_previous_install() {
   local program
