@@ -278,6 +278,11 @@ public struct RegisterForm: Equatable {
     /// 수정으로 연 줄의 값이 그대로면(비밀 텍스트를 비워 둔 줄 포함) 값을 넣지 않고 참조만 남긴다.
     public func build() throws -> ItemDraft {
         guard chosenKind == nil else { return try droppingEmptyFields().build() }
+        if let blank = blankNewURLIndex {
+            var form = self
+            form.removeField(at: blank)
+            return try form.build()
+        }
         var values: [VaultValue] = []
         // 키 이름을 비워 두면 줄 순서로 「키N」을 쓴다.
         let named = fields.enumerated().map { offset, row -> VaultItem.Field in
@@ -513,6 +518,28 @@ public struct RegisterForm: Equatable {
     public mutating func addKey() {
         fields.append(Self.newTextKey)
         loadedValues.append(nil)
+    }
+
+    /// 「URL 추가」를 보일 때 (#1564): 로그인 항목에 주소가 아직 없다. 새 항목은 종류가 URL 필드를 이미 준다.
+    public var offersURL: Bool {
+        chosenKind == nil && credentialKind == .login
+            && !fields.indices.contains { purpose(at: $0) == .address || fields[$0].name == KindField.loginURL.name }
+    }
+
+    /// 「URL 추가」: 이름 · 용도가 정해진 URL 한 줄. 비워 두면 저장하지 않는다.
+    public mutating func addURL() {
+        guard offersURL else { return }
+        fields.append(Self.emptyRow(.loginURL))
+        loadedValues.append(nil)
+    }
+
+    /// 로그인 항목에 더했지만 비워 둔 URL 줄. 저장된 URL 을 비운 줄은 아니다.
+    private var blankNewURLIndex: Int? {
+        guard credentialKind == .login else { return nil }
+        return fields.indices.first {
+            purpose(at: $0) == .address && loadedValue(at: $0) == nil
+                && fields[$0].value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     /// 「파일 키 추가」: 고른 파일의 내용을 파일 키 한 줄로 더한다. 상한보다 크면 더하지 않는다.

@@ -12,13 +12,18 @@ public struct KindField: Equatable {
     }
 }
 
+extension KindField {
+    /// 로그인하는 곳의 URL (#1564). 메모 대신 금고 목록에 보이는 안내 값이다. 비워도 되고, 「입력」이 치지 않는다(VaultItem.deliveryOrder).
+    public static let loginURL = KindField("URL", .address)
+}
+
 extension CredentialKind {
     /// 새 항목 화면에 보이는 순서.
     public static let choices: [CredentialKind] = [.login, .ssh, .api, .general]
 
     public var fields: [KindField] {
         switch self {
-        case .login: return [KindField("계정", .account), KindField("암호", .password)]
+        case .login: return [KindField("계정", .account), KindField("암호", .password), .loginURL]
         case .ssh: return [KindField("주소", .address), KindField("계정", .account), KindField("파일 키", .fileKey)]
         case .api: return [KindField("주소", .address), KindField("앱키", .appKey), KindField("시크릿", .secret)]
         case .general: return [KindField("", .general)]

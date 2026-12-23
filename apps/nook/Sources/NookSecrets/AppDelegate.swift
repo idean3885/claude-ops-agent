@@ -302,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let contents = try vault.load()
                 vaultState.items = contents.sortedItems
+                vaultState.urls = contents.loginURLs
                 vaultState.rotationPending = Rotation.pendingItemIDs(contents)
                 adapters.locked = false
                 adapters.rows = AdapterRow.rows(contents.adapterRegistry) { $0.isCurrent(with: verifier) }
@@ -565,13 +566,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 입력 · 복사로 진입 목적(비밀을 꺼내 쓰기)을 이뤘으면 조회 화면과 금고 윈도우를 닫는다 (#1507 유저 플로우 1 · 2).
+    /// 입력으로 진입 목적(비밀을 넣기)을 이뤘으면 조회 화면과 금고 윈도우를 닫는다 (#1507 유저 플로우 1). 복사는 닫지 않는다 (#1564).
     private func closeAfterPurpose() {
         itemViewWindow?.dismiss()
         settingsWindow?.window?.close()
     }
 
     /// 조회 화면의 「복사」 (#1507). 텍스트 필드 하나를 금고에서 다시 읽어 클립보드 입구로만 넘긴다(숨김 표시 · 60초 뒤 지움).
+    /// 상세에서 복사하는 항목은 필드가 여럿일 때가 많아 윈도우를 닫지 않고 토스트로만 알린다 (#1564).
     /// 파일 키와 삭제 예정 항목은 복사하지 않는다. 타이핑이 아니라서 앞 앱을 보지 않는다.
     private func copyField(_ id: UUID, fieldName: String) {
         do {
@@ -583,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             SecretClipboard.copyField(try contents.resolved(field))
             AppLog.result("copy-field", host: host, code: "ok")
-            closeAfterPurpose()
+            itemViewWindow?.notify(FieldCopy.notice(fieldName))
         } catch {
             AppLog.result("copy-field", host: nil, code: LogCode(error: error))
         }

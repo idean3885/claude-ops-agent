@@ -33,8 +33,25 @@ struct ItemListLine: View {
         }
     }
 
-    /// 줄에서 동작 버튼을 뺀 나머지: 이름 · 보류 · 남은 시간.
+    /// 줄에서 동작 버튼을 뺀 나머지: 이름 · 보류 · 남은 시간, 로그인 항목이면 그 아래 URL (#1564).
     private var summary: some View {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+            title
+            if let url = row.url {
+                Text(url)
+                    .textStyle(.fine)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .opacity(row.isPendingDeletion ? Emphasis.pending : 1)
+                    .help(url)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Space.tight)
+        .padding(.vertical, Space.hairline)
+    }
+
+    private var title: some View {
         HStack(spacing: Space.row) {
             Text(row.label)
                 .textStyle(.emphasis)
@@ -52,9 +69,6 @@ struct ItemListLine: View {
                     .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.tight)
-        .padding(.vertical, Space.hairline)
         // 잘리는 긴 이름은 마우스를 올리면 전체가 보인다 (#1457).
         .help(row.label)
     }
