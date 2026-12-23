@@ -1,11 +1,11 @@
 name: Retry No Runner
 
-# macOS 러너를 받지 못해 취소된 앱 빌드를 다시 실행한다 (#1558). 받지 못하면 사람이 누를 때까지 릴리즈가 멈춘다.
+# macOS 러너를 받지 못해 취소된 릴리즈의 앱 빌드를 다시 실행한다 (#1558). 받지 못하면 사람이 누를 때까지 릴리즈가 멈춘다.
 # 실제 빌드 실패와 사람이 취소한 실행은 그대로 둔다. 판정은 scripts/retry-no-runner.sh 에 있다.
-# workflow_run 은 기본 브랜치의 이 파일로만 뜨고, 여기서 실행하는 코드도 기본 브랜치의 것이다. PR 의 코드를 받지 않는다.
+# workflow_run 은 기본 브랜치의 이 파일로만 뜨고, 여기서 실행하는 코드도 기본 브랜치의 것이다.
 on:
   workflow_run:
-    workflows: [Auto Release, Nook Build]
+    workflows: [Auto Release]
     types: [completed]
 
 permissions:

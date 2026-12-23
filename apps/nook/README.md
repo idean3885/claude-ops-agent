@@ -66,4 +66,4 @@ bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/install.sh
 | [Secrets 설계](docs/design/secrets.md) | C4 그림 · 유저 시나리오 |
 | [Capture 설계](docs/design/capture.md) | 흐름과 그렇게 정한 이유 |
 | [화면 디자인](docs/design/screens.md) | 색 · 간격 · 호버 · 버튼 배치 규칙 |
-| [개발](docs/development.md) | 서명 · 릴리즈 전 시험 · 버전 · 자체 점검 |
+| [개발](docs/development.md) | 서명 · 릴리즈와 확인 · 버전 · 자체 점검 |

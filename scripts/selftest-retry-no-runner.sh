@@ -36,4 +36,6 @@ run() { echo 1 > "$TMP/n"; STATE="$TMP/n" FIXED_AT="$1" OK_JOB="$OK_JOB" NO_RUNN
   bash retry-no-runner.sh watch 1 >/dev/null; echo "$? $(cat "$TMP/n")"; }
 check "두 번째 시도에서 성공하면 멈춘다" "$(run 2)" "0 2"
 check "계속 받지 못하면 두 번 다시 실행하고 실패로 알린다" "$(run 99)" "1 3"
+# 지켜보는 워크플로 이름이 릴리즈 워크플로의 이름과 같아야 뜬다. 어긋나면 신호 없이 재실행이 사라진다 (#1560).
+check "릴리즈 워크플로만 지켜본다" "$(sed -n 's/^    workflows: \[\(.*\)\]$/\1/p' ../.github/workflows/retry-no-runner.yml)" "$(sed -n 's/^name: //p' ../.github/workflows/release.yml)"
 exit $FAIL
