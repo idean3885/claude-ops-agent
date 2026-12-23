@@ -21,6 +21,15 @@ final class ModuleJobWatchTests: XCTestCase {
         XCTAssertEqual(watch.progress(status(.succeeded, request: "2026-12-16T00:00:00Z"), at: start + 5), .running)
     }
 
+    // 삭제는 사람이 백업을 지울지 답할 때까지 끝나지 않는다. 설치처럼 끊으면 묻는 화면이 떠 있는데 실패로 보인다 (#1565).
+    func test_삭제는_사람이_답하는_동안_기다린다() {
+        for action in [ModuleRequest.Action.remove, .uninstall] {
+            let removal = ModuleJobWatch(ModuleRequest(action, .secrets, now: start), submittedAt: start)
+            XCTAssertEqual(removal.progress(status(.running), at: start + 1799), .running)
+            XCTAssertEqual(removal.progress(status(.running), at: start + 1800), .failed("no-response"))
+        }
+    }
+
     // 작업이 등록되지 않았거나 멈췄으면 상태가 바뀌지 않는다. 끝없이 「설치 중」이면 사람이 할 수 있는 일이 없다.
     func test_작업이_응답하지_않으면_실패로_본다() {
         XCTAssertEqual(watch.progress(nil, at: start + 29), .running)

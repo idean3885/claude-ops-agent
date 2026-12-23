@@ -32,7 +32,7 @@ bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/install.sh
 2. 사용할 앱의 「설치」를 누르세요. 설치한 앱은 위쪽 탭에 표시됩니다.
 3. 앱을 처음 쓸 때 맥이 권한을 물으면 시스템 설정에서 그 앱(「Nook Capture」 · 「Nook Secrets」)을 켜세요.
 
-필요 없어진 앱은 「홈」에서 「제거」하세요. 그 앱에 켜 준 권한도 회수되어, 다시 설치하면 새로 켜야 합니다. Secrets 를 제거해도 금고와 백업은 남습니다.
+필요 없어진 앱은 「홈」에서 「삭제」하세요. 저장한 내용 · 설정 · 켜 준 권한까지 함께 지워집니다. Secrets 는 금고를 지우고, 자동으로 만들어 둔 백업도 지울지 물어봅니다. 앱이 이상하게 동작하면 삭제하지 말고 그 줄에 표시되는 「다시 설치」를 누르세요. 저장한 내용은 그대로입니다.
 
 ## Capture
 
@@ -66,7 +66,8 @@ bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/install.sh
 
 - 업데이트: 새 버전이 나오면 알림이 한 번 표시되고, Nook 의 「홈」 아래에 파란 「업데이트」 버튼이 새로고침 아이콘 자리에 생깁니다. 누르면 새 버전을 받아 설치하고 다시 시작합니다. 지금 하는 일이 홈에 보입니다. 서명 키를 묻는 화면이 표시되면 설치할 때처럼 맥 암호를 넣고 「허용」을 누르세요. 다시 시작하면 홈 맨 위에 그 버전의 바뀐 점이 한 번 보이고, 「확인」을 누르면 닫힙니다. 「전체 변경 기록」은 [CHANGELOG](CHANGELOG.md) 를 엽니다. 설치할 때 받은 폴더는 지워도 됩니다. 0.28.0 까지의 버전에서는 위 「설치」의 두 줄을 한 번 실행하세요.
 - 새 버전 확인: Nook 이 켜질 때와 한 시간마다, 그리고 홈을 열 때(1분에 한 번까지) GitHub 에서 버전 번호만 받습니다. 홈 아래의 새로고침 아이콘(업데이트 확인)을 누르면 바로 확인합니다. 금고나 사용 정보는 보내지 않습니다.
-- 삭제: `bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/uninstall.sh` 를 실행하세요. 받은 폴더를 지웠으면 「설치」의 첫 줄로 다시 받으세요. 앱과 켜 준 권한은 모두 지우고 금고와 백업은 남깁니다. 금고까지 지우는 방법은 실행이 끝날 때 알려 줍니다.
+- 삭제: Nook 의 「홈」 아래에서 「Nook 삭제」를 누르세요. 한 번 확인하면 안의 앱부터 Nook 까지 차례로 지우고, 저장한 내용 · 설정 · 권한 · 서명 인증서를 남기지 않습니다. 되살릴 수 없습니다.
+- Nook 이 열리지 않거나 이미 휴지통에 버렸으면 터미널에서 `bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/uninstall.sh` 를 실행하세요. 같은 순서로 지웁니다. 받은 폴더를 지웠으면 「설치」의 첫 줄로 다시 받으세요. Nook 을 휴지통에 버리기만 하면 안의 앱이 남아 계속 실행됩니다.
 
 ## 만드는 사람에게
 
@@ -76,5 +77,6 @@ bash ~/Downloads/claude-ops-agent-main/apps/nook/scripts/install.sh
 | [Secrets 설계](docs/design/secrets.md) | C4 그림 · 유저 시나리오 |
 | [Capture 설계](docs/design/capture.md) | 흐름과 그렇게 정한 이유 |
 | [Monitor 설계](docs/design/monitor.md) | 흐름과 그렇게 정한 이유 |
+| [삭제 정책](docs/removal-policy.md) | 모든 앱이 삭제할 때 지키는 규칙 |
 | [화면 디자인](docs/design/screens.md) | 색 · 간격 · 호버 · 버튼 배치 규칙 |
 | [개발](docs/development.md) | 서명 · 릴리즈와 확인 · 버전 · 자체 점검 |

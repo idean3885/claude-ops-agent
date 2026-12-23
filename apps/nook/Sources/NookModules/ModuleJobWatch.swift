@@ -1,6 +1,6 @@
 import Foundation
 
-/// 셸이 낸 설치 · 제거 요청 하나의 진행 (#1488). 상태 파일에는 이전 요청의 결과가 남아 있어 요청 이름이 같은 것만 본다.
+/// 셸이 낸 설치 · 삭제 요청 하나의 진행 (#1488). 상태 파일에는 이전 요청의 결과가 남아 있어 요청 이름이 같은 것만 본다.
 public struct ModuleJobWatch: Equatable {
     public enum Progress: Equatable {
         case running
@@ -13,6 +13,8 @@ public struct ModuleJobWatch: Equatable {
     static let startLimit: TimeInterval = 30
     /// 시작한 작업이 끝나기를 기다리는 시간(초).
     static let finishLimit: TimeInterval = 120
+    /// 삭제는 사람이 백업을 지울지 답할 때까지 끝나지 않는다 (#1565).
+    static let answerLimit: TimeInterval = 1800
 
     public let request: ModuleRequest
     private let submittedAt: Date
@@ -30,7 +32,7 @@ public struct ModuleJobWatch: Equatable {
         switch status.state {
         case .succeeded: return .succeeded
         case .failed: return .failed(status.reason)
-        case .running: return waited < Self.finishLimit ? .running : .failed("no-response")
+        case .running: return waited < (request.action == .install ? Self.finishLimit : Self.answerLimit) ? .running : .failed("no-response")
         }
     }
 }

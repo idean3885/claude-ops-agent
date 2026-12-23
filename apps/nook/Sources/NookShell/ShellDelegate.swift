@@ -3,12 +3,15 @@ import Combine
 import NookModules
 import NookUI
 
-/// 셸 (docs/design/nook.md, #1488): 상단 바 아이콘 · 팝오버 탭 · 전역 단축키 · 모듈 설치/제거 · 업데이트.
+/// 셸 (docs/design/nook.md, #1488): 상단 바 아이콘 · 팝오버 탭 · 전역 단축키 · 모듈 설치/삭제 · 업데이트.
 /// 기능은 모듈이 맡는다. 모듈과는 ModuleSignal 로만 말하고, 금고 · 화면 녹화 코드를 싣지 않는다.
 final class ShellDelegate: NSObject, NSApplicationDelegate {
     private let model = ShellModel()
     private lazy var updates = UpdateFlow(model: model)
-    private lazy var installer = ModuleInstaller(model: model) { [weak self] in self?.refreshInstalled() }
+    private lazy var installer = ModuleInstaller(model: model) { [weak self] removed in
+        if let removed { self?.forget(removed) }
+        self?.refreshInstalled()
+    }
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var outsideClickMonitor: Any?
@@ -115,7 +118,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 보일 값이 있는 동안만 Monitor 를 띄운다 (#1562). 시작 · 항목과 주기 바꾸기 · 팝오버 열고 닫기 · 설치 뒤에 부른다.
-    /// 스스로 끝난 Monitor 도 다음에 부를 때 다시 뜬다. 설치 · 제거하는 중에는 띄우지 않는다.
+    /// 스스로 끝난 Monitor 도 다음에 부를 때 다시 뜬다. 설치 · 삭제하는 중에는 띄우지 않는다.
     private func keepMonitor() {
         let needed = model.installed.contains(.monitor) && model.job == nil && model.metrics.needsMeasuring(pageOpen: monitorPageOpen)
         let arguments = MonitorArguments(interval: model.interval, shell: ProcessInfo.processInfo.processIdentifier)
@@ -178,6 +181,10 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
                 self?.model.confirming = nil
                 self?.installer.submit(.remove, $0)
             },
+            uninstall: { [weak self] in
+                self?.model.confirmingUninstall = false
+                self?.installer.submit(.uninstall)
+            },
             update: { [weak self] in self?.updates.start() },
             checkUpdate: { [weak self] in self?.updates.ask() },
             quit: { NSApp.terminate(nil) },
@@ -217,6 +224,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
         model.tab = tab
         model.sample = sample
         model.confirming = nil
+        model.confirmingUninstall = false
         updates.check()
         switch tab {
         case .home: model.installed.forEach { ModuleSignal.report.post($0) }
@@ -316,6 +324,14 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
             registerHotKey(module)
         }
         showHotKeys()
+    }
+
+    /// 삭제한 앱의 설정은 삭제 작업이 파일에서 지웠다(modules.sh forget_in_shell, #1565). 켜져 있는 동안 들고 있던 값도 맞춘다.
+    private func forget(_ module: Module) {
+        hotKeySettings = .load()
+        guard module == .monitor else { return }
+        model.metrics = MetricSelection()
+        model.interval = .standard
     }
 
     private func registerHotKey(_ module: Module) {
@@ -437,7 +453,7 @@ final class ShellDelegate: NSObject, NSApplicationDelegate {
     /// 눌러도 아무 일이 없으면 이유를 알 수 없으므로 홈에 보인다.
     private func launchFailed(_ module: Module) {
         closeCurrent()
-        model.failure = ModuleFailure(module: module, text: "띄우지 못했습니다. 제거한 뒤 다시 설치하세요")
+        model.failure = ModuleFailure(module: module, text: "띄우지 못했습니다. 「다시 설치」를 누르세요")
         open(.home)
     }
 

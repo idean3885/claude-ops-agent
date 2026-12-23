@@ -2,6 +2,9 @@
 //   --check-permission  요청 대화상자 없이 지금 권한만 낸다. 판정은 open 으로 띄워서 본다(install.sh 와 같은 이유)
 import AppKit
 import NookCaptureKit
+import NookModules
+
+ModuleRemoval.runIfRequested(.capture)
 
 if CommandLine.arguments.dropFirst().first == "--check-permission" {
     print("screen=\(CGPreflightScreenCaptureAccess())")

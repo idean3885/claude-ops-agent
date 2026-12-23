@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 모듈 설치 · 제거 (docs/design/nook.md, #1488).
+# 모듈 설치 · 삭제 (docs/design/nook.md, #1488).
 #   modules.sh install <id>   Nook 안에 든 앱을 설치 자리에 놓고 띄운다. 이미 있으면 바꾼다.
-#   modules.sh remove <id>    앱을 끝내고 macOS 권한을 회수한 뒤 앱 · LaunchAgent · 명령줄 링크를 지운다. 금고 · 설정 · 백업은 남긴다.
+#   modules.sh remove <id>    한 번 확인받고 앱을 삭제한다(docs/removal-policy.md, #1565). 앱의 데이터는 그 앱이 지운다.
 #   modules.sh sync           설치된 모듈만 Nook 안에 든 것으로 바꾼다(install.sh 가 마지막에 부른다).
 #   modules.sh job            launchd 작업. 셸이 쓴 요청 파일(module-request) 한 장을 처리하고 상태 파일(module-status.json)에 적는다.
 # 빌드가 이 파일을 Nook.app/Contents/Resources 에 넣고 서명한다. 설치본은 그 안의 것을 실행하고, install.sh · build.sh · uninstall.sh 는 함수만 빌려 쓴다.
@@ -36,6 +36,8 @@ PGREP="${NOOK_TEST_BIN:-/usr/bin}/pgrep"
 PKILL="${NOOK_TEST_BIN:-/usr/bin}/pkill"
 DEFAULTS="${NOOK_TEST_BIN:-/usr/bin}/defaults"
 TCCUTIL="${NOOK_TEST_BIN:-/usr/bin}/tccutil"
+SECURITY="${NOOK_TEST_BIN:-/usr/bin}/security"
+MODULES_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 REASON=""
 SAY_NAME="modules.sh"
@@ -43,6 +45,14 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 say() { echo "$SAY_NAME $(now): $*"; }
 # 업데이트 작업 안에서 지금 하는 일을 적는다. Nook 이 읽어 보인다. 사람이 직접 설치할 때는 아무것도 하지 않는다.
 report_stage() { [ -z "${NOOK_UPDATE_STAGE:-}" ] || echo "$1" > "$NOOK_UPDATE_STAGE"; }
+
+# 사람에게 묻거나 알린다. 화면이 없으면 묻지 못한 것이라 취소와 같다.
+confirm() {  # confirm <물음> <설명>
+  "$OSASCRIPT" -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) & return & return & (item 2 of argv) with title "Nook" buttons {"취소", "삭제"} default button "취소" cancel button "취소" with icon caution' \
+    -e 'end run' "$1" "$2" >/dev/null 2>&1
+}
+tell() { "$OSASCRIPT" -e 'on run argv' -e 'display dialog (item 1 of argv) with title "Nook" buttons {"확인"} default button "확인" giving up after 600' -e 'end run' "$1" >/dev/null 2>&1 || true; }
 
 # --- 시험용 변수의 격리
 
@@ -238,7 +248,7 @@ link_cli() {
   fi
 }
 
-# --- 설치 · 제거 · 동기화. 실패하면 REASON 에 사유 코드를 남기고 1 을 돌려준다. 잠금을 쥔 채 부른다.
+# --- 설치 · 삭제 · 동기화. 실패하면 REASON 에 사유 코드를 남기고 1 을 돌려준다. 잠금을 쥔 채 부른다.
 
 install_module() {  # install_module <id>
   local stage
@@ -285,11 +295,47 @@ revoke_permissions() {  # revoke_permissions <번들 ID>
   if "$TCCUTIL" reset All "$1" >/dev/null 2>&1; then say "macOS 권한을 회수했다: $1"; return 0; fi
   say "macOS 권한을 회수하지 못했다: $1. 시스템 설정 「개인정보 보호 및 보안」의 손쉬운 사용 · 화면 녹화 목록에 남아 있으면 「-」로 지운다."
 }
+# 앱이 자기 데이터를 지우는 약속(--remove-data, Sources/NookModules/ModuleRemoval.swift)을 아는 번들. 설치된 것이 없거나 이전 버전이면 Nook 안의 것을 쓴다.
+# 약속을 모르는 앱에 부르면 지우지 않고 평소처럼 떠 버리므로, 번들 정보의 표시를 먼저 본다.
+removal_app() {
+  local app
+  for app in "$M_APP" "$M_SOURCE"; do
+    [ "$(plutil -extract NookRemovesData raw -o - "$app/Contents/Info.plist" 2>/dev/null)" = true ] || continue
+    printf '%s' "$app"; return 0
+  done
+  return 1
+}
+can_remove() {
+  if [ ! -e "$M_APP" ] || removal_app >/dev/null; then return 0; fi
+  REASON=old-app; say "$M_APP_NAME 이 이전 버전이라 자기 데이터를 지우지 못한다. install.sh 로 업데이트한 뒤 다시 삭제한다."
+  return 1
+}
+# macOS 가 번들 ID 로 만든 것(화면 설정 · 캐시)을 지운다.
+forget_app() {  # forget_app <번들 ID>
+  "$DEFAULTS" delete "$1" >/dev/null 2>&1 || true
+  rm -f "${HOME:?}/Library/Preferences/${1:?}.plist"
+  rm -rf "${HOME:?}/Library/Caches/${1:?}" "${HOME:?}/Library/HTTPStorages/${1:?}" "${HOME:?}/Library/Saved Application State/${1:?}.savedState"
+}
+# 모듈의 설정 중 Nook 이 가진 것: 바꾼 단축키(HotKeySettings), 메뉴 막대에 보일 Monitor 의 항목과 주기(ShellDelegate).
+forget_in_shell() {
+  local key
+  if [ -f "$SUPPORT/hotkeys.json" ]; then plutil -remove "overrides.$M_ID" "$SUPPORT/hotkeys.json" >/dev/null 2>&1 || true; fi
+  [ "$M_ID" = monitor ] || return 0
+  for key in menuBarMetrics menuBarMetricsInterval; do "$DEFAULTS" delete "$SHELL_BUNDLE_ID" "$key" >/dev/null 2>&1 || true; done
+}
 remove_loaded() {  # M_* 에 채워진 모듈을 지운다. uninstall.sh 도 이것을 쓴다.
-  if ! stop_module; then REASON=copy-failed; say "$M_ID 이 끝나지 않는다."; return 1; fi
+  local app
+  can_remove || return 1
+  if ! stop_module; then REASON=quit-failed; say "$M_ID 이 끝나지 않는다."; return 1; fi
+  # 앱이 어디에도 없으면 남은 등록 · 링크만 지운다.
+  if app="$(removal_app)" && ! "$app/Contents/MacOS/$M_EXECUTABLE" --remove-data </dev/null; then
+    REASON=data-failed; say "$M_ID 이 자기 데이터를 지우지 못했다. 앱을 그대로 둔다."
+    if module_installed; then launch_module || say "$M_ID 을 다시 띄우지 못했다."; fi
+    return 1
+  fi
   if [ -e "$M_APP" ]; then revoke_permissions "$M_BUNDLE_ID"; fi
-  # 권한을 물은 적이 있다는 기억도 지운다. 남기면 다음에 macOS 의 안내 대신 설정으로 가라는 안내만 나온다.
-  "$DEFAULTS" delete "$M_BUNDLE_ID" screenCaptureRequested >/dev/null 2>&1 || true
+  forget_app "$M_BUNDLE_ID"
+  forget_in_shell
   if link_is_ours; then rm -f "$CLI_LINK"; fi
   if [ "$M_BY_AGENT" = true ]; then rm -f "$M_AGENT_PLIST"; fi
   if [ "$M_ID" = "$SECRETS_ID" ]; then rm -f "$SECRETS_PENDING"; fi
@@ -299,7 +345,7 @@ remove_loaded() {  # M_* 에 채워진 모듈을 지운다. uninstall.sh 도 이
       REASON=copy-failed; say "$M_APP 을 지우지 못했다."; return 1
     fi
   fi
-  say "제거했다: $M_APP (금고 · 설정 · 백업은 그대로 둔다)"
+  say "삭제했다: $M_APP"
 }
 sync_modules() {
   local ids id failed=0
@@ -374,8 +420,19 @@ take_request() {
   rm -f "$work"
   # 상태 파일에 그대로 옮기는 값은 모양을 확인한 것만 쓴다.
   [[ "$REQUEST" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || REQUEST=""
-  case "$ACTION" in install|remove) ;; *) ACTION="" ;; esac
+  case "$ACTION" in install|remove|uninstall) ;; *) ACTION="" ;; esac
   load_module "$MODULES_JSON" "$MODULE" || MODULE=""
+}
+# Nook 전체 삭제 (#1565). 성공하면 상태를 적지 않고 끝난다. 읽을 Nook 이 없다.
+uninstall_job() {
+  # 지울 파일을 먼저 다 읽는다. 이 스크립트가 든 앱도 지운다.
+  # shellcheck source=uninstall.sh
+  . "$MODULES_HERE/uninstall.sh" || { REASON=interrupted; return 1; }
+  if ! uninstall_apps; then MODULE="$M_ID"; return 1; fi
+  remove_nook || return 1
+  JOB_ACTIVE=0
+  finish_uninstall
+  exit 0
 }
 run_job() {
   local code=0
@@ -386,10 +443,13 @@ run_job() {
     # 잠금을 기다리기 전에 시작을 알린다. 셸은 시작 소식이 없으면 작업이 응답하지 않는 것으로 본다.
     write_status running
     say "요청 ${REQUEST:-unknown}: ${ACTION:--} ${MODULE:--}"
-    if [ -z "$REQUEST" ] || [ -z "$ACTION" ] || [ -z "$MODULE" ]; then
+    if [ -z "$REQUEST" ] || [ -z "$ACTION" ] || { [ -z "$MODULE" ] && [ "$ACTION" != uninstall ]; }; then
       REASON=bad-request; code=65
     elif ! hold_lock; then
       REASON=interrupted; code=1
+    elif [ "$ACTION" = uninstall ]; then
+      uninstall_job || code=1
+      release_lock
     else
       "${ACTION}_module" "$MODULE" || code=1
       release_lock
@@ -414,6 +474,9 @@ main() {
   trap on_exit EXIT
   trap 'exit 143' TERM INT HUP
   local code=0
+  if [ "$1" = remove ] && ! confirm "${M_APP_NAME%.app} 를 삭제하시겠습니까?" "저장한 내용과 설정도 함께 삭제합니다. 되살릴 수 없습니다."; then
+    say "취소했다. 아무것도 지우지 않았다."; exit 1
+  fi
   if [ "$1" = job ]; then run_job || code=$?; exit "$code"; fi
   hold_lock || exit 1
   case "$1" in

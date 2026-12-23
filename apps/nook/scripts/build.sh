@@ -85,7 +85,7 @@ done
 
 # 4. 모듈 목록과 설치 스크립트도 서명 안에 넣는다. 서명 순서는 sign_app 이 정하고, 받은 앱을 설치할 때도 같은 함수로 다시 서명한다.
 cp "$LIST" "$APP/Contents/Resources/modules.json"
-cp "$PKG/scripts/modules.sh" "$APP/Contents/Resources/modules.sh"
+cp "$PKG/scripts/modules.sh" "$PKG/scripts/uninstall.sh" "$APP/Contents/Resources/"
 # 업데이트 뒤 처음 한 번 보이는 바뀐 점의 원천 (#1552). 릴리즈 빌드는 bump.sh release 로 지금 버전의 절을 끊은 뒤 여기 온다.
 cp "$PKG/CHANGELOG.md" "$APP/Contents/Resources/CHANGELOG.md"
 sign_app "$SIGN_ID" "$APP" "$ENTITLEMENTS"

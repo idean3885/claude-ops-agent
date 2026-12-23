@@ -26,5 +26,7 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>ops-agent</string>
+	<key>NookRemovesData</key>
+	<true/>
 </dict>
 </plist>
