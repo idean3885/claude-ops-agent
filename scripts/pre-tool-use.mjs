@@ -594,7 +594,7 @@ if (!DISABLE) {
       process.exit(0);
     }
     // 빌드 스크립트 가드: 번들을 쓰는 레포의 모듈 빌드 스크립트에 라이브러리 좌표가 더해지면 알린다.
-    // 편집은 되돌릴 수 있어 막지 않는다 (README 「되돌릴 수 없는 것만 막는다」). 컴파일이 되니 알리지 않으면 리뷰 전까지 드러나지 않는다 (#574).
+    // 편집은 되돌릴 수 있어 막지 않는다 (README 「되돌릴 수 없는 것은 사람이 판정합니다」). 컴파일이 되니 알리지 않으면 리뷰 전까지 드러나지 않는다 (#574).
     if (!BUILD_GUARD_DISABLE && /^(?:Write|Edit|MultiEdit)$/.test(hookInput.tool_name || '')) {
       const notices = [];
       for (const change of changesOf(hookInput.tool_name, hookInput.tool_input)) {
