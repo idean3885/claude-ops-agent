@@ -465,7 +465,7 @@ final class ScenarioTests: XCTestCase {
 /// 항목 셋이 들어 있다: 웹 로그인(아이디 · 암호), 앱키 하나만 든 항목, 시크릿이 든 API 항목.
 private final class ScenarioApp {
     enum Format: CaseIterable {
-        case current, withoutValueNames, valuesInFields
+        case current, withoutTags, withoutValueNames, valuesInFields
     }
 
     let clock = TestClock()
@@ -505,11 +505,8 @@ private final class ScenarioApp {
         ]]
         guard format != .valuesInFields else { return legacy }
         let contents = try JSONDecoder().decode(VaultContents.self, from: JSONSerialization.data(withJSONObject: legacy))
-        var current = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as? [String: Any])
-        guard format == .withoutValueNames else { return current }
-        current["formatVersion"] = 2
-        current["values"] = try XCTUnwrap(current["values"] as? [[String: Any]]).map { $0.filter { $0.key != "name" } }
-        return current
+        guard format == .current else { return try olderBody(contents, version: format == .withoutTags ? 3 : 2) }
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as? [String: Any])
     }
 
     // MARK: 읽기
@@ -535,8 +532,7 @@ private final class ScenarioApp {
     @discardableResult
     func edit(_ id: UUID, _ change: (inout RegisterForm) throws -> Void) throws -> Bool {
         let contents = try vault.load()
-        var form = RegisterForm.replacing(try XCTUnwrap(contents.item(id: id)), in: contents,
-                                          pending: Rotation.pending(contents, itemID: id))
+        var form = RegisterForm.replacing(try XCTUnwrap(contents.item(id: id)), in: contents)
         try change(&form)
         return try save(form)
     }

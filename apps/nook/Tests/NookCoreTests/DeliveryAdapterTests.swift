@@ -199,7 +199,7 @@ final class DeliveryAdapterTests: XCTestCase {
     // 기대: 터널 · 어댑터는 없음, 등록한 프로그램은 없음으로 읽고 등록표에는 앱에 든 셋이 있다. 읽지 못하면 이전 금고의 항목을 잃는다.
     func test_이전_금고는_터널과_등록한_프로그램이_없는_것으로_읽는다() throws {
         let contents = try vaultContents(try webItem())
-        var object = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(contents)) as! [String: Any]
+        var object = try olderBody(contents, version: 2)
         object.removeValue(forKey: "registeredPrograms")
         var items = object["items"] as! [[String: Any]]
         items[0].removeValue(forKey: "tunnel")
@@ -209,7 +209,7 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertNil(decoded.visibleItems[0].tunnel)
         XCTAssertNil(decoded.visibleItems[0].adapter)
         XCTAssertEqual(decoded.registeredPrograms, [])
-        XCTAssertEqual(decoded.adapterRegistry.map(\.kind), [.typing, .ssh, .api])
+        XCTAssertEqual(decoded.adapterRegistry.map(\.id), [.typing, .ssh, .api])
     }
 
     // 상황: 사람이 프로그램을 등록하다 Touch ID 를 거절하거나, 앱에 든 어댑터 식별자 · 상대 경로로 등록한다.

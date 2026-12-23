@@ -118,7 +118,7 @@ done
 if [ -z "$REMOVAL_GAPS" ] && [ -f "$APP/Contents/Resources/uninstall.sh" ]; then ok "하위 앱이 모두 삭제 정책을 따름"; else fail "삭제 정책을 따르지 않는 앱:$REMOVAL_GAPS"; fi
 
 # 5. 클립보드는 SecretClipboard.swift 한 자리에서만 쓴다 (ADR-0051 예외, #1422, #1466).
-#    입구는 허용 목록이다: 생성한 새 암호(copyNewPassword) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488) ·
+#    입구는 허용 목록이다: 암호 생성기가 만든 새 암호(copyGenerated, #1571) · 조회 화면에서 고른 금고 항목의 텍스트 필드(copyField, #1507) · 새 금고의 복구 코드(copyRecoveryCode, #1488) ·
 #    입력 흐름의 파일 키 붙여 넣기(placeForPaste, 2초 뒤 지움) · 등록 화면의 「붙여 넣기로 추가」(takeFileKeyText, 읽은 뒤 지움) (#1544).
 #    팝오버 회전이 없어져 보류 값 복사(copyPending)는 제외했다(#1472). 그 자리는 숨김 표시를 달고 지운다. 읽기는 takeFileKeyText 한 줄뿐이다.
 CLIP="$SOURCES/NookSecrets/SecretClipboard.swift"
@@ -135,7 +135,7 @@ CLIP_TAKE="$(grep -A1 -E 'guard let text = board\.string\(forType: \.string\)' "
 CLIP_OPEN="$(grep -nE 'func[[:space:]]+[A-Za-z_]+[[:space:]]*\([^)]*:[[:space:]]*String' "$CLIP" 2>/dev/null | grep -v 'private' || true)"
 # private 이 아닌 함수의 시그니처가 허용 목록과 같아야 한다. 입구가 하나 더 생기면 여기서 걸린다.
 CLIP_ENTRIES="$(grep -E '^[[:space:]]*static func' "$CLIP" 2>/dev/null | sed -E 's/^[[:space:]]+//; s/[[:space:]]*\{.*$//' | sort | tr '\n' '|')"
-EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyNewPassword(rule: PasswordRule) -> String|static func copyRecoveryCode(_ code: RecoveryCode)|static func placeForPaste(_ step: TypingStep)|static func takeFileKeyText() -> String?|'
+EXPECTED_CLIP_ENTRIES='static func copyField(_ field: ResolvedField)|static func copyGenerated(_ session: GeneratorSession)|static func copyRecoveryCode(_ code: RecoveryCode)|static func placeForPaste(_ step: TypingStep)|static func takeFileKeyText() -> String?|'
 if [ -z "$PASTEBOARD$CAPTURE_OTHER$CAPTURE_IMPORTS" ] && [ "$CAPTURE_WRITES" = "1" ] && [ -f "$CLIP" ] && grep -q 'org.nspasteboard.ConcealedType' "$CLIP" \
   && grep -q 'clearAfter: TimeInterval = 60' "$CLIP" && grep -q 'changeCount == written' "$CLIP" && grep -q 'clearContents()' "$CLIP" \
   && grep -q 'clearAfterPaste: TimeInterval = 2' "$CLIP" \
@@ -385,11 +385,20 @@ HOVER_MISSING="$HOVER_MISSING$(find "${SCREENS[@]}" -name '*.swift' -exec awk '
   open && FNR - start > 8 { print FILENAME ":" start; open = 0 }
   /(^|[^A-Za-z])Button\(/ && !/(IconButton|HoverButton|ToggleIcon)\(/ && !/\/\/ 메뉴 항목$/ { if (open) print FILENAME ":" start; open = !/\.buttonKind\(|\.buttonStyle\(\.(plain|borderless)\)/; start = FNR }
   END { if (open) print FILENAME ":" start }' {} +)"
+# 버튼 크기는 ButtonSize 하나다 (#1571). 화면에서 크기를 따로 정하면 나란히 놓인 버튼의 높이가 달라진다. 진행 표시(ProgressView)는 버튼이 아니다.
+HOVER_MISSING="$HOVER_MISSING$(find "$SOURCES" -name '*.swift' -exec awk '
+  FNR == 1 { before = "" }
+  /\.controlSize\(/ && !/controlSize\(ButtonSize\./ && before !~ /ProgressView\(/ && !/ProgressView\(/ { print FILENAME ":" FNR " 버튼 크기" }
+  { before = $0 }' {} +)"
+# 글자를 누르면 펼쳐지는 메뉴는 textMenuLook 으로 버튼과 같은 크기를 받는다. 모양을 직접 정하면 크기가 빠진다.
+HOVER_MISSING="$HOVER_MISSING$(grep -rn --include='*.swift' '\.menuStyle(' "$SOURCES" | grep -v 'controlSize(ButtonSize\.' || true)"
+MENUS="$(grep -rhE --include='*.swift' '(^|[^A-Za-z])Menu\(' "$SOURCES" | grep -vcE '^[[:space:]]*//' || true)"
+[ "$MENUS" = "$(grep -rh --include='*.swift' '\.textMenuLook()' "$SOURCES" | grep -vcE '^[[:space:]]*//' || true)" ] || HOVER_MISSING="$HOVER_MISSING 글자 메뉴 모양"
 if [ -z "$HOVER_MISSING" ] && grep -q 'HoverStyle.opacity' "$UI_PARTS/Tokens.swift" \
   && grep -q 'HoverStyle.opacity' "$SOURCES/NookCaptureKit/HoverButton.swift"; then
-  ok "테두리 없는 버튼과 글자 버튼은 모두 공통 호버를 쓴다 (셸 · Secrets · Capture)"
+  ok "테두리 없는 버튼과 글자 버튼은 모두 공통 호버와 같은 크기를 쓴다 (셸 · Secrets · Capture)"
 else
-  fail "호버가 없는 버튼:"; echo "$HOVER_MISSING"
+  fail "호버가 없거나 크기를 따로 정한 버튼:"; echo "$HOVER_MISSING"
 fi
 
 # 13e. 항목 줄은 누르지 않고, 상세로 가는 길은 줄마다 보이는 「상세 · 수정」 버튼이다 (docs/design/screens.md, #1552).

@@ -11,13 +11,12 @@ final class CaptureSettingsWindow: NSWindowController {
     init() {
         let preview = CaptureToolbar.preview()
         let width = preview.frame.width + (Space.screen + Space.card) * 2
-        let host = NSHostingView(rootView: CaptureSettingsView(model: model, previewSize: preview.frame.size).frame(width: width))
-        host.setFrameSize(host.fittingSize)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable],
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         window.title = "Capture 설정"
         window.isReleasedWhenClosed = false
-        window.contentView = host
+        let host = window.setGlassContent(CaptureSettingsView(model: model, previewSize: preview.frame.size).frame(width: width))
+        window.setContentSize(host.fittingSize)
         super.init(window: window)
     }
 
@@ -56,7 +55,7 @@ struct CaptureSettingsView: View {
                     }
                     Spacer()
                     Button("기본값으로") { model.style = .standard }
-                        .buttonKind(.standard)
+                        .buttonKind(.secondary)
                         .disabled(model.style == .standard)
                 }
             }

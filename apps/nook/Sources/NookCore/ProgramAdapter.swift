@@ -12,7 +12,7 @@ public final class ProgramAdapter: CredentialAdapter {
     private let runner: CommandRunning
 
     public init(registration: AdapterRegistration, runner: CommandRunning) {
-        kind = registration.kind
+        kind = registration.id
         self.registration = registration
         self.runner = runner
     }

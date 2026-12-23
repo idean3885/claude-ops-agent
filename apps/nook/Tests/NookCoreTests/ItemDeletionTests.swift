@@ -23,7 +23,7 @@ final class ItemDeletionTests: XCTestCase {
         contents.delete(id: draft.item.id, at: clock.now)
 
         XCTAssertEqual(contents.visibleItems.map(\.name), ["남는 항목"])
-        XCTAssertNotNil(contents.item(id: draft.item.id)?.deletedAt)
+        XCTAssertNotNil(contents.item(id: draft.item.id)?.deletionRequestedAt)
 
         clock.advance(VaultContents.deletionGrace - 1)
         XCTAssertEqual(contents.purge(at: clock.now), [], "10분 전에는 지우지 않는다")
@@ -45,8 +45,8 @@ final class ItemDeletionTests: XCTestCase {
         }
         XCTAssertEqual(contents.purge(at: clock.now), [draft.item.id])
         XCTAssertNil(contents.item(id: draft.item.id))
-        XCTAssertFalse(contents.values.contains { $0.value == fixtureValue(1) })
-        XCTAssertTrue(contents.values.contains { $0.value == fixtureValue(2) })
+        XCTAssertFalse(contents.values.contains { $0.content == fixtureValue(1) })
+        XCTAssertTrue(contents.values.contains { $0.content == fixtureValue(2) })
         XCTAssertThrowsError(try contents.restore(id: draft.item.id, at: clock.now)) {
             XCTAssertEqual($0 as? VaultContents.DeletionRejection, .unknownItem)
         }
@@ -95,7 +95,7 @@ final class ItemDeletionTests: XCTestCase {
         XCTAssertEqual(contents.restoreMostRecent(among: focused, at: clock.now)?.name, "둘째")
         XCTAssertEqual(contents.restoreMostRecent(among: focused, at: clock.now)?.name, "첫째")
         XCTAssertNil(contents.restoreMostRecent(among: focused, at: clock.now), "10분이 지난 삭제는 되살리지 않는다")
-        XCTAssertNotNil(contents.item(id: outside.item.id)?.deletedAt, "다른 목록의 삭제 예정은 그대로다")
+        XCTAssertNotNil(contents.item(id: outside.item.id)?.deletionRequestedAt, "다른 목록의 삭제 예정은 그대로다")
         XCTAssertEqual(Set(contents.visibleItems.map(\.name)), ["첫째", "둘째"])
     }
 
@@ -108,7 +108,7 @@ final class ItemDeletionTests: XCTestCase {
         contents.delete(id: draft.item.id, at: clock.now)
         form.memo = "메모"
         try contents.save(try form.build())
-        XCTAssertEqual(contents.item(id: draft.item.id)?.deletedAt, clock.now)
+        XCTAssertEqual(contents.item(id: draft.item.id)?.deletionRequestedAt, clock.now)
         XCTAssertEqual(contents.visibleItems, [])
     }
 }

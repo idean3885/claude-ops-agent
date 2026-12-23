@@ -35,6 +35,7 @@ public struct VaultRemoval {
         keyFiles.removeLeftovers()
         let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [])
             .filter { $0.hasPrefix(".vault.nook.") && $0.hasSuffix(".tmp") }
+        for copy in VaultMigrationCopy.all(beside: support.appendingPathComponent("vault.nook")) { try Self.remove(copy) }
         for name in leftovers + Self.files.reversed() { try Self.remove(support.appendingPathComponent(name)) }
     }
 

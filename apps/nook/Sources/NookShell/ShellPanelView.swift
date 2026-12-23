@@ -212,7 +212,7 @@ struct ShellPanelView: View {
                 .buttonKind(.secondary)
                 .disabled(model.job != nil || model.updateProgress != nil)
             Button("종료", action: actions.quit)
-                .buttonKind(.standard)
+                .buttonKind(.secondary)
                 .keyboardShortcut("q", modifiers: .command)
         }
         .padding(.horizontal, Space.hairline)

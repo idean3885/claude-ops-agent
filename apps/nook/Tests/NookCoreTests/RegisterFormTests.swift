@@ -40,7 +40,7 @@ final class RegisterFormTests: XCTestCase {
         let saved = try form.build()
         XCTAssertEqual(saved.item.id, item.id)
         XCTAssertEqual(saved.values, [], "바꾸지 않은 칸은 값을 다시 쓰지 않고 참조만 남긴다")
-        XCTAssertEqual(saved.stored("암호", in: contents)?.value, fixtureValue(9))
+        XCTAssertEqual(saved.stored("암호", in: contents)?.content, fixtureValue(9))
     }
 
     // 새 항목의 빈 키는 저장된 값이 없으니 빈 값 그대로다. 수정에서 키를 지우면 그 값은 사라진다(빈 값으로 만드는 길).
@@ -223,80 +223,18 @@ final class RegisterFormRotationTests: XCTestCase {
         XCTAssertFalse(RegisterForm.new.hasUnsavedGeneratedValue)
     }
 
-    // 상황: 이전 버전의 팝오버 회전으로 목적지는 새 값으로 바꿨고 금고에는 보류로만 남아 있다. 수정 화면을 연다.
-    // 기대: 그 키 옆에 보류가 보이고, 넣고 저장하면 키 값이 보류 값이 되며 금고의 보류가 지워진다.
-    func test_보류_값을_넣고_저장하면_그_키의_값이_되고_보류가_지워진다() throws {
-        let draft = try webItem(password: fixtureValue(1))
-        let item = draft.item
-        var contents = try vaultContents(draft)
-        contents.pending = [PendingSecret(valueID: item.fields[1].valueID, value: fixtureValue(2))]
-        var form = RegisterForm.replacing(item, in: contents, pending: Rotation.pending(contents, itemID: item.id))
-        XCTAssertEqual(form.pendingFieldIndex, 1)
-        XCTAssertEqual(form.fields[1].value, "")
-        form.insertPending()
-        XCTAssertTrue(form.pendingInserted)
-        try contents.save(try form.build())
-        XCTAssertEqual(contents.text(contents.item(id: item.id), "암호"), fixtureValue(2))
-        XCTAssertEqual(contents.pending, [])
-    }
-
-    // 상황: 보류가 있는 항목의 다른 값(메모)만 고쳐 저장한다. 기대: 보류는 남는다. 목적지에서 이미 바꾼 새 값일 수 있어 지우면 잃는다.
-    func test_보류를_넣지_않고_저장하면_보류가_남는다() throws {
-        let draft = try webItem(password: fixtureValue(1))
-        let item = draft.item
-        let pending = PendingSecret(valueID: item.fields[1].valueID, value: fixtureValue(2))
-        var contents = try vaultContents(draft)
-        contents.pending = [pending]
-        var form = RegisterForm.replacing(item, in: contents, pending: pending)
-        form.memo = "메모"
-        try contents.save(try form.build())
-        XCTAssertEqual(contents.pending, [pending])
-    }
-
-    // 상황: 보류가 가리키던 키를 지우고 저장하거나 항목을 지운다(삭제 확정). 기대: 넣을 자리(값)가 없어진 보류는 지운다.
-    // 삭제 예정인 동안에는 복구할 수 있어 보류를 남긴다.
-    func test_보류가_가리키는_키나_항목을_지우면_보류도_지운다() throws {
-        let draft = try webItem(password: fixtureValue(1))
-        let item = draft.item
-        let pending = PendingSecret(valueID: item.fields[1].valueID, value: fixtureValue(2))
-        var contents = try vaultContents(draft)
-        contents.pending = [pending]
-        var form = RegisterForm.replacing(item, in: contents, pending: pending)
-        form.removeField(at: 1)
-        try contents.save(try form.build())
-        XCTAssertEqual(contents.pending, [])
-
-        contents = try vaultContents(draft)
-        contents.pending = [pending]
-        let deletedAt = Date(timeIntervalSince1970: 1_800_000_000)
-        contents.delete(id: item.id, at: deletedAt)
-        XCTAssertEqual(contents.pending, [pending])
-        contents.purge(at: deletedAt.addingTimeInterval(VaultContents.deletionGrace))
-        XCTAssertEqual(contents.pending, [])
-    }
-
-    // 보류는 금고 파일에 담겨 앱을 다시 켜도 남고, 수정 화면에서 넣어 저장하면 파일에서도 지워진다.
-    func test_보류는_금고_파일에_남고_넣어_저장하면_파일에서_지워진다() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nook-pending-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let draft = try webItem(password: fixtureValue(1))
-        let item = draft.item
-        let vault = try setUpVault(at: directory.appendingPathComponent("vault.nook"))
-        var contents = try vaultContents(draft)
-        contents.pending = [PendingSecret(valueID: item.fields[1].valueID, value: fixtureValue(4))]
-        try vault.save(contents)
-        XCTAssertEqual(try Rotation.pendingValue(try vault.load(), itemID: item.id), fixtureValue(4))
-        XCTAssertEqual(Rotation.pendingItemIDs(try vault.load()), [item.id])
-
-        let loaded = try vault.load()
-        var form = RegisterForm.replacing(item, in: loaded, pending: Rotation.pending(loaded, itemID: item.id))
-        form.insertPending()
-        try vault.update { try $0.save(try form.build()) }
-        let reloaded = try vault.load()
-        XCTAssertEqual(reloaded.text(reloaded.item(id: item.id), "암호"), fixtureValue(4))
-        XCTAssertEqual(try vault.load().pending, [])
-        XCTAssertThrowsError(try Rotation.pendingValue(try vault.load(), itemID: item.id)) {
-            XCTAssertEqual($0 as? Rotation.Failure, .noPending)
-        }
+    // 상황: 항목을 고치다 Esc 를 누른다. 고친 것이 없거나, 이름만 고쳤거나, 새 암호를 생성해 넣은 채다.
+    // 기대: 고친 것이 없을 때만 바로 닫는다. 생성한 값은 사이트에 이미 넣었을 수 있어 따로 알린다.
+    func test_고친_내용이_있으면_닫기_전에_묻는다() throws {
+        let draft = try webItem()
+        let opened = RegisterForm.replacing(draft.item, in: try vaultContents(draft))
+        XCTAssertEqual(EditorClosing.of(opened, opened: opened), .close)
+        var renamed = opened
+        renamed.name = "다른 이름"
+        XCTAssertEqual(EditorClosing.of(renamed, opened: opened), .confirm)
+        var generated = opened
+        let index = try XCTUnwrap(generated.fields.firstIndex { $0.name == "암호" })
+        generated.fillGenerated(fixtureValue(9), at: index)
+        XCTAssertEqual(EditorClosing.of(generated, opened: opened), .confirmGenerated)
     }
 }

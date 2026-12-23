@@ -60,14 +60,14 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
     init(vault: VaultFile, confirmTouchID: @escaping (String) throws -> Void) {
         self.vault = vault
         self.confirmTouchID = confirmTouchID
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let view = ReferenceView(model: model,
                                  toggle: { [weak self] in self?.toggle($0) },
                                  cancel: { [weak self] in self?.window?.close() },
                                  save: { [weak self] in self?.save() })
-        window.contentView = NSHostingView(rootView: view.toast(toast))
+        window.setGlassContent(view.toast(toast))
         window.delegate = self
         // 열이 펼쳐질 때마다 윈도우 폭을 맞춘다. 왼쪽 위 모서리는 그대로 둬 지나온 열이 움직이지 않는다.
         columnWatch = model.$board.map(\.columns).removeDuplicates().sink { [weak self] _ in
@@ -98,15 +98,21 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
         guard let window, let hosting = window.contentView else { return }
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
-        let contentRect = window.contentRect(forFrameRect: window.frame)
-        let chrome = CGSize(width: window.frame.width - contentRect.width, height: window.frame.height - contentRect.height)
-        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: chrome, content: size) else { return }
+        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: window.glassChrome, content: size) else { return }
         window.setFrame(frame, display: true, animate: window.isVisible)
     }
 
     /// Touch ID 대화상자가 닫히면 다른 앱이 앞으로 올 수 있어 다시 올린다.
     /// 보이는 참조 추가 윈도우의 항목. 닫혀 있으면 nil (#1507 겹치는 저장 막기).
     var openItemID: UUID? { window?.isVisible == true ? model.board.itemID : nil }
+
+    /// 담아 둔 줄이 있으면 묻는다. Esc 도 이 길로 닫는다 (#1571).
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !model.board.rows.isEmpty else { return true }
+        NSAlert.confirmDiscard(on: sender, detail: "담아 둔 참조 \(model.board.rows.count)개를 더하지 않고 닫습니다.",
+                               save: { [weak self] in self?.save() }, discard: { [weak self] in self?.window?.close() })
+        return false
+    }
 
     /// 저장 없이 닫혔으면(취소 · 닫기 버튼) 연 조회 화면으로 돌아간다.
     func windowWillClose(_ notification: Notification) {

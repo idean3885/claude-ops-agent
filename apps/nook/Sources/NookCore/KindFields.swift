@@ -55,7 +55,7 @@ extension VaultContents {
     /// 연결할 수 있는 값. 값마다 하나이고 삭제 예정 항목의 필드는 뺀다.
     public var valueLinks: [ValueLink] {
         var seen: Set<UUID> = []
-        return visibleItems.filter { $0.deletedAt == nil }.flatMap { item in
+        return visibleItems.filter { $0.deletionRequestedAt == nil }.flatMap { item in
             item.fields.compactMap { field in
                 guard let stored = value(id: field.valueID), seen.insert(stored.id).inserted else { return nil }
                 return ValueLink(valueID: stored.id, path: ValuePath.of(item, field: field.name), purpose: field.purpose, isFile: stored.isFile)

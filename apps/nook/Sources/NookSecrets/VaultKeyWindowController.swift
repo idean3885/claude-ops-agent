@@ -47,7 +47,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
     init(vault: VaultFile, lock: VaultLock) {
         self.vault = vault
         self.lock = lock
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Nook 금고"
         super.init(window: window)
@@ -60,7 +60,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
             chooseBackup: { [weak self] in self?.chooseBackup() },
             submitCode: { [weak self] in self?.submitCode() }
         ))
-        window.contentView = NSHostingView(rootView: view)
+        window.setGlassContent(view)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -242,8 +242,12 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         case RecoveryCode.Failure.malformed, KeySlots.Failure.wrongRecoveryCode:
             return "복구 코드가 일치하지 않습니다."
         case KeySlots.Failure.missingSlot, KeySlots.Failure.malformedSlot, VaultFile.Failure.notVault,
-             VaultFile.Failure.unsupportedVersion, VaultFile.Failure.unreadable:
+             VaultFile.Failure.unreadable:
             return "금고 파일이 아니거나 손상됐습니다."
+        case VaultFile.Failure.unsupportedVersion:
+            return "더 새로운 Nook 에서 저장한 금고입니다. Nook 을 업데이트한 뒤 다시 하세요."
+        case VaultFile.Failure.migrationCopyFailed:
+            return "이전 금고의 사본을 만들지 못해 저장하지 않았습니다. 디스크 공간을 확인한 뒤 다시 하세요."
         case VaultFile.Failure.alreadyExists:
             return "이미 금고가 있습니다. 지금 금고를 덮어쓰지 않습니다."
         case EnclaveFailure.touchIDUnavailable(let cause):
@@ -303,9 +307,9 @@ private struct VaultKeyView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("새 금고 만들기", action: actions.startNew)
-                    .buttonKind(.standard)
+                    .buttonKind(.secondary)
                 Button("백업에서 복구", action: actions.startRestore)
-                    .buttonKind(.standard)
+                    .buttonKind(.secondary)
             }
         }
     }
@@ -389,7 +393,7 @@ private struct VaultKeyView: View {
             if restoring {
                 HStack {
                     Button("백업 파일 고르기", action: actions.chooseBackup)
-                        .buttonKind(.standard)
+                        .buttonKind(.secondary)
                     Text(model.backupFileName ?? "고르지 않음")
                         .textStyle(.note)
                 }

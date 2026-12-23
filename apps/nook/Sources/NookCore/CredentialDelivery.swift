@@ -199,7 +199,7 @@ public final class AdapterPort: CredentialDeliveryPort {
     }
 
     public func plan(_ request: DeliveryRequest, registry: [AdapterRegistration]) throws -> DeliveryPlan {
-        guard let registration = registry.first(where: { $0.kind == request.adapter }) else {
+        guard let registration = registry.first(where: { $0.id == request.adapter }) else {
             throw AdapterRejection.unknownAdapter(request.adapter)
         }
         let adapter = try self.adapter(for: registration)
@@ -258,9 +258,9 @@ public final class AdapterPort: CredentialDeliveryPort {
     }
 
     private func adapter(for registration: AdapterRegistration) throws -> CredentialAdapter {
-        if let adapter = adapters.first(where: { $0.kind == registration.kind }) { return adapter }
+        if let adapter = adapters.first(where: { $0.kind == registration.id }) { return adapter }
         if case .sha256 = registration.pin, let adapter = programAdapter(registration) { return adapter }
-        throw AdapterRejection.unknownAdapter(registration.kind)
+        throw AdapterRejection.unknownAdapter(registration.id)
     }
 
     static func rejection(_ error: Error, otherwise: AdapterRejection = .launchFailed) -> AdapterRejection {

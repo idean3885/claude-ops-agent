@@ -61,8 +61,8 @@ extension VaultContents {
 
     /// 참조를 더한 뒤의 금고 본문. 이 본문은 그대로다. 필드를 더할 뿐이라 지워지는 값은 없다. 저장 검사(save)를 모두 거친다.
     public func addingReference(_ addition: ReferenceAddition) throws -> VaultContents {
-        guard var target = item(id: addition.itemID), target.deletedAt == nil else { throw ReferenceRejection.unknownItem }
-        guard addition.sourceItemID != addition.itemID, let source = item(id: addition.sourceItemID), source.deletedAt == nil else {
+        guard var target = item(id: addition.itemID), target.deletionRequestedAt == nil else { throw ReferenceRejection.unknownItem }
+        guard addition.sourceItemID != addition.itemID, let source = item(id: addition.sourceItemID), source.deletionRequestedAt == nil else {
             throw ReferenceRejection.unknownSource
         }
         guard let sourceField = source.field(named: addition.sourceFieldName), let stored = value(id: sourceField.valueID) else {

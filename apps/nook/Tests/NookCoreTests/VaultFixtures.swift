@@ -43,7 +43,7 @@ func realPath(_ path: String) -> String {
 extension VaultContents {
     /// 항목의 그 칸이 참조하는 값. 테스트 대조에만 쓴다.
     func text(_ item: VaultItem?, _ fieldName: String) -> String? {
-        item?.field(named: fieldName).flatMap { value(id: $0.valueID)?.value }
+        item?.field(named: fieldName).flatMap { value(id: $0.valueID)?.content }
     }
 }
 
@@ -56,7 +56,7 @@ extension ItemDraft {
 
     /// 칸 순서대로 저장할 값의 내용.
     func storedValues(in contents: VaultContents = VaultContents()) -> [String?] {
-        item.fields.map { stored($0.name, in: contents)?.value }
+        item.fields.map { stored($0.name, in: contents)?.content }
     }
 }
 
@@ -144,4 +144,25 @@ final class FakeEnclave: EnclaveKeyStore {
 final class TestClock {
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
+}
+
+/// 지금 본문을 스키마 버전 2 · 3 의 모양으로 바꾼 것. 이름이 바뀐 키를 이전 이름으로 두고, 그때 없던 키는 뺀다. 버전 2 의 값에는 이름이 없다.
+/// 실제 이전 코드가 쓴 본문은 VaultMigrationTests 가 본다.
+func olderBody(_ contents: VaultContents, version: Int) throws -> [String: Any] {
+    func renamed(_ object: [String: Any], _ keys: [String: String?]) -> [String: Any] {
+        var object = object
+        for (key, old) in keys {
+            let value = object.removeValue(forKey: key)
+            if let old, let value { object[old] = value }
+        }
+        return object
+    }
+    var body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as! [String: Any]
+    body["formatVersion"] = version
+    body["tags"] = nil
+    body["pending"] = [Any]()
+    body["items"] = (body["items"] as! [[String: Any]]).map { renamed($0, ["tagIDs": nil, "deletionRequestedAt": "deletedAt"]) }
+    body["values"] = (body["values"] as! [[String: Any]]).map { renamed($0, version == 2 ? ["content": "value", "name": nil] : ["content": "value"]) }
+    body["registeredPrograms"] = (body["registeredPrograms"] as! [[String: Any]]).map { renamed($0, ["id": "kind"]) }
+    return body
 }

@@ -12,11 +12,9 @@ enum SecretClipboard {
     static let clearAfter: TimeInterval = 60
     private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
-    /// 등록 · 수정 화면의 「생성」: 새 암호를 만들어 복사하고 그 값을 돌려준다(그 키 칸에 넣는다). 저장이 확정이다.
-    static func copyNewPassword(rule: PasswordRule) -> String {
-        let password = PasswordGenerator.make(rule: rule)
-        write(password)
-        return password
+    /// 암호 생성기에서 클릭한 새 암호 (#1571). 생성기가 만든 것만 받는다.
+    static func copyGenerated(_ session: GeneratorSession) {
+        write(session.current.password)
     }
 
     /// 조회 화면에서 고른 텍스트 필드 하나를 복사한다. 금고에서 꺼낸 칸만 받는다. 파일 키는 복사하지 않는다 (#1479).

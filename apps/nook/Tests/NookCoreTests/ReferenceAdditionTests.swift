@@ -276,7 +276,7 @@ final class ReferenceAdditionTests: XCTestCase {
                       "항목 삭제 확인이 「항목 › 필드」가 아니다")
 
         XCTAssertTrue(contents.delete(id: first.item.id, at: now) { _ in true })
-        XCTAssertNotNil(contents.item(id: first.item.id)?.deletedAt)
+        XCTAssertNotNil(contents.item(id: first.item.id)?.deletionRequestedAt)
         try contents.restore(id: first.item.id, at: now.addingTimeInterval(60))
         XCTAssertTrue(try contents.typingSteps(for: contents.item(id: first.item.id)!) == [.text("dummy-user"), .tab, .text(fixtureValue(1))],
                       "복구하면 값도 그대로 쓰인다")
@@ -354,7 +354,7 @@ final class ReferenceAdditionTests: XCTestCase {
 
     // 상황: 형식 2 금고(값에 이름 없음)를 새 앱이 연다. 값 하나를 A 의 「암호」와 B 의 「pw」가 함께 쓰고, B 에는 따로 「암호」 값이 있다.
     // 기대: 값 이름은 처음 쓰는 필드의 이름으로 채우고, 같은 항목(B)의 두 값이 같은 이름이 되면 뒤 값에 번호를 붙여 가른다.
-    // 다시 쓴 금고(형식 3)는 이름을 그대로 담는다. 같은 항목의 두 값이 같은 이름이면 이름으로 두 값을 가를 수 없다.
+    // 다시 쓴 금고는 이름을 그대로 담는다. 같은 항목의 두 값이 같은 이름이면 이름으로 두 값을 가를 수 없다.
     func test_형식_2_금고를_옮기면_값_이름을_채우고_같은_항목_안에서는_가른다() throws {
         let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
         var second = ItemDraft(item: VaultItem(environment: "dev", name: "B", destination: .none, fields: [], inputOrder: []))
@@ -362,19 +362,13 @@ final class ReferenceAdditionTests: XCTestCase {
         second.addText("암호", fixtureValue(2))
         let current = try vaultContents(first, second)
 
-        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
-        json["formatVersion"] = 2
-        json["values"] = (json["values"] as? [[String: Any]])?.map { value -> [String: Any] in
-            var value = value
-            value["name"] = nil
-            return value
-        }
+        let json = try olderBody(current, version: 2)
         let migrated = try JSONDecoder().decode(VaultContents.self, from: JSONSerialization.data(withJSONObject: json))
 
         func names(_ item: VaultItem) -> [String?] { item.fields.map { migrated.value(id: $0.valueID)?.name } }
         XCTAssertEqual(names(try XCTUnwrap(migrated.item(id: first.item.id))), ["아이디", "암호"])
         XCTAssertEqual(names(try XCTUnwrap(migrated.item(id: second.item.id))), ["암호", "암호 2"])
-        XCTAssertEqual(migrated.formatVersion, 3)
+        XCTAssertEqual(migrated.formatVersion, VaultContents.currentFormatVersion)
 
         let reopened = try JSONDecoder().decode(VaultContents.self, from: JSONEncoder().encode(migrated))
         XCTAssertEqual(reopened, migrated)

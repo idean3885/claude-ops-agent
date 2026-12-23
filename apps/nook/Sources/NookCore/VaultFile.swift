@@ -76,6 +76,8 @@ public final class VaultFile {
         /// 매직이 다르거나 머리가 잘렸다.
         case notVault
         case unsupportedVersion
+        /// 스키마를 바꾸기 전 사본을 만들지 못했다. 금고 파일은 그대로다.
+        case migrationCopyFailed
         /// 키가 다르거나 내용이 바뀌어 봉인이 열리지 않는다.
         case unreadable
         /// 임시 파일 쓰기 · 이름 바꾸기 실패. errno 만 담는다.
@@ -124,8 +126,9 @@ public final class VaultFile {
         let file = try Data(contentsOf: url)
         let header = try VaultHeader.split(file).header
         let key = try keySource.masterKey(for: header)
-        var contents = try Self.open(file, key: key)
+        var (contents, version) = try Self.openVersioned(file, key: key)
         let result = try change(&contents)
+        try keepBeforeMigration(file, version: version)
         try write(try Self.seal(contents, header: header, key: key))
         return result
     }
@@ -139,7 +142,16 @@ public final class VaultFile {
     /// 다시 감싸기: source(지금 금고 또는 백업 사본)를 key 로 열어 새 머리로 봉인해 이 자리에 쓴다.
     /// 머리가 본문의 추가 인증 데이터라 머리만 바꿔 끼울 수 없고 본문을 다시 봉인한다.
     public func rewrite(from source: Data, header: VaultHeader, key: SymmetricKey) throws {
-        try write(try Self.seal(try Self.open(source, key: key), header: header, key: key))
+        let (contents, version) = try Self.openVersioned(source, key: key)
+        let sealed = try Self.seal(contents, header: header, key: key)
+        try keepBeforeMigration(source, version: version)
+        try write(sealed)
+    }
+
+    /// 이전 스키마로 저장된 파일을 지금 스키마로 덮어쓰기 직전에 사본을 둔다. 사본을 만들지 못하면 저장하지 않는다.
+    private func keepBeforeMigration(_ file: Data, version: Int) throws {
+        guard version < VaultContents.currentFormatVersion else { return }
+        try VaultMigrationCopy.keep(file, version: version, beside: url)
     }
 
     /// 지금 파일의 머리. 지문 확인(VaultLock.confirm)이 감싼 키 자리를 푼다. 키를 꺼내지 않는다.
@@ -177,6 +189,11 @@ public final class VaultFile {
     }
 
     public static func open(_ file: Data, key: SymmetricKey) throws -> VaultContents {
+        try openVersioned(file, key: key).contents
+    }
+
+    /// 지금 스키마로 변환한 본문과, 파일에 저장돼 있던 스키마 버전.
+    static func openVersioned(_ file: Data, key: SymmetricKey) throws -> (contents: VaultContents, version: Int) {
         let (_, headerBytes, body) = try VaultHeader.split(file)
         let plain: Data
         do {
@@ -186,8 +203,10 @@ public final class VaultFile {
         }
         let contents = try JSONDecoder().decode(VaultContents.self, from: plain)
         guard contents.formatVersion == VaultContents.currentFormatVersion else { throw Failure.unsupportedVersion }
-        return contents
+        return (contents, try JSONDecoder().decode(StoredVersion.self, from: plain).formatVersion)
     }
+
+    private struct StoredVersion: Decodable { let formatVersion: Int }
 
     /// 임시 파일을 0600 으로 만들어 다 쓰고 디스크에 내린 뒤 rename 으로 바꾼다. 디렉토리가 없으면 0700 으로 만든다.
     static func writeAtomically(_ data: Data, to url: URL) throws {

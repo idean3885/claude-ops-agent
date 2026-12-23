@@ -1,4 +1,5 @@
 import AppKit
+import NookDesign
 
 /// 도구 막대의 회색 밝기와 불투명도. 사람이 도구 막대의 톱니바퀴에서 바꾸고 다음 캡처에도 쓴다 (#1488).
 struct ToolbarStyle: Equatable {
@@ -15,7 +16,11 @@ struct ToolbarStyle: Equatable {
     var brightness: CGFloat
     var opacity: CGFloat
 
-    var fill: NSColor { NSColor(white: brightness, alpha: opacity) }
+    /// 사람이 고른 밝기의 회색에 Nook 톤을 옅게 더한다 (#1571).
+    var fill: NSColor {
+        let tint = ToneStyle.toolbarTint
+        return NSColor(srgbRed: brightness * tint.red, green: brightness * tint.green, blue: min(brightness * tint.blue, 1), alpha: opacity)
+    }
     /// 어두운 바탕이면 아이콘과 글자를 밝게 한다.
     var isDark: Bool { brightness < 0.5 }
 

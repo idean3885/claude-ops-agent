@@ -73,17 +73,17 @@ final class KindFieldsTests: XCTestCase {
         XCTAssertFalse(form.fields[1].value.contains("p1"), "가리는 값은 화면 상태에 싣지 않는다")
         let draft = try form.build()
         XCTAssertEqual(draft.item.field(named: "암호")?.valueID, stored.id)
-        XCTAssertEqual(draft.values.map(\.value), ["other"])
+        XCTAssertEqual(draft.values.map(\.content), ["other"])
         try vault.save(draft)
-        try vault.save(try XCTUnwrap(vault.items.first), values: [VaultValue(id: stored.id, name: stored.name, kind: .text, value: "p2", isSecret: true, fileName: nil)])
-        XCTAssertEqual(vault.value(id: try XCTUnwrap(vault.item(id: draft.item.id)?.field(named: "암호")).valueID)?.value, "p2")
+        try vault.save(try XCTUnwrap(vault.items.first), values: [VaultValue(id: stored.id, name: stored.name, kind: .text, content: "p2", isSecret: true, fileName: nil)])
+        XCTAssertEqual(vault.value(id: try XCTUnwrap(vault.item(id: draft.item.id)?.field(named: "암호")).valueID)?.content, "p2")
     }
 
     // 상황: 비밀이 아닌 값(이관한 계정)과 파일 키에 연결한다. 화면 상태에는 비밀이 아닌 값도 싣지 않아 비어 있다.
     // 기대: 원래 값을 새로 쓰지 않는다. 쓰면 원래 항목의 값이 빈 값으로 덮인다.
     func test_비밀이_아닌_값과_파일_키도_연결만_하고_덮지_않는다() throws {
-        let account = VaultValue(id: UUID(), name: "계정", kind: .text, value: "me", isSecret: false, fileName: nil)
-        let key = VaultValue(id: UUID(), name: "파일 키", kind: .file, value: Data("k".utf8).base64EncodedString(), isSecret: true, fileName: "k.pem")
+        let account = VaultValue(id: UUID(), name: "계정", kind: .text, content: "me", isSecret: false, fileName: nil)
+        let key = VaultValue(id: UUID(), name: "파일 키", kind: .file, content: Data("k".utf8).base64EncodedString(), isSecret: true, fileName: "k.pem")
         var form = RegisterForm.creating(.ssh)
         form.name = "서버"
         for (index, stored) in [(1, account), (2, key)] {
@@ -104,7 +104,7 @@ final class KindFieldsTests: XCTestCase {
         form.unlink(at: 1)
         form.fields[1].value = "mine"
         try vault.save(try form.build())
-        XCTAssertEqual(vault.value(id: stored.id)?.value, "p1")
+        XCTAssertEqual(vault.value(id: stored.id)?.content, "p1")
         XCTAssertEqual(vault.values.count, 3)
     }
 

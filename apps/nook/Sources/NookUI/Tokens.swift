@@ -6,6 +6,8 @@ import SwiftUI
 
 /// 여백과 간격. 작은 것부터 쓰임으로 이름을 붙였다.
 public enum Space {
+    /// 이어 붙은 면(스크롤 마스크). 사이에 틈이 있으면 그 줄의 내용이 보이지 않는다.
+    public static let none: CGFloat = 0
     /// 제목과 부제 사이, 머리 · 꼬리 줄의 좌우 맞춤, 작은 뱃지의 위아래 여백.
     public static let hairline: CGFloat = 2
     /// 라벨과 칸 사이, 촘촘한 목록 줄 사이.
@@ -33,12 +35,21 @@ public enum Radius {
     public static let field: CGFloat = 5
 }
 
+/// 글자 버튼과 글자 메뉴의 크기 (#1571). 역할과 따로 정한다. 나란히 놓인 버튼끼리는 같은 크기를 쓴다.
+public enum ButtonSize {
+    public static let standard = ControlSize.small
+}
+
 /// 여러 줄이 맞춰야 하는 열의 폭.
 public enum Column {
     /// 왼쪽 라벨 열. 칸 이름 열 글자 안팎이 들어간다. 칸 이름을 고치는 칸도 같은 폭으로 둬 줄의 시작을 맞춘다.
     public static let label: CGFloat = 90
     /// 목록 줄의 삭제 · 복구 버튼 자리. 「삭제」와 「복구」가 같은 자리 · 같은 폭이라 두 번째 클릭이 「복구」에 닿는다 (#1485).
     public static let slotButton: CGFloat = 24
+    /// 특수문자 한 글자 · 순서 번호의 칸.
+    public static let symbol: CGFloat = 22
+    /// 목록에서 이름을 고치는 입력란의 최소 폭 (#1571).
+    public static let rename: CGFloat = 240
     /// 편집 화면 필드 줄의 용도 선택.
     public static let purpose: CGFloat = 86
     /// 상단 바 팝오버의 폭 (#1552). 셸과 Secrets 팝오버가 같은 폭이라 탭을 바꿔도 같은 자리 · 같은 폭이다.
@@ -86,6 +97,10 @@ public enum MenuBarLook {
 public enum Duration {
     /// 토스트 (#1512). 「항목 › 필드」 한 줄을 읽을 만큼이다.
     public static let toast: TimeInterval = 4
+    /// 줄어든 글자에 마우스를 올린 뒤 전체를 보이기까지 (#1571). 목록을 훑고 지나갈 때는 뜨지 않을 만큼이다.
+    public static let tip: TimeInterval = 0.3
+    /// 클릭해서 복사한 자리에 「복사 완료!」가 머무는 시간 (#1571).
+    public static let copied: TimeInterval = 1.5
     /// 틀린 입력을 알리는 흔들림.
     public static let shake: TimeInterval = 0.4
 }
@@ -136,25 +151,41 @@ public enum Palette {
     public static let muted = Color.secondary
     public static let warning = Color.orange
     public static let ok = Color.green
+    /// 유리 바탕의 톤 (#1571). 값은 ToneStyle 하나다.
+    public static func tone(_ scheme: ColorScheme) -> [Color] {
+        (scheme == .dark ? ToneStyle.dark : ToneStyle.light).map(Color.init(rgb:))
+    }
+    /// 카드 유리: 톤 위에 얹는 흰빛 · 위쪽 가장자리의 빛 · 아래 그림자 (#1571).
+    public static func cardGlass(_ scheme: ColorScheme) -> Color { .white.opacity(scheme == .dark ? 0.06 : 0.5) }
+    public static func cardHighlight(_ scheme: ColorScheme) -> Color { .white.opacity(scheme == .dark ? 0.22 : 0.9) }
+    public static let cardShadow = Color.black.opacity(0.08)
+    public static let cardShadowRadius: CGFloat = 8
+    public static let cardShadowOffset: CGFloat = 3
     /// 카드 테두리. 값은 Nook Capture 의 도구 막대와 같이 쓴다(SurfaceStyle).
     public static let cardBorder = Color.primary.opacity(SurfaceStyle.borderOpacity)
     public static let cardBorderWidth = SurfaceStyle.borderWidth
     /// 가로 구분선(SeparatorLine)의 색과 가운데 두께 (#1552). 카드 테두리보다 조금 진해 카드 안 묶음 경계가 보인다.
     public static let separator = Color.primary.opacity(0.16)
-    /// 스크롤 가장자리에서 이어지는 내용이 있음을 알리는 그라데이션의 가장 진한 쪽 (#1558).
-    public static let scrollShade = Color.primary.opacity(0.18)
     public static let separatorThickness: CGFloat = 1.5
     /// 가로 구분선 양 끝의 얇아지는 구간 길이. 그 사이는 같은 굵기이고, 선 길이는 카드 안쪽 폭을 따른다.
     /// 큰 화면을 지원하게 되면 이 값을 폭에 대한 비율로 바꾼다.
     public static let separatorTaper: CGFloat = 24
     /// 마우스를 올린 테두리 없는 버튼의 배경. 어느 줄의 어느 버튼을 누를지 보이게 한다. 값은 Nook Capture 와 같이 쓴다.
     public static let hoverFill = Color.primary.opacity(HoverStyle.opacity)
+    /// 태그 이름표와 켜진 글자 칸의 배경 (#1571).
+    public static let tagFill = Color.primary.opacity(0.07)
     /// 열 보기에서 고른 줄 · 놓을 필드의 배경 (#1507). 어느 항목 · 필드에 값을 놓는지 보이게 한다.
     public static let selectedFill = Color.accentColor.opacity(0.18)
     /// 미리보기 바탕 (#1552). 캡처 도구 막대 예시를 흰 화면 위에 놓아, 바꾼 밝기 · 불투명도가 실제 화면에서처럼 보이게 한다.
     public static let previewBackdrop = Color.white
     /// 토스트의 배경 (#1512). 내용 위에 겹쳐 뜨므로 뒤 글자가 비치지 않게 불투명하다.
     public static let toastFill = Color(nsColor: .windowBackgroundColor)
+}
+
+extension Color {
+    init(rgb: UInt32) {
+        self.init(.sRGB, red: Double(rgb >> 16 & 0xFF) / 255, green: Double(rgb >> 8 & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255)
+    }
 }
 
 /// 글꼴과 글자 색을 묶은 글자 모양. `.textStyle(.note)` 로 쓴다.

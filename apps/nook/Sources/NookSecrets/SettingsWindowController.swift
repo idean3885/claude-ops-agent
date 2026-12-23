@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import NookCore
+import NookModules
 import NookUI
 import SwiftUI
 
@@ -18,7 +20,8 @@ struct VaultSectionState: Equatable {
     var items: [VaultItem] = []
     /// 로그인 항목마다 목록에 보일 URL (#1564).
     var urls: [UUID: String] = [:]
-    var rotationPending: Set<UUID> = []
+    /// 태그 목록. 순서대로다 (ADR-0062).
+    var tags: [VaultTag] = []
     /// 금고의 인증 방식 (ADR-0061). 금고가 없거나 머리를 읽지 못하면 nil.
     var policy: UnlockPolicy?
     /// 손쉬운 사용이 꺼져 「입력」이 타이핑하지 못한다. 켤 때만 안내 줄이 보인다 (#1552, 이전에는 팝오버에 있었다).
@@ -35,11 +38,17 @@ struct VaultSectionActions {
     let delete: (UUID) -> Void
     let restore: (UUID) -> Void
     let openAccessibilitySettings: () -> Void
+    /// 목록에서 고친 이름을 저장한다. 저장하지 못한 이유는 앱이 알린다.
+    let rename: (UUID, String) -> Void
+    let tags: TagActions
 }
 
 struct VaultSectionView: View {
     let state: VaultSectionState
     let actions: VaultSectionActions
+    @ObservedObject var renaming: NameEditing
+    /// 이 태그의 항목만 본다.
+    @State private var filter: UUID?
     /// 헤더(상태 줄 · 항목 수 · 안내)를 고정하고 목록만 스크롤하는가 (#1552). 풀면 헤더도 목록과 함께 스크롤된다.
     /// 어느 쪽이든 스크롤은 카드 안에서만 일어나고, 카드 틀(테두리 · 바닥)은 같은 자리에 남는다.
     let pinned: Bool
@@ -71,12 +80,19 @@ struct VaultSectionView: View {
     private var header: some View {
         statusRow
         HStack {
-            SectionTitle("항목 \(state.items.filter { $0.deletedAt == nil }.count)개")
+            SectionTitle("항목 \(state.items.filter { $0.deletionRequestedAt == nil }.count)개")
             Spacer()
             IconButton(.add, help: "항목 등록", action: actions.openRegister)
         }
-        Text("⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
-            .textStyle(.fine)
+        if let tag = filtered {
+            HStack(spacing: Space.row) {
+                TagChip(tag.name, remove: { filter = nil })
+                Text("태그의 항목만 보는 중").textStyle(.fine)
+            }
+        } else {
+            Text("⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
+                .textStyle(.fine)
+        }
         // 헤더와 목록의 경계 (#1552).
         SeparatorLine()
     }
@@ -116,12 +132,31 @@ struct VaultSectionView: View {
     private var rows: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             VStack(alignment: .leading, spacing: Space.tight) {
-                ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true, urls: state.urls)) { row in
-                    ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
-                                 type: actions.type, delete: actions.delete, restore: actions.restore)
+                ForEach(groups) { group in
+                    // 태그가 하나도 없으면 이전처럼 이름순 목록 하나다. 태그가 있을 때만 묶음 제목을 둔다 (ADR-0062).
+                    if !state.tags.isEmpty, filtered == nil {
+                        Text(group.tag?.name ?? "태그 없음")
+                            .textStyle(.subsectionTitle)
+                            .foregroundStyle(Palette.muted)
+                            .padding(.top, Space.row)
+                            .padding(.horizontal, Space.tight)
+                    }
+                    ForEach(ItemListRow.rows(group.items, at: Date(), showsInput: true, urls: state.urls, tags: state.tags,
+                                             under: filtered?.id ?? group.tag?.id)) { row in
+                        ItemListLine(row: row, open: actions.openItem, type: actions.type, delete: actions.delete, restore: actions.restore,
+                                     draftName: renaming.id == row.id ? $renaming.text : nil, renaming: renaming, filter: { filter = $0.id })
+                    }
                 }
             }
         }
+    }
+
+    /// 지운 태그로 보고 있었으면 전체 목록으로 돌아간다.
+    private var filtered: VaultTag? { state.tags.first { $0.id == filter } }
+
+    private var groups: [TagGroup] {
+        guard let tag = filtered else { return TagGroup.make(state.items, tags: state.tags) }
+        return TagGroup.make(state.items.filter { $0.tagIDs.contains(tag.id) }, tags: [tag])
     }
 
     private var light: StatusLight {
@@ -273,7 +308,7 @@ struct PurposeReviewView: View {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
-                    .buttonKind(.standard)
+                    .buttonKind(.secondary)
                 Button("바꾸기", action: apply)
                     .buttonKind(.primary)
                     .disabled(model.chosenChanges.isEmpty)
@@ -501,7 +536,7 @@ struct ProgramRegistrationView: View {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
-                    .buttonKind(.standard)
+                    .buttonKind(.secondary)
                 Button("등록", action: register)
                     .buttonKind(.primary)
             }
@@ -539,6 +574,8 @@ final class SettingsModel: ObservableObject {
     @Published var vault = VaultSectionState()
     @Published var backup = BackupSectionState()
     @Published var adapters = AdapterSectionState()
+    /// 목록에서 이름을 고치는 상태 (#1571).
+    let renaming = NameEditing()
     /// 톱니바퀴 안의 설정 화면을 보는 중이다. 아니면 항목 목록이다.
     @Published var showsSettings = false
     /// 팝오버의 안내 줄로 열었으면 그 섹션으로 옮긴다.
@@ -546,7 +583,7 @@ final class SettingsModel: ObservableObject {
 }
 
 /// 금고 윈도우. ⌘Z 는 이 윈도우의 목록에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
-final class SettingsWindow: NSWindow {
+final class SettingsWindow: GlassWindow {
     private let deletionUndo = UndoManager()
     override var undoManager: UndoManager? { deletionUndo }
 
@@ -563,6 +600,8 @@ struct SettingsView: View {
     let backupActions: BackupSectionActions
     let agentActions: AgentSectionActions
     let adapterActions: AdapterSectionActions
+    /// 지금 내용의 높이. 잠긴 화면은 윈도우를 여기에 맞춘다.
+    let naturalHeight: (CGFloat) -> Void
 
     /// 금고 머리 고정 (#1552). 켜 두는 것이 기본이고 다시 열어도 남는다.
     @AppStorage("vaultHeaderPinned") private var pinned = true
@@ -571,14 +610,19 @@ struct SettingsView: View {
         Group {
             if model.showsSettings { settings } else { items }
         }
-        // 목록 · 설정은 높이를 고정해 그 안에서 스크롤하고, 잠긴 금고는 상태 줄 높이만큼만 띄운다 (#1552).
-        .frame(width: 500, height: Self.fillsHeight(showsSettings: model.showsSettings, access: model.vault.access) ? 620 : nil)
+        // 잠긴 화면은 윈도우가 아직 작아도 제 높이를 알린다. 눌린 높이를 알리면 카드 아래가 잘린다.
+        .fixedSize(horizontal: false, vertical: VaultWindowLayout(showsSettings: model.showsSettings, access: model.vault.access) == .locked)
+        // 목록 · 설정은 윈도우를 채우고 그 안에서 스크롤한다. 잠긴 금고는 상태 줄 높이만큼만 띄운다 (#1552). 크기는 VaultWindowLayout 이 정한다.
+        .background(GeometryReader { proxy in
+            Color.clear.onAppear { naturalHeight(proxy.size.height) }.onChange(of: proxy.size.height) { naturalHeight($0) }
+        })
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     /// 카드 틀은 헤더 고정 여부와 상관없이 같은 자리다. 스크롤은 카드 안에서만 일어난다 (#1552).
     private var items: some View {
         VStack(alignment: .leading, spacing: Space.section) {
-            VaultSectionView(state: model.vault, actions: vaultActions, pinned: pinned, togglePin: { pinned.toggle() }) {
+            VaultSectionView(state: model.vault, actions: vaultActions, renaming: model.renaming, pinned: pinned, togglePin: { pinned.toggle() }) {
                 model.showsSettings = true
             }
             // 사람이 할 일은 카드 아래 경고 줄로 알리고, 누르면 할 곳으로 간다. 이전에 팝오버에 있던 손쉬운 사용 · 에이전트 안내도 여기다 (#1552).
@@ -612,11 +656,6 @@ struct SettingsView: View {
         .textButtonHover()
     }
 
-    /// 윈도우를 목록 높이로 채우는가. 항목 목록(열린 금고)이나 설정 화면일 때다.
-    static func fillsHeight(showsSettings: Bool, access: VaultAccess) -> Bool {
-        showsSettings || access == .unlocked
-    }
-
     private var settings: some View {
         ScrollViewReader { proxy in
             ScrollArea {
@@ -627,6 +666,10 @@ struct SettingsView: View {
                     }
                     VaultUpkeepView(access: model.vault.access, policy: model.vault.policy, actions: upkeepActions)
                         .id(SettingsSection.vault)
+                    if model.vault.access == .unlocked {
+                        TagSectionView(tags: model.vault.tags, items: model.vault.items.filter { $0.deletionRequestedAt == nil }, actions: vaultActions.tags)
+                            .id(SettingsSection.tags)
+                    }
                     BackupSectionView(state: model.backup, actions: backupActions)
                         .id(SettingsSection.backup)
                     AgentSectionView(model: agent, actions: agentActions)
@@ -649,19 +692,80 @@ struct SettingsView: View {
     }
 }
 
-final class SettingsWindowController: NSWindowController {
+/// 금고 윈도우의 화면마다 다른 크기 (#1571). 목록의 크기만 기억한다. 설정은 단추와 표가 있어 더 넓어야 하고, 목록으로 돌아오면 목록의 크기로 돌아온다.
+enum VaultWindowLayout: Equatable {
+    case locked, list, settings
+
+    init(showsSettings: Bool, access: VaultAccess) {
+        self = showsSettings ? .settings : access == .unlocked ? .list : .locked
+    }
+
+    /// 이보다 줄이면 단추가 잘리거나 이름이 거의 보이지 않는다.
+    var minimum: CGSize { CGSize(width: self == .settings ? 460 : 340, height: 320) }
+
+    static let remembered = RememberedSize(key: "vaultWindowSize", standard: CGSize(width: 500, height: 652))
+}
+
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let model = SettingsModel()
+    private var layout = VaultWindowLayout.locked
+    private var lockedHeight: CGFloat = 0
+    private var layoutWatch: AnyCancellable?
 
     init(agent: AgentStatusModel, vault: VaultSectionActions, upkeep: VaultUpkeepActions, backup: BackupSectionActions, agentActions: AgentSectionActions,
          adapters: AdapterSectionActions) {
-        let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "금고"
         super.init(window: window)
-        window.contentView = NSHostingView(rootView: SettingsView(model: model, agent: agent, vaultActions: vault, upkeepActions: upkeep,
-                                                                  backupActions: backup, agentActions: agentActions,
-                                                                  adapterActions: adapters))
+        model.renaming.name = { [weak self] id in self?.model.vault.items.first { $0.id == id }?.name }
+        model.renaming.save = vault.rename
+        // 이름을 고치는 중이면 고치기만 취소하고 윈도우는 둔다.
+        window.onEscape = { [weak self] in self?.model.renaming.cancel() ?? false }
+        // 빈 곳이나 다른 줄을 누르면 고치던 이름을 버리고 끝낸다. 저장은 Return 만이다.
+        window.onClickOutsideField = { [weak self] in self?.model.renaming.cancel() }
+        let hosting = window.setGlassContent(SettingsView(model: model, agent: agent, vaultActions: vault, upkeepActions: upkeep,
+                                            backupActions: backup, agentActions: agentActions,
+                                            adapterActions: adapters,
+                                            naturalHeight: { [weak self] height in DispatchQueue.main.async { self?.fitLocked(height) } }))
+        hosting.sizingOptions = []
+        window.delegate = self
+        apply(.locked)
         window.center()
+        layoutWatch = Publishers.CombineLatest(model.$showsSettings, model.$vault.map(\.access))
+            .map(VaultWindowLayout.init(showsSettings:access:)).removeDuplicates().dropFirst()
+            // @Published 는 값이 바뀌기 직전에 알린다. 그 자리에서 크기를 바꾸면 이전 상태로 다시 그려 화면이 한 단계 늦는다.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] layout in self?.apply(layout) }
+    }
+
+    private func apply(_ layout: VaultWindowLayout) {
+        guard let window else { return }
+        self.layout = layout
+        let size = allowed(VaultWindowLayout.remembered.value, in: window)
+        window.setFrame(WindowFit.resized(window.frame, to: size, minimum: allowed(.zero, in: window), visible: window.screen?.visibleFrame), display: true)
+    }
+
+    /// 지금 화면에서 둘 수 있는 크기. 잠긴 화면은 상태 줄뿐이라 높이를 조절하지 않는다.
+    private func allowed(_ size: CGSize, in window: NSWindow) -> CGSize {
+        let minimum = layout.minimum
+        return CGSize(width: max(size.width, minimum.width),
+                      height: layout == .locked ? lockedHeight + window.glassChrome.height : max(size.height, minimum.height))
+    }
+
+    /// 끌어서 조절할 때의 최소 크기. window.minSize 는 정해도 0 으로 읽혀 쓰지 못했다(SwiftUI 내용을 넣은 이 윈도우에서 실측 2026-12-23, macOS 26.5.1).
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { allowed(frameSize, in: sender) }
+
+    private func fitLocked(_ height: CGFloat) {
+        guard layout == .locked, height > 0, height != lockedHeight else { return }
+        lockedHeight = height
+        apply(.locked)
+    }
+
+    /// 사람이 목록에서 조절한 크기만 기억한다.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let window, layout == .list else { return }
+        VaultWindowLayout.remembered.remember(window.frame.size)
     }
 
     required init?(coder: NSCoder) { nil }

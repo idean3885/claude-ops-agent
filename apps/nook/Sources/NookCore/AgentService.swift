@@ -39,7 +39,7 @@ public final class LockedVault: AgentVault {
     public func saveAuthScheme(_ scheme: AuthScheme, itemID: UUID, reason: String) throws {
         try lock.confirm(try vault.readHeader(), reason: reason)
         try vault.update { contents in
-            guard var item = contents.item(id: itemID), item.deletedAt == nil else { throw VaultContents.ValueRejection.unknownItem }
+            guard var item = contents.item(id: itemID), item.deletionRequestedAt == nil else { throw VaultContents.ValueRejection.unknownItem }
             item.authScheme = scheme
             try contents.save(item)
         }

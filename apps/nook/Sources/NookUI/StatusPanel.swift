@@ -1,10 +1,10 @@
 import AppKit
-import NookModules
+import NookDesign
 import NookModules
 import SwiftUI
 
 /// 상단 바 아이콘에 붙는 말풍선 패널 (#1396). 위쪽 꼬리가 아이콘 가운데를 가리키고 꼬리 끝이 상단 바 바로 아래에 닿는다.
-/// 배경은 시스템 반투명 재질(팝오버 재질)이고, 말풍선 모양은 재질 뷰의 마스크로 자른다.
+/// 배경은 시스템 반투명 재질 위에 윈도우와 같은 톤(ToneStyle)을 깐 것이고, 말풍선 모양은 재질 뷰의 마스크로 자른다.
 public final class StatusPanel: NSPanel {
     private let hostingView: NSHostingView<AnyView>
     private let glass = NSVisualEffectView()
@@ -25,6 +25,10 @@ public final class StatusPanel: NSPanel {
         glass.material = .popover
         glass.blendingMode = .behindWindow
         glass.state = .active
+        let tone = NSHostingView(rootView: PanelTone())
+        tone.frame = glass.bounds
+        tone.autoresizingMask = [.width, .height]
+        glass.addSubview(tone)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         glass.addSubview(hostingView)
         NSLayoutConstraint.activate([

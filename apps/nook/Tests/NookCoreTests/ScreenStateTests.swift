@@ -63,7 +63,7 @@ final class ScreenStateTests: XCTestCase {
 
         XCTAssertEqual(popover.undo(in: &contents, at: clock.now)?.id, first.item.id)
         XCTAssertNil(popover.undo(in: &contents, at: clock.now), "다른 목록에서 지운 항목은 되살리지 않는다")
-        XCTAssertNotNil(contents.item(id: second.item.id)?.deletedAt)
+        XCTAssertNotNil(contents.item(id: second.item.id)?.deletionRequestedAt)
         XCTAssertEqual(settings.undo(in: &contents, at: clock.now)?.id, second.item.id)
     }
 
