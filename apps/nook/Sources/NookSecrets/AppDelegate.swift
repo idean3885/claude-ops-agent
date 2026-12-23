@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var itemViewWindow: ItemViewWindowController?
     private var settingsWindow: SettingsWindowController?
     private var programSheet: NSWindow?
+    private var vaultClosing: NSObjectProtocol?
     private var importWindow: ImportWindowController?
     /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 금고 윈도우의 「입력」으로 타이핑한다.
     private lazy var typing: TypingController = {
@@ -403,11 +404,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }),
                 adapters: AdapterSectionActions(registerProgram: { [weak self] in self?.chooseProgram() },
                                                 reconfirm: { [weak self] kind in self?.reconfirm(kind) }))
+            vaultClosing = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: settingsWindow?.window, queue: .main
+            ) { [weak self] _ in self?.typing.vaultDidClose() }
         }
         refreshModels()
         // 금고 설정 「에이전트」 섹션의 알림 상태 줄이 보는 값이라, 금고 윈도우를 열 때마다 새로 본다(첫 화면 안내는 없다, #1552).
         notifier.authorization { [weak self] allowed in self?.agentStatus.notificationsAllowed = allowed }
         settingsWindow?.present(focus: focus, on: screen)
+        typing.vaultDidOpen()
         // 금고 윈도우를 연 것은 금고를 쓰겠다는 뜻이다. 잠겨 있으면 「금고 열기」를 한 번 더 누르게 하지 않고 바로 인증을 띄운다 (#1552).
         // 설정 섹션으로 연 경우(백업 · 에이전트 안내)는 금고를 열 필요가 없어 띄우지 않는다. 취소하면 잠긴 채 「금고 열기」가 남는다.
         if focus == nil, vaultAccess() == .locked {

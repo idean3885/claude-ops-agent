@@ -9,6 +9,7 @@
 - [patch secrets feat 1571] 목록에서 이름을 두 번 누르면 바로 수정
 - [patch nook feat 1571] 모든 윈도우를 Esc 로 닫고 저장하지 않은 입력은 확인
 - [patch secrets feat 1571] 금고 윈도우 크기 조절, 좁으면 긴 이름은 줄여서 표시
+- [minor secrets feat 1575] 입력 방식 개선, 아이디와 비밀번호를 한 번에 입력
 
 ## 0.38.0 (2026-12-23)
 

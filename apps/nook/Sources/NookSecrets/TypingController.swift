@@ -11,6 +11,9 @@ final class TypingController {
     /// 바로 전에 쓰던 앱. 앱이 앞으로 올 때마다 바뀌고 Nook 이 앞으로 오면 그대로다. 단축키 · 탭 · Finder 중 어디로 열었는지 구분하지 않는다.
     private var target: NSRunningApplication?
     private var activations: NSObjectProtocol?
+    /// 브라우저에 입력란 정보를 요청해 둔 상태 (#1575). 금고 윈도우가 열려 있는 동안만 켠다.
+    private let formRequest = WebFormRequest()
+    private var isVaultOpen = false
     private static let nookBundleIDs = Set(Module.all.map(\.bundleID) + [NookPaths.shellBundleID])
     /// 입력하지 않았을 때 알린다. 앱이 금고 윈도우를 다시 띄우고 사유를 보인다.
     var onRefused: ((InputDecision) -> Void)?
@@ -44,6 +47,27 @@ final class TypingController {
         guard InputTarget.remembers(app.map(Self.identity), own: Self.identity(NSRunningApplication.current),
                                     nookBundleIDs: Self.nookBundleIDs) else { return }
         target = app
+        if isVaultOpen { requestForm() }
+    }
+
+    /// 금고 윈도우를 열었다. 브라우저가 입력란 정보를 내는 데 2초쯤 걸려, 「입력」을 누르기 전에 미리 요청한다.
+    func vaultDidOpen() {
+        isVaultOpen = true
+        requestForm()
+    }
+
+    /// 금고 윈도우를 닫았다. 방금 넣은 값을 브라우저가 처리할 시간을 두고 요청을 끈다.
+    func vaultDidClose() {
+        isVaultOpen = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !self.isVaultOpen else { return }
+            self.formRequest.turnOff()
+        }
+    }
+
+    private func requestForm() {
+        guard let target, !target.isTerminated else { return }
+        formRequest.turnOn(for: target)
     }
 
     /// 「입력」. 금고를 먼저 읽어(잠겼으면 Touch ID 확인이 이 앱 앞에서 뜬다) 요청을 만든 뒤 Nook 윈도우를 내린다.
@@ -63,6 +87,8 @@ final class TypingController {
         let plan: DeliveryPlan
         let fields: [ResolvedField]
         let host: HostName?
+        /// 웹 로그인 화면에 한 번에 넣을 수 있는 항목 (#1575).
+        let fillsForm: Bool
     }
 
     private func prepare(_ itemID: UUID) -> Prepared? {
@@ -77,7 +103,8 @@ final class TypingController {
                 let plan = try port.plan(DeliveryRequest(item: item, adapter: .typing, action: "type", arguments: []),
                                          registry: contents.adapterRegistry)
                 // 타이핑하지 않는 필드의 값이 없어도 막지 않는다. 타이핑할 필드가 없으면 어댑터가 거부한다.
-                return Prepared(plan: plan, fields: item.fields.compactMap { try? contents.resolved($0) }, host: host)
+                return Prepared(plan: plan, fields: item.fields.compactMap { try? contents.resolved($0) }, host: host,
+                                fillsForm: LoginFill.applies(to: item))
             } catch let rejection as AdapterRejection {
                 AppLog.result("type", host: host, code: Self.logCode(rejection))
                 return nil
@@ -100,6 +127,30 @@ final class TypingController {
             }
             return
         }
+        guard prepared.fillsForm, WebFormRequest.isBrowser(target) else {
+            deliverNext(target, prepared)
+            return
+        }
+        waitForForm(target, prepared, FormSettle(requestedAt: formRequest.requestedAt, now: ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// 브라우저가 입력란 정보를 낼 때까지 기다린다 (FormSettle). 앞 앱이 바뀌면 그만 기다리고 대조로 넘긴다.
+    private func waitForForm(_ target: NSRunningApplication, _ prepared: Prepared, _ settle: FormSettle) {
+        var settle = settle
+        let fields = WebForm.fields(of: target.processIdentifier) ?? []
+        let isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+        let isDone = settle.isDone(now: ProcessInfo.processInfo.systemUptime, fieldCount: fields.count,
+                                   hasSecure: fields.contains { $0.kind == .secure })
+        guard !isFront || isDone else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + FormSettle.pollInterval) {
+                self.waitForForm(target, prepared, settle)
+            }
+            return
+        }
+        deliverNext(target, prepared)
+    }
+
+    private func deliverNext(_ target: NSRunningApplication, _ prepared: Prepared) {
         // 준비를 묻는 동안 앞 앱이 바뀌었을 수 있다. 앞 앱 정보는 메인 런루프가 돌아야 새로 고쳐지므로 다음 차례에 다시 읽어 대조한다.
         DispatchQueue.main.async { self.deliverIfFront(target, prepared) }
     }

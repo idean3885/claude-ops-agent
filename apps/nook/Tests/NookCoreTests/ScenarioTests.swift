@@ -58,6 +58,24 @@ final class ScenarioTests: XCTestCase {
         }
     }
 
+    // 상황: 웹 로그인 화면의 아이디와 비밀번호 사이에 버튼이 있고, 커서는 비밀번호 입력란에 있다.
+    // 기대: 아이디 · 암호가 각자 입력란에 들어간다. 커서부터 치면 아이디가 비밀번호 입력란에 들어간다.
+    func test_시나리오_1_5_웹_로그인_화면은_커서와_관계없이_한_번에_넣는다() throws {
+        try everyVault { app in
+            let contents = try app.vault.load()
+            let item = try app.item(app.web)
+            let login = try XCTUnwrap(LoginFill.credentials(of: item, fields: try contents.resolvedFields(of: item)))
+            let plan = try XCTUnwrap(LoginFill.plan([
+                LoginFill.Field(element: 0, kind: .text, isFocused: false, frame: CGRect(x: 0, y: 0, width: 200, height: 40)),
+                LoginFill.Field(element: 1, kind: .secure, isFocused: true, frame: CGRect(x: 0, y: 50, width: 200, height: 40)),
+            ]))
+            var screen = ["", ""]
+            screen[try XCTUnwrap(plan.account)] = login.account
+            screen[try XCTUnwrap(plan.password)] = login.password
+            XCTAssertTrue(screen == ["dummy-user", fixtureValue(1)], "값이 각자 입력란에 들어가지 않았다")
+        }
+    }
+
     // 상황: 같은 로그인 화면인데 그 앱이 Tab 을 처리하지 못한다.
     // 기대: 첫 값만 남고 멈추고 알린다. 이어서 치면 아이디 입력란에 암호가 들어간다.
     func test_시나리오_1_3_커서가_가지_않으면_남은_값을_치지_않는다() throws {
