@@ -119,6 +119,12 @@ public enum ToggleLook {
     public static let off = Color.secondary
 }
 
+/// 클릭 유도 (#1562). 눌러 주기를 바라는 버튼을 마우스를 올리기 전에도 눈에 띄게 한다. 호버 음영(Palette.hoverFill)과 따로다.
+/// 지금은 강조색(파랑) 하나다. 깜빡임 같은 효과를 더할 때도 여기와 CallToActionLook 만 고친다.
+public enum CallToAction {
+    public static let color = Color.accentColor
+}
+
 /// 흐리게 보이는 정도.
 public enum Emphasis {
     /// 삭제 예정 항목 줄 (#1485).

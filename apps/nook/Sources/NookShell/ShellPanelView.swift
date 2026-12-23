@@ -191,11 +191,9 @@ struct ShellPanelView: View {
             }
             if let update = model.available {
                 Button("\(update.installed.description) → \(update.available.description) 업데이트", action: actions.update)
-                    .buttonKind(.secondary)
+                    .buttonKind(.callToAction)
             } else if model.updateProgress == nil {
-                Button("업데이트 확인", action: actions.checkUpdate)
-                    .buttonKind(.secondary)
-                    .help("새 버전이 나왔는지 지금 확인합니다")
+                IconButton(.refresh, help: "업데이트 확인", action: actions.checkUpdate)
             }
             Spacer()
             Button("종료", action: actions.quit)

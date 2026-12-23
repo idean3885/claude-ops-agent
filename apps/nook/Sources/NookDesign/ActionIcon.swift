@@ -8,6 +8,8 @@ public enum ActionIcon: String, CaseIterable {
     /// 삭제 예정을 푼다. 「삭제」와 같은 자리에 선다.
     case restore = "arrow.uturn.backward"
     case settings = "gearshape"
+    /// 새 버전이 나왔는지 지금 확인한다 (#1562).
+    case refresh = "arrow.clockwise"
     /// 금고 잠금 상태 (#1552). 아이콘은 지금 상태를 보이고, 누르면 반대 상태로 간다(핀과 같은 토글).
     /// 잠긴 동안은 닫힌 자물쇠 → 누르면 승인 뒤 풀린다. 풀린 동안은 열린 자물쇠 → 누르면 잠근다.
     case locked = "lock"

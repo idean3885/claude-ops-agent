@@ -313,6 +313,10 @@ rm -rf "$SUPPORT_DIR/update.lock" "$SUPPORT_DIR/update-request"
 grep -A6 'if updates.resume() || hasNotes {' "$SOURCES/NookShell/ShellDelegate.swift" | grep -q 'self.open(.home)' || UPDATE_FAILS="$UPDATE_FAILS 다시켜면홈"
 # 판정(UpdateWait)은 단위 테스트가 보고, 여기서는 켜져 있는 앱이 그 판정으로 기다림을 끝내는지 본다.
 grep -A1 'wait.isLost(progress' "$SOURCES/NookShell/UpdateFlow.swift" | grep -q 'stopWaiting()' || UPDATE_FAILS="$UPDATE_FAILS 기다림끝냄"
+# 마친 뒤의 문구를 홈에 두면 지울 때를 놓쳐 계속 남는다. 새 버전 번호로 보인다 (#1562).
+grep -q 'updateNotice = "업데이트를 마쳤습니다' "$SOURCES/NookShell/UpdateFlow.swift" && UPDATE_FAILS="$UPDATE_FAILS 마친문구남음"
+grep -A1 'action: actions.update)' "$SOURCES/NookShell/ShellPanelView.swift" | grep -q 'buttonKind(.callToAction)' || UPDATE_FAILS="$UPDATE_FAILS 업데이트버튼모양"
+grep -q 'IconButton(.refresh, help: "업데이트 확인", action: actions.checkUpdate)' "$SOURCES/NookShell/ShellPanelView.swift" || UPDATE_FAILS="$UPDATE_FAILS 확인아이콘"
 { [ ! -e "$SUPPORT_DIR/update-request" ] && [ ! -e "$SUPPORT_DIR/update.lock" ] && [ ! -e "$SUPPORT_DIR/update-stage" ] && [ -z "$(ls -A "$FAKE_TMP")" ]; } || UPDATE_FAILS="$UPDATE_FAILS 뒷정리"
 BEFORE="$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)"; run_update "$FAKE_OK"
 { [ ! -e "$SEEN" ] && [ "$(cat "$SUPPORT_DIR/update-status.json" 2>/dev/null)" = "$BEFORE" ]; } || UPDATE_FAILS="$UPDATE_FAILS 트리거없음"

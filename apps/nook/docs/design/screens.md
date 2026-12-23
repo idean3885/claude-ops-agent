@@ -7,7 +7,7 @@
 | 여백 · 간격 `Space` | `hairline` · `tight` · `row` · `group` · `section` · `card` · `screen` | 작은 것부터 2 · 4 · 6 · 8 · 10 · 12 · 14. 카드 안 줄 사이는 `row`, 카드 사이는 `section`, 카드 안쪽은 `card`, 화면 바깥은 `screen` 입니다. |
 | 모서리 `Radius` | `card` · `keyCap` · `iconButton` · `field` | 카드 · 단축키 표시 · 호버 배경 · 여러 줄 입력란 테두리 |
 | 떠 있는 면 `SurfaceStyle` | `cornerRadius` · `borderOpacity` · `borderWidth` | 카드 · 토스트 · 캡처 도구 막대가 같이 쓰는 모서리와 테두리(#1552). 값은 `Sources/NookDesign/SurfaceStyle.swift` 하나이고, Nook(SwiftUI)의 `Radius.card` · `Palette.cardBorder` 와 Nook Capture(AppKit)의 도구 막대가 이 값을 읽습니다. 앱마다 갈리면 같은 Nook 안의 화면으로 보이지 않습니다. |
-| 동작 아이콘 `ActionIcon` | `input` · `detail` · `delete` · `restore` · `settings` · `locked` · `unlocked` · `add` · `remove` · `back` · `moveUp` · `moveDown` · `generate` · `reveal` · `hide` · `pin` · `unpin` · `checked` · `unchecked` | 같은 동작은 모든 화면에서 같은 그림입니다. `pin` · `unpin` 은 화면 영역 고정 토글이고, 고정된 동안 채운 핀(`unpin`)이 보입니다. 값은 `Sources/NookDesign/ActionIcon.swift` 하나이고, `IconButton` 은 이 이름만 받습니다. 금고 잠금은 지금 상태를 보이는 자물쇠 토글입니다: 잠김은 닫힌 자물쇠(`locked`)이고 누르면 승인 뒤 풀리며, 열림은 열린 자물쇠(`unlocked`)이고 누르면 잠깁니다. 핀과 같은 규칙입니다(#1552). 상세 · 수정(`detail`)은 네모+연필입니다. 정보 아이콘(ⓘ)은 설명만 보이는 것으로 읽혀 고칠 수 있다는 신호가 없습니다(#1552). |
+| 동작 아이콘 `ActionIcon` | `input` · `detail` · `delete` · `restore` · `settings` · `refresh` · `locked` · `unlocked` · `add` · `remove` · `back` · `moveUp` · `moveDown` · `generate` · `reveal` · `hide` · `pin` · `unpin` · `checked` · `unchecked` | 같은 동작은 모든 화면에서 같은 그림입니다. `pin` · `unpin` 은 화면 영역 고정 토글이고, 고정된 동안 채운 핀(`unpin`)이 보입니다. 값은 `Sources/NookDesign/ActionIcon.swift` 하나이고, `IconButton` 은 이 이름만 받습니다. 금고 잠금은 지금 상태를 보이는 자물쇠 토글입니다: 잠김은 닫힌 자물쇠(`locked`)이고 누르면 승인 뒤 풀리며, 열림은 열린 자물쇠(`unlocked`)이고 누르면 잠깁니다. 핀과 같은 규칙입니다(#1552). 상세 · 수정(`detail`)은 네모+연필입니다. 정보 아이콘(ⓘ)은 설명만 보이는 것으로 읽혀 고칠 수 있다는 신호가 없습니다(#1552). |
 | 앱 아이콘 `AppIconSize` | `page` · `row` | 앱 화면 제목 줄(44pt) · 홈 목록 줄(32pt)의 앱 아이콘 크기. |
 | 앱 아이콘 틀 `AppIconStyle` | `colors` · `lineColor` · `dotColor` · `tile` · `glyphSide` · `lineWidth` | Nook 안의 앱 아이콘이 모두 같이 쓰는 바탕 색 · 그림 색 · 타일 · 그림 크기 · 선 굵기. 앱마다 다른 것은 그림(`AppGlyph`, 선과 점) 하나이고, 그림은 경계 상자를 타일 가운데에 같은 크기로 맞춥니다. 일단 모든 앱이 같은 바탕색이고, 블로그 톤(민트 → 라벤더 → 피치 파스텔 · 거의 검정 선 · 회색 점)입니다. 왼쪽 위 Nook 배지는 이 토큰을 쓰지 않고 Nook 아이콘 색(크림 선 · 주황 점)을 쓰고, 바탕 남색만 파스텔 바탕과 대비가 세지 않게 Nook 아이콘보다 연하게 둡니다. |
 | 한 색 아이콘 `MonoGlyphStyle` | `lineWidth` · `draw` | 탭의 앱 기호와 메뉴 막대의 항목 아이콘(CPU · 메모리)이 같이 쓰는 선 굵기와 그리기(#1562). 그림은 앱이 `AppGlyph`, 항목이 `Metric.glyph` 이고, 색은 macOS 가 밝기에 맞춰 입힙니다. |
@@ -16,6 +16,7 @@
 | 흐림 `Emphasis` | `pending` | 삭제 예정 줄의 이름 불투명도. |
 | 상태 신호등 `StatusLight` | `on` · `off` · `alert` · `size` | 녹색(켜짐 · 열림 · 정상) · 회색(꺼짐 · 잠김 · 대기) · 적색(사람이 조치해야 함)과 점 지름(8pt). 화면은 상태를 이 셋 중 하나로 옮깁니다. |
 | 토글 색 `ToggleLook` | `on` · `off` | 켜고 끄는 아이콘(`ToggleIcon`)의 색. 켜짐은 글자색(밝은 화면에서 검정), 꺼짐은 회색입니다. 강조색(파랑)은 쓰지 않습니다. 버튼(`ButtonKind` · `IconButton`)과 따로 정합니다. |
+| 클릭 유도 `CallToAction` | `color` | 눌러 주기를 바라는 버튼을 마우스를 올리기 전에도 눈에 띄게 하는 색(#1562). 강조색(파랑) 하나이고, 주 버튼(`.primary`)과 업데이트 버튼(`.callToAction`)이 같이 씁니다. 호버 음영과 따로입니다. 깜빡임은 두지 않습니다. 색만으로 옆의 회색 버튼과 구분되고, 바꿀 때는 이 토큰과 모양 부품(`CallToActionLook`) 하나만 고칩니다. |
 | 색 `Palette` | `muted` · `warning` · `ok` · `cardBorder` · `separator` · `hoverFill` 등 | 시스템 색을 쓰임 이름으로 부릅니다. `separator` · `separatorThickness` · `separatorTaper` 는 가로 구분선의 색 · 굵기 · 양 끝 얇아지는 구간이고, `scrollShade` 는 스크롤 가장자리 그라데이션의 색입니다. |
 | 글자 모양 `TextStyle` | `sectionTitle` · `note` · `warning` · `success` · `code` 등 | 글꼴과 글자 색을 묶었습니다. `.textStyle(.note)` 로 씁니다. |
 
@@ -29,7 +30,8 @@
 | `SeparatorLine` | 가로 구분선. 길이는 카드 안쪽 폭 전체이고 가운데는 같은 굵기이며, 양 끝 `Palette.separatorTaper`(24pt) 구간만 0 까지 얇아져 끝이 카드 벽에 닿지 않습니다. 카드 안에서 간격만으로 경계가 보이지 않는 두 묶음(고정된 머리와 스크롤 목록 등) 사이에 둡니다. 카드와 카드 사이는 카드가 이미 나누므로 두지 않습니다. 가로선은 이 부품 하나로만 그리고, 화면에서 `Divider()` 를 쓰면 selftest 가 실패합니다. 캡처 도구 막대의 세로 구분선은 AppKit 시스템 구분선 그대로입니다. |
 | `LabeledField` | 라벨이 위에 놓인 입력란 |
 | `LabeledRow` | 라벨이 왼쪽(`Column.label` 폭)에 놓인 입력란 줄 |
-| `.buttonKind(.primary)` | 화면의 주 동작. macOS 기본 버튼이고 Return 으로 누릅니다. 화면에 하나만 둡니다. |
+| `.buttonKind(.primary)` | 화면의 주 동작. 클릭 유도 색이고 Return 으로 누릅니다. 화면에 하나만 둡니다. |
+| `.buttonKind(.callToAction)` | 때가 됐을 때만 나타나는 동작(업데이트). 클릭 유도 색의 작은 버튼이고 Return 으로 누르지 않습니다(#1562). |
 | `.buttonKind(.standard)` | 윈도우 아래 줄 · 안내 화면의 보통 크기 동작(종료 · 새 금고 만들기 등). |
 | `.buttonKind(.secondary)` | 카드 줄 안의 보조 동작. 작은 크기의 테두리 있는 버튼(`.bordered`)을 명시해, 스크롤 영역 안에서도 같은 모양입니다. |
 | `ToggleIcon` | 켜고 끄는 상태가 있는 아이콘(헤더 고정 핀 · 값 보기 눈). 켜짐 · 꺼짐을 아이콘 그림과 `ToggleLook` 색으로 보입니다. 한 번 누르는 동작은 `IconButton` 이고, 둘은 색 · 모양 토큰을 섞지 않습니다. |
