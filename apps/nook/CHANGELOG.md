@@ -1,9 +1,13 @@
 # 변경 기록
 
-## Unreleased
+## 0.37.0 (2026-12-23)
 
-- [minor secrets feat 1564] 로그인 항목에 URL 추가, 금고 목록의 이름 아래에 표시
-- [patch secrets feat 1564] 상세에서 값을 복사해도 윈도우를 닫지 않고 이어서 복사
+### Secrets
+
+#### 기능 추가 및 개선
+
+- 로그인 항목에 URL 추가, 금고 목록의 이름 아래에 표시 ([#1564](https://github.com/idean3885/claude-ops-agent/issues/1564))
+- 상세에서 값을 복사해도 윈도우를 닫지 않고 이어서 복사 ([#1564](https://github.com/idean3885/claude-ops-agent/issues/1564))
 
 ## 0.36.0 (2026-12-23)
 
