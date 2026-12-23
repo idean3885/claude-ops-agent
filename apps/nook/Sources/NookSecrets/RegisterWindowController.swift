@@ -493,6 +493,9 @@ private struct RegisterView: View {
             HStack {
                 Spacer()
                 MoreMenu(help: "필드와 파일 키를 더합니다") {
+                    if model.form.offersURL {
+                        MenuItem("URL 추가") { model.form.addURL() }
+                    }
                     MenuItem("필드 추가") { model.form.addKey() }
                     MenuItem("파일 키 추가", action: pickFile)
                     MenuItem("파일 키를 붙여 넣기로 추가", action: pasteFile)

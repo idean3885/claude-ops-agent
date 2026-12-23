@@ -534,17 +534,19 @@ else
   fail "입력 전용 목록 · 키보드 입력 경로가 남았거나 앞 앱 대조 순서가 다르다: hide=$HIDE_AT decide=$DECIDE_AT guard=$GUARD_AT deliver=$DELIVER_AT($DELIVERS)"; echo "$KEY_LIST"
 fi
 
-# 19. 입력 · 복사로 진입 목적을 이루면 윈도우를 닫는다 (#1507 유저 플로우 1 · 2). 닫지 않으면 비밀을 꺼낸 뒤에도 관리 화면이 남는다.
+# 19. 입력으로 진입 목적을 이루면 윈도우를 닫는다 (#1507 유저 플로우 1). 닫지 않으면 비밀을 넣은 뒤에도 관리 화면이 남는다.
+#     복사는 닫지 않고 토스트로 알린다 (#1564 유저 플로우 2). 상세에서는 여러 필드를 이어서 복사한다.
 APPD="$SOURCES/NookSecrets/AppDelegate.swift"
 COPY_BODY="$(awk '/private func copyField\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
 CLOSE_BODY="$(awk '/private func closeAfterPurpose\(/{f=1} f{print} f&&/^    }/{exit}' "$APPD" 2>/dev/null)"
-if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && printf '%s' "$COPY_BODY" | grep -q 'closeAfterPurpose()' \
+if grep -q 'typing.onTyped = .*closeAfterPurpose' "$APPD" 2>/dev/null && ! printf '%s' "$COPY_BODY" | grep -qE 'closeAfterPurpose\(|dismiss\(|close\(' \
+  && printf '%s' "$COPY_BODY" | grep -q 'itemViewWindow?.notify(FieldCopy.notice(' \
   && grep -q 'onTyped?()' "$SOURCES/NookSecrets/TypingController.swift" 2>/dev/null \
   && printf '%s' "$CLOSE_BODY" | grep -q 'itemViewWindow?.dismiss()' \
   && printf '%s' "$CLOSE_BODY" | grep -q 'settingsWindow?.window?.close()'; then
-  ok "입력 · 복사를 마치면 조회 화면과 금고 윈도우를 닫는다"
+  ok "입력을 마치면 조회 화면과 금고 윈도우를 닫고, 복사는 닫지 않고 알린다"
 else
-  fail "입력 · 복사 뒤 윈도우를 닫지 않는다"
+  fail "입력 뒤 윈도우를 닫지 않거나, 복사가 윈도우를 닫거나 알리지 않는다"
 fi
 
 # 19b. 다시 쓰는 윈도우는 쓰고 있는 화면에 뜬다. 옮기지 않으면 지난번 화면에 그대로 떠서 열리지 않은 것으로 보인다.

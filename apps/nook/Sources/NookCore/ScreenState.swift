@@ -45,6 +45,8 @@ public struct ItemListRow: Identifiable, Equatable {
     public let slot: DeleteSlot
     /// 금고 윈도우에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
     public let input: InputButton
+    /// 로그인 항목의 URL (#1564). 상세를 열지 않고 어디에 쓰는 계정인지 보인다. 금고 윈도우에서만 정해진다.
+    public let url: String?
 
     public var isPendingDeletion: Bool { slot != .delete }
 
@@ -60,11 +62,25 @@ public struct ItemListRow: Identifiable, Equatable {
 
     /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
     /// showsInput 은 금고 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
-    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false) -> [ItemListRow] {
+    /// urls 는 항목마다 보일 URL 이다(VaultContents.loginURLs).
+    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false, urls: [UUID: String] = [:]) -> [ItemListRow] {
         items.map { item in
             ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
-                        input: showsInput ? InputButton.of(item) : .hidden)
+                        input: showsInput ? InputButton.of(item) : .hidden, url: urls[item.id])
         }
+    }
+}
+
+extension VaultContents {
+    /// 로그인 항목마다 목록에 보일 URL: 첫 주소 필드의 값 (#1564). 가리지 않는 용도(주소)만 꺼낸다.
+    public var loginURLs: [UUID: String] {
+        var urls: [UUID: String] = [:]
+        for item in items where item.credentialKind == .login {
+            guard let field = item.fields.first(where: { $0.purpose == .address }), let stored = value(id: field.valueID), !stored.isFile else { continue }
+            let url = stored.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.isEmpty { urls[item.id] = url }
+        }
+        return urls
     }
 }
 
@@ -538,6 +554,11 @@ public enum InputDecision: Equatable {
 public enum FieldCopy {
     public static func allows(_ field: VaultItem.Field, of item: VaultItem) -> Bool {
         item.deletedAt == nil && !field.isFile
+    }
+
+    /// 복사한 뒤 조회 화면에 보이는 토스트 (#1564). 필드 이름만 있고 값은 없다.
+    public static func notice(_ fieldName: String) -> String {
+        "복사했습니다: \(fieldName) · 60초 뒤 지웁니다"
     }
 }
 

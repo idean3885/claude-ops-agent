@@ -180,7 +180,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         if inputOrder.isEmpty, !fields.contains(where: { !$0.isFile }), let key = fields.first(where: \.isFile) {
             return [.field(name: key.name)]
         }
-        return typingOrder
+        return withoutLoginURL(typingOrder)
     }
 
     public var typingOrder: [InputStep] {
@@ -194,6 +194,25 @@ public struct VaultItem: Equatable, Codable, Identifiable {
             if case .field = step { return .field(name: shown.removeFirst()) }
             return step
         }
+    }
+
+    /// 로그인 항목의 주소(URL)를 뺀 순서 (#1564). 로그인 URL 은 어디에 쓰는 계정인지 보이는 안내 값이라, 치면 다음 입력란에 URL 이 들어간다.
+    /// 보낼 때만 빼고 저장된 순서에는 남긴다. 지우면 용도를 일반으로 바꿔도 다시 입력할 길이 없다.
+    /// 등록 · 편집 · 참조 추가 중 어디서 더했든 여기 한 곳에서 뺀다. 필드와 이어진 Tab 하나도 함께 뺀다(남기면 입력란을 하나 건너뛴다).
+    private func withoutLoginURL(_ steps: [InputStep]) -> [InputStep] {
+        guard credentialKind == .login else { return steps }
+        var order = steps
+        for field in fields where field.purpose == .address {
+            while let index = order.firstIndex(of: .field(name: field.name)) {
+                order.remove(at: index)
+                if index > 0, order[index - 1] == .tab {
+                    order.remove(at: index - 1)
+                } else if order.indices.contains(index), order[index] == .tab {
+                    order.remove(at: index)
+                }
+            }
+        }
+        return order
     }
 
     /// 저장 전 검사. 필드는 하나 이상이고(ADR-0053 「도메인」), 입력 순서가 필드를 이름으로 가리키므로

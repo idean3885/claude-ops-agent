@@ -13,6 +13,9 @@
 
 ## [Unreleased]
 
+### Added
+* Nook Secrets 로그인 항목에 URL 표시 · 상세에서 이어서 복사 (#1564)
+
 ## [12.14.0] - 2026-12-23
 
 ### Added

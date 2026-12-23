@@ -16,6 +16,8 @@ struct VaultSectionState: Equatable {
     /// 열려 있으면 승인 윈도우가 끝나는 시각.
     var unlockedUntil: Date?
     var items: [VaultItem] = []
+    /// 로그인 항목마다 목록에 보일 URL (#1564).
+    var urls: [UUID: String] = [:]
     var rotationPending: Set<UUID> = []
     /// 금고의 인증 방식 (ADR-0061). 금고가 없거나 머리를 읽지 못하면 nil.
     var policy: UnlockPolicy?
@@ -114,7 +116,7 @@ struct VaultSectionView: View {
     private var rows: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             VStack(alignment: .leading, spacing: Space.tight) {
-                ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true)) { row in
+                ForEach(ItemListRow.rows(state.items, at: Date(), showsInput: true, urls: state.urls)) { row in
                     ItemListLine(row: row, isRotationPending: state.rotationPending.contains(row.id), open: actions.openItem,
                                  type: actions.type, delete: actions.delete, restore: actions.restore)
                 }
