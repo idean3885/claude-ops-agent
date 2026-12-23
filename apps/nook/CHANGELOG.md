@@ -1,5 +1,16 @@
 # 변경 기록
 
+## Unreleased
+
+- [patch nook feat 1571] 블로그 톤과 유리 느낌의 테마를 모든 화면에 적용
+- [patch nook fix 1571] 스크롤 가장자리가 회색 띠로 잘려 보이던 문제 수정
+- [minor secrets feat 1571] 태그로 항목을 묶고 순서를 정해 정렬
+- [minor secrets feat 1571] 사이트 조건에 맞춰 만드는 암호 생성기 추가
+- [patch secrets feat 1571] 목록에서 이름을 두 번 누르면 바로 수정
+- [patch nook feat 1571] 모든 윈도우를 Esc 로 닫고 저장하지 않은 입력은 확인
+- [patch secrets feat 1571] 금고 윈도우 크기 조절, 좁으면 긴 이름은 줄여서 표시
+- [minor secrets feat 1575] 입력 방식 개선, 아이디와 비밀번호를 한 번에 입력
+
 ## 0.38.0 (2026-12-23)
 
 ### Nook

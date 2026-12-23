@@ -68,22 +68,22 @@ final class AgentSettingsCompatTests: XCTestCase {
     // 상황: 형식 1 금고를 옮긴다.
     // 기대: 칸마다 단독 값이 생기고 같은 내용이어도 합치지 않는다(합치면 사람이 모르는 사이 두 칸이 함께 회전된다).
     // 용도는 파일 → 파일 키, 비밀 → 암호, 웹 기본 아이디 칸 → 계정이다. SSH 위임 · 메모는 그대로,
-    // 회전 보류는 그 칸이 가리키게 된 값의 보류가 된다. 허용 명령 · 환경 변수 이름은 쓰던 실행이 없어져 버린다(ADR-0059).
+    // 회전 보류는 그 항목의 새 필드로 남는다. 허용 명령 · 환경 변수 이름은 쓰던 실행이 없어져 버린다(ADR-0059).
     func test_옛_형식을_옮기면_칸마다_단독_값이_생기고_설정은_그대로다() throws {
         let contents = try JSONDecoder().decode(VaultContents.self, from: Data(Self.lastBody.utf8))
         let web = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.webID)!))
         let server = try XCTUnwrap(contents.item(id: UUID(uuidString: Self.id)!))
 
-        XCTAssertEqual(contents.values.count, 4)
+        XCTAssertEqual(contents.values.count, 5)
         XCTAssertNotEqual(web.fields[0].valueID, web.fields[1].valueID, "같은 내용 값을 저절로 합치지 않는다")
-        XCTAssertEqual(web.fields.map(\.purpose), [.account, .password])
+        XCTAssertEqual(contents.text(web, "암호 (보류된 새 값)"), fixtureValue(3))
+        XCTAssertEqual(web.fields.map(\.purpose), [.account, .password, .password])
         XCTAssertEqual(server.fields.map(\.purpose), [.fileKey, .password])
         XCTAssertEqual(server.credentialKind, .ssh)
         XCTAssertEqual(try contents.resolvedFields(of: server)[0].fileName, "bastion.pem")
         XCTAssertEqual(server.memo, "메모")
         XCTAssertEqual(server.delegation(for: .ssh), Delegation(read: false))
         XCTAssertEqual(web.delegation(for: .ssh), .default)
-        XCTAssertEqual(Rotation.pending(contents, itemID: web.id), PendingSecret(valueID: web.fields[1].valueID, value: fixtureValue(3)))
     }
 
     // 이전 앱이 봉인한 금고 파일도 그대로 열린다.

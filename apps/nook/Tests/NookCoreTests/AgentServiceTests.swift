@@ -31,7 +31,7 @@ final class AgentServiceTests: XCTestCase {
     }
 
     private func makeService(_ items: [ItemDraft], open: Bool = true) -> Fixture {
-        let vault = FakeAgentVault(contents: VaultContents(items: items.map(\.item), values: items.flatMap(\.values), pending: []),
+        let vault = FakeAgentVault(contents: VaultContents(items: items.map(\.item), values: items.flatMap(\.values)),
                                    isOpen: open)
         let events = RecordedEvents()
         let service = AgentService(vault: vault, port: emptyPort(), events: events,

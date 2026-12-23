@@ -35,12 +35,12 @@ final class ImportWindowController: NSWindowController {
 
     init(vault: VaultFile) {
         self.vault = vault
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "키체인에서 가져오기"
         super.init(window: window)
         let view = ImportView(model: model, readList: { [weak self] in self?.readList() }, move: { [weak self] in self?.move() })
-        window.contentView = NSHostingView(rootView: view)
+        window.setGlassContent(view)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -160,7 +160,7 @@ private struct ImportView: View {
             HStack {
                 Spacer()
                 Button("목록 읽기", action: readList)
-                    .buttonKind(.standard)
+                    .buttonKind(.secondary)
                     .disabled(model.origin == .service && model.serviceName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

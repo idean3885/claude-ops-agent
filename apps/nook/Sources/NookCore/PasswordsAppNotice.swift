@@ -15,9 +15,9 @@ public struct PasswordsAppNotice: Equatable {
                 added.append(item.reference)
                 continue
             }
-            let oldValues = Set(old.fields.filter(\.isLogin).compactMap { before.value(id: $0.valueID)?.value })
+            let oldValues = Set(old.fields.filter(\.isLogin).compactMap { before.value(id: $0.valueID)?.content })
             changed += item.fields
-                .filter { field in field.isLogin && after.value(id: field.valueID).map { !oldValues.contains($0.value) } == true }
+                .filter { field in field.isLogin && after.value(id: field.valueID).map { !oldValues.contains($0.content) } == true }
                 .map { ValuePath.of(item, field: $0.name) }
         }
         if !changed.isEmpty {

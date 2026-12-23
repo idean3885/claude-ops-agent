@@ -193,13 +193,60 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertEqual(try contents.typingSteps(for: item), typer.typed[0])
     }
 
+    // 상황: 웹 로그인 화면이 앞에 있을 때 로그인 항목을 입력한다. 필드 하나만 입력하는 요청도 온다.
+    // 기대: 로그인 항목은 아이디와 암호를 한 번에 넘기고 치지 않는다. 둘 다 하면 값이 두 번 들어간다. 필드 하나는 커서 자리에 친다.
+    func test_웹_로그인_화면이면_한_번에_넣고_치지_않는다() throws {
+        var draft = try webItem()
+        draft.item.inputOrder.append(.enter)
+        let contents = try vaultContents(draft)
+        let typer = RecordingTyper()
+        typer.fillResult = 0
+        try deliver(contents, "type", [], to: typer)
+        XCTAssertEqual(typer.filled, [LoginCredentials(account: "dummy-user", password: fixtureValue(1), submits: true)])
+        XCTAssertEqual(typer.typed, [])
+        try deliver(try vaultContents(try webItem()), "type", [], to: typer)
+        XCTAssertEqual(typer.filled.last?.submits, false, "입력 순서에 Enter 가 없는데 누르면 사람이 확인하기 전에 로그인된다")
+        try deliver(contents, "type-field", ["암호"], to: typer)
+        XCTAssertEqual(typer.filled.count, 2)
+        XCTAssertEqual(typer.typed, [[.text(fixtureValue(1))]])
+    }
+
+    // 상황: 아이디와 암호 말고 다른 값도 입력하거나, 중간에 Enter 로 화면을 넘기거나, 아이디 필드의 용도가 일반인 항목이다.
+    // 기대: 한 번에 넣지 않고 사람이 정한 순서대로 친다. 한 번에 넣으면 나머지 값이 빠진다.
+    func test_입력_순서를_따로_정한_항목은_순서대로_친다() throws {
+        var extra = try webItem()
+        extra.addField("조직", purpose: .general, value: .text("dummy-org", isSecret: false))
+        extra.item.inputOrder = [.field(name: "아이디"), .tab, .field(name: "암호"), .tab, .field(name: "조직")]
+        var twoSteps = try webItem()
+        twoSteps.item.inputOrder = [.field(name: "아이디"), .enter, .field(name: "암호")]
+        var general = try webItem()
+        general.item.fields[0].purpose = .general
+        for draft in [extra, twoSteps, general] {
+            let contents = try vaultContents(draft)
+            XCTAssertFalse(LoginFill.applies(to: contents.visibleItems[0]))
+            let typer = RecordingTyper()
+            typer.fillResult = 0
+            try deliver(contents, "type", [], to: typer)
+            XCTAssertEqual(typer.filled, [])
+            XCTAssertEqual(typer.typed, [try contents.typingSteps(for: contents.visibleItems[0])])
+        }
+    }
+
+    private func deliver(_ contents: VaultContents, _ action: String, _ arguments: [String], to typer: RecordingTyper) throws {
+        let item = contents.visibleItems[0]
+        let port = AdapterPort(adapters: [TypingAdapter(typer: typer)], verifier: FakeVerifier())
+        let plan = try port.plan(DeliveryRequest(item: item, adapter: .typing, action: action, arguments: arguments),
+                                 registry: contents.adapterRegistry)
+        port.deliver(plan, context: DeliveryContext(fields: try contents.resolvedFields(of: item)), tunnel: nil, output: { _, _ in }) { _ in }
+    }
+
     // MARK: 금고 호환 · 응답
 
     // 상황: #1485 의 터널 · 어댑터 · 등록표 키가 없는 이전 금고 본문을 연다.
     // 기대: 터널 · 어댑터는 없음, 등록한 프로그램은 없음으로 읽고 등록표에는 앱에 든 셋이 있다. 읽지 못하면 이전 금고의 항목을 잃는다.
     func test_이전_금고는_터널과_등록한_프로그램이_없는_것으로_읽는다() throws {
         let contents = try vaultContents(try webItem())
-        var object = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(contents)) as! [String: Any]
+        var object = try olderBody(contents, version: 2)
         object.removeValue(forKey: "registeredPrograms")
         var items = object["items"] as! [[String: Any]]
         items[0].removeValue(forKey: "tunnel")
@@ -209,7 +256,7 @@ final class DeliveryAdapterTests: XCTestCase {
         XCTAssertNil(decoded.visibleItems[0].tunnel)
         XCTAssertNil(decoded.visibleItems[0].adapter)
         XCTAssertEqual(decoded.registeredPrograms, [])
-        XCTAssertEqual(decoded.adapterRegistry.map(\.kind), [.typing, .ssh, .api])
+        XCTAssertEqual(decoded.adapterRegistry.map(\.id), [.typing, .ssh, .api])
     }
 
     // 상황: 사람이 프로그램을 등록하다 Touch ID 를 거절하거나, 앱에 든 어댑터 식별자 · 상대 경로로 등록한다.
@@ -251,6 +298,15 @@ final class DeliveryAdapterTests: XCTestCase {
 /// 친 단계를 모으는 키 입력기.
 final class RecordingTyper: KeyTyping {
     private(set) var typed: [[TypingStep]] = []
+    private(set) var filled: [LoginCredentials] = []
+    /// 웹 로그인 화면에 넣은 결과. nil 이면 넣을 자리를 정하지 못한 화면이다.
+    var fillResult: Int32?
+
+    func fill(_ login: LoginCredentials) -> Int32? {
+        guard let fillResult else { return nil }
+        filled.append(login)
+        return fillResult
+    }
 
     func type(_ steps: [TypingStep]) -> Int32 {
         typed.append(steps)

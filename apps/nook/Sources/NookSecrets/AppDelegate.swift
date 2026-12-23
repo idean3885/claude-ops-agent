@@ -24,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var reportedStatus: VaultStatusLine?
     /// 에이전트 상태(요청 받음 · 알림 권한 · 최근 실행 · 다시 확인할 어댑터). 금고 윈도우의 설정이 본다. 메모리에만 둔다.
     private let agentStatus = AgentStatusModel()
-    private let ruleSelection = RuleSelection()
     private var registerWindow: RegisterWindowController?
     /// 참조 추가 열 보기 (#1507). 조회 화면의 「참조 추가」가 연다.
     private var referenceWindow: ReferenceWindowController?
@@ -32,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var itemViewWindow: ItemViewWindowController?
     private var settingsWindow: SettingsWindowController?
     private var programSheet: NSWindow?
+    private var vaultClosing: NSObjectProtocol?
     private var importWindow: ImportWindowController?
     /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 금고 윈도우의 「입력」으로 타이핑한다.
     private lazy var typing: TypingController = {
@@ -204,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func purgeExpired() {
         guard vault.exists, isUnlocked else { return }
         let now = Date()
+        VaultMigrationCopy.removeExpired(beside: vault.url, at: now)
         do {
             guard try vault.load().hasExpiredDeletions(at: now) else { return }
             let purged = try vault.update { $0.purge(at: now) }
@@ -303,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let contents = try vault.load()
                 vaultState.items = contents.sortedItems
                 vaultState.urls = contents.loginURLs
-                vaultState.rotationPending = Rotation.pendingItemIDs(contents)
+                vaultState.tags = contents.tags
                 adapters.locked = false
                 adapters.rows = AdapterRow.rows(contents.adapterRegistry) { $0.isCurrent(with: verifier) }
                 agentStatus.reconfirm = adapters.rows.filter(\.needsReconfirmation).map(\.name)
@@ -385,7 +386,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     type: { [weak self] id in self?.typing.type(id) },
                     delete: { [weak self] id in self?.delete(id) },
                     restore: { [weak self] id in self?.restore(id) },
-                    openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() }),
+                    openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
+                    rename: { [weak self] id, name in self?.rename(id, to: name) },
+                    tags: tagActions),
                 upkeep: VaultUpkeepActions(setTouchIDOnly: { [weak self] on in self?.setTouchIDOnly(on) },
                                            openImport: { [weak self] in self?.openImport() },
                                            checkRecoveryCode: { [weak self] in self?.vaultKeyScreen().presentCheck() },
@@ -401,11 +404,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }),
                 adapters: AdapterSectionActions(registerProgram: { [weak self] in self?.chooseProgram() },
                                                 reconfirm: { [weak self] kind in self?.reconfirm(kind) }))
+            vaultClosing = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: settingsWindow?.window, queue: .main
+            ) { [weak self] _ in self?.typing.vaultDidClose() }
         }
         refreshModels()
         // 금고 설정 「에이전트」 섹션의 알림 상태 줄이 보는 값이라, 금고 윈도우를 열 때마다 새로 본다(첫 화면 안내는 없다, #1552).
         notifier.authorization { [weak self] allowed in self?.agentStatus.notificationsAllowed = allowed }
         settingsWindow?.present(focus: focus, on: screen)
+        typing.vaultDidOpen()
         // 금고 윈도우를 연 것은 금고를 쓰겠다는 뜻이다. 잠겨 있으면 「금고 열기」를 한 번 더 누르게 하지 않고 바로 인증을 띄운다 (#1552).
         // 설정 섹션으로 연 경우(백업 · 에이전트 안내)는 금고를 열 필요가 없어 띄우지 않는다. 취소하면 잠긴 채 「금고 열기」가 남는다.
         if focus == nil, vaultAccess() == .locked {
@@ -438,8 +445,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileName = (path as NSString).lastPathComponent
         model.displayName = fileName
         model.kind = ProgramRegistrationModel.suggestedKind(fileName)
-        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        sheet.contentView = NSHostingView(rootView: ProgramRegistrationView(
+        let sheet = GlassWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.onEscape = { [weak self] in self?.endProgramSheet(); return true }
+        sheet.setGlassContent(ProgramRegistrationView(
             model: model,
             cancel: { [weak self] in self?.endProgramSheet() },
             register: { [weak self] in self?.registerProgram(model) }))
@@ -516,6 +524,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 항목
 
+    /// 목록에서 바로 고친 이름을 저장한다 (#1571). 그 항목의 편집 화면이 열려 있으면 편집 화면의 저장이 이전 이름으로 덮어, 먼저 닫게 한다.
+    private func rename(_ id: UUID, to name: String) {
+        if SameItemWindows.conflicts(open: registerWindow?.openItemID, requested: id) || SameItemWindows.conflicts(open: referenceWindow?.openItemID, requested: id) {
+            warnInSettings(SameItemWindows.message, detail: SameItemWindows.detail, on: nil)
+            return
+        }
+        do {
+            try vault.update { try $0.renameItem(id: id, to: name) }
+            AppLog.result("item-rename", host: nil, code: "ok")
+            refreshModels()
+        } catch {
+            AppLog.result("item-rename", host: nil, code: LogCode(error: error))
+            warnInSettings("이름을 바꾸지 못했습니다.", detail: LogCode(error: error).text, on: nil)
+        }
+    }
+
+    /// 태그 만들기 · 이름 · 순서 · 삭제 (#1571). 금고에 바로 저장하고 목록을 새로 읽는다. 로그에 태그 이름은 남기지 않는다.
+    private lazy var tagActions = TagActions(
+        create: { [weak self] name, position in self?.changeTags { try $0.createTag(name, at: position) } ?? .failure(TagFailure(text: "앱이 종료되는 중입니다")) },
+        rename: { [weak self] id, name in self?.changeTags { try $0.renameTag(id: id, to: name) }.failure },
+        move: { [weak self] id, position in self?.changeTags { try $0.moveTag(id: id, to: position) }.failure },
+        delete: { [weak self] id in self?.changeTags { $0.deleteTag(id: id) }.failure })
+
+    private func changeTags<Value>(_ change: (inout VaultContents) throws -> Value) -> Result<Value, TagFailure> {
+        do {
+            let value = try vault.update(change)
+            AppLog.result("tags", host: nil, code: "ok")
+            refreshModels()
+            return .success(value)
+        } catch let rejection as VaultTag.Rejection {
+            AppLog.result("tags", host: nil, code: "rejected")
+            return .failure(TagFailure(text: rejection.text))
+        } catch {
+            AppLog.result("tags", host: nil, code: LogCode(error: error))
+            return .failure(TagFailure(text: "저장하지 못했습니다: \(LogCode(error: error).text)"))
+        }
+    }
+
     /// 「항목 등록」 (#1558). 필드마다 기존 값에 연결할 수 있어 금고를 먼저 연다. 잠겨 있으면 여기서 인증을 받는다.
     private func openNewItem() {
         guard openVaultForEditing(reason: "항목 등록 열기") else { return }
@@ -528,7 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openEditor(_ form: RegisterForm, context: EditContext) {
         if registerWindow == nil {
-            let window = RegisterWindowController(vault: vault, rules: ruleSelection, originals: remainingOriginals,
+            let window = RegisterWindowController(vault: vault, tagActions: tagActions, originals: remainingOriginals,
                                                   confirmTouchID: { [vault, lock] reason in
                                                       try lock.confirm(try vault.readHeader(), reason: reason)
                                                   })
@@ -542,7 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.onCancelled = { [weak self] id in self?.openItem(id) }
             registerWindow = window
         }
-        ruleSelection.reload()
         NSApp.activate(ignoringOtherApps: true)
         registerWindow?.present(form, context: context)
     }
@@ -621,12 +666,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard openVaultForEditing(reason: "항목 편집 열기") else { return }
         do {
             let contents = try vault.load()
-            guard let item = contents.item(id: id), item.deletedAt == nil else {
+            guard let item = contents.item(id: id), item.deletionRequestedAt == nil else {
                 AppLog.result("edit-open", host: nil, code: "not-found")
                 return
             }
             itemViewWindow?.dismiss()
-            openEditor(.replacing(item, in: contents, pending: Rotation.pending(contents, itemID: item.id),
+            openEditor(.replacing(item, in: contents,
                                   originals: remainingOriginals.entries(itemID: item.id)),
                        context: EditContext.make(contents, editing: item.id))
         } catch {
@@ -650,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.result("reference-open", host: nil, code: LogCode(error: error))
             return
         }
-        guard contents.item(id: itemID)?.deletedAt == nil else {
+        guard contents.item(id: itemID)?.deletionRequestedAt == nil else {
             AppLog.result("reference-open", host: nil, code: "not-found")
             return
         }
@@ -682,8 +727,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let model = PurposeReviewModel(changes: contents.purposeChanges, contents: contents)
-        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        sheet.contentView = NSHostingView(rootView: PurposeReviewView(
+        let sheet = GlassWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.onEscape = { [weak self] in self?.endPurposeSheet(); return true }
+        sheet.setGlassContent(PurposeReviewView(
             model: model,
             cancel: { [weak self] in self?.endPurposeSheet() },
             apply: { [weak self] in self?.applyPurposeChanges(model) }))

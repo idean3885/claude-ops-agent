@@ -26,7 +26,7 @@ let package = Package(
         // Secrets 모듈
         .target(name: "NookCore"),
         .target(name: "NookKeychain", dependencies: ["NookCore"]),
-        .executableTarget(name: "NookSecrets", dependencies: ["NookCore", "NookKeychain", "NookModules", "NookUI"]),
+        .executableTarget(name: "NookSecrets", dependencies: ["NookCore", "NookDesign", "NookKeychain", "NookModules", "NookUI"]),
         .executableTarget(name: "NookCLI", dependencies: ["NookCore"]),
         // Capture 모듈
         .target(name: "NookCaptureKit", dependencies: ["NookDesign", "NookModules", "NookUI"]),

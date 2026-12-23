@@ -37,15 +37,18 @@ public struct LabeledField<Content: View>: View {
 /// 라벨이 왼쪽에 붙은 칸 줄. 라벨 칸 폭이 같아 여러 줄의 칸 시작이 맞는다.
 public struct LabeledRow<Content: View>: View {
     let label: String
+    let alignment: VerticalAlignment
     @ViewBuilder let content: Content
 
-    public init(_ label: String, @ViewBuilder content: () -> Content) {
+    /// 내용이 여러 줄이면 alignment 를 .firstTextBaseline 으로 두어 라벨을 첫 줄에 맞춘다.
+    public init(_ label: String, alignment: VerticalAlignment = .center, @ViewBuilder content: () -> Content) {
         self.label = label
+        self.alignment = alignment
         self.content = content()
     }
 
     public var body: some View {
-        HStack(spacing: Space.row) {
+        HStack(alignment: alignment, spacing: Space.row) {
             Text(label)
                 .textStyle(.note)
                 .frame(width: Column.label, alignment: .trailing)
@@ -54,32 +57,36 @@ public struct LabeledRow<Content: View>: View {
     }
 }
 
-/// 버튼의 쓰임.
-/// - primary: 화면의 주 동작. macOS 기본 버튼(강조 색)이고 Return 으로 누른다. 화면에 하나만 둔다.
-/// - secondary: 카드 줄 안의 보조 동작. 작은 크기로 둔다.
-/// 글자 버튼의 종류. 화면의 글자 버튼은 모두 이 넷 중 하나다(selftest 가 확인한다).
+/// 글자 버튼의 역할. 화면의 글자 버튼은 모두 이 셋 중 하나다(selftest 가 확인한다).
+/// 역할은 색과 Return 만 정한다. 크기는 모두 ButtonSize 하나라 어떤 역할을 나란히 두어도 높이가 같다 (#1571).
 public enum ButtonKind {
-    /// 화면의 주 동작. macOS 기본 버튼이고 Return 으로 누른다. 화면에 하나만 둔다.
+    /// 화면의 주 동작. 클릭 유도 색이고 Return 으로 누른다. 화면에 하나만 둔다.
     case primary
-    /// 카드 줄 안의 보조 동작. 작은 크기.
+    /// 그 밖의 동작.
     case secondary
-    /// 윈도우 아래 줄 · 안내 화면의 보통 크기 동작(종료 · 새 금고 만들기 등).
-    case standard
-    /// 때가 됐을 때만 나타나 눌러 주기를 바라는 동작(업데이트, #1562). 작은 크기이고 Return 으로 누르지 않는다.
+    /// 때가 됐을 때만 나타나 눌러 주기를 바라는 동작(업데이트, #1562). 클릭 유도 색이고 Return 으로 누르지 않는다.
     case callToAction
 }
 
 public extension View {
     /// 모든 글자 버튼은 테두리 있는 모양을 명시하고(자동 모양은 스크롤 영역 안에서 테두리가 빠져 보였다),
     /// 아이콘 버튼과 같이 마우스를 올리면 음영이 진다 (#1552).
-    @ViewBuilder
     func buttonKind(_ kind: ButtonKind) -> some View {
+        buttonLook(kind).controlSize(ButtonSize.standard).modifier(ButtonHover())
+    }
+
+    @ViewBuilder
+    private func buttonLook(_ kind: ButtonKind) -> some View {
         switch kind {
-        case .primary: modifier(CallToActionLook()).keyboardShortcut(.defaultAction).modifier(ButtonHover())
-        case .secondary: buttonStyle(.bordered).controlSize(.small).modifier(ButtonHover())
-        case .standard: buttonStyle(.bordered).modifier(ButtonHover())
-        case .callToAction: modifier(CallToActionLook()).controlSize(.small).modifier(ButtonHover())
+        case .primary: modifier(CallToActionLook()).keyboardShortcut(.defaultAction)
+        case .secondary: buttonStyle(.bordered)
+        case .callToAction: modifier(CallToActionLook())
         }
+    }
+
+    /// 글자를 누르면 펼쳐지는 메뉴(「더 보기」 · 「연결」)의 모양. 글자 버튼과 나란히 놓여 같은 크기를 쓴다.
+    func textMenuLook() -> some View {
+        menuStyle(.borderlessButton).controlSize(ButtonSize.standard).fixedSize().hoverHighlight()
     }
 }
 
@@ -143,9 +150,7 @@ public struct MoreMenu<Content: View>: View {
 
     public var body: some View {
         Menu("더 보기") { content }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .hoverHighlight()
+            .textMenuLook()
             .help(help)
     }
 }

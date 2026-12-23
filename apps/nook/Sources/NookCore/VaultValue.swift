@@ -7,10 +7,10 @@ import Foundation
 /// 문자열 출력에는 값을 싣지 않는다.
 public struct VaultValue: Equatable, Codable, Identifiable {
     public let id: UUID
-    /// 값의 이름. 비어 있으면 저장하지 않는다(VaultContents.save). 형식 2 까지의 금고는 이름이 없어 읽을 때 필드 이름으로 채운다.
+    /// 값의 이름. 비어 있으면 저장하지 않는다(VaultContents.save). 스키마 버전 2 까지의 금고는 이름이 없어 읽을 때 필드 이름으로 채운다.
     public var name: String
     public var kind: Kind
-    public var value: String
+    public var content: String
     public var isSecret: Bool
     /// 파일 키의 원래 파일 이름. 텍스트는 nil 이다.
     public var fileName: String?
@@ -21,38 +21,23 @@ public struct VaultValue: Equatable, Codable, Identifiable {
         case file
     }
 
-    public init(id: UUID = UUID(), name: String = "", kind: Kind, value: String, isSecret: Bool, fileName: String? = nil) {
+    public init(id: UUID = UUID(), name: String = "", kind: Kind, content: String, isSecret: Bool, fileName: String? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
-        self.value = value
+        self.content = content
         self.isSecret = isSecret
         self.fileName = fileName
     }
 
     /// 이름을 비워 두면 필드로 붙일 때 필드 이름이 된다(ItemDraft.addField).
     public static func text(_ value: String, isSecret: Bool, name: String = "", id: UUID = UUID()) -> VaultValue {
-        VaultValue(id: id, name: name, kind: .text, value: value, isSecret: isSecret)
+        VaultValue(id: id, name: name, kind: .text, content: value, isSecret: isSecret)
     }
 
     /// 파일 키 값. 파일 키는 늘 비밀이다.
     public static func file(contents: Data, fileName: String, name: String = "", id: UUID = UUID()) -> VaultValue {
-        VaultValue(id: id, name: name, kind: .file, value: contents.base64EncodedString(), isSecret: true, fileName: fileName)
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, kind, value, isSecret, fileName
-    }
-
-    /// 형식 2 까지의 값에는 이름 키가 없다. 빈 이름으로 읽고 금고 본문이 필드 이름으로 채운다(VaultContents.fillMissingValueNames).
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
-        kind = try container.decode(Kind.self, forKey: .kind)
-        value = try container.decode(String.self, forKey: .value)
-        isSecret = try container.decode(Bool.self, forKey: .isSecret)
-        fileName = try container.decodeIfPresent(String.self, forKey: .fileName)
+        VaultValue(id: id, name: name, kind: .file, content: contents.base64EncodedString(), isSecret: true, fileName: fileName)
     }
 
     /// 이름이 있다(앞뒤 공백을 뺀 글자가 있다).
@@ -64,7 +49,7 @@ public struct VaultValue: Equatable, Codable, Identifiable {
 
     /// 파일 키의 내용 바이트. 텍스트면 nil 이다.
     public var fileContents: Data? {
-        isFile ? Data(base64Encoded: value) : nil
+        isFile ? Data(base64Encoded: content) : nil
     }
 }
 
@@ -77,7 +62,7 @@ public struct ResolvedField: Equatable {
     public var purpose: Purpose { field.purpose }
     public var isFile: Bool { stored.isFile }
     public var isSecret: Bool { stored.isSecret }
-    public var value: String { stored.value }
+    public var value: String { stored.content }
     public var fileContents: Data? { stored.fileContents }
     public var fileName: String? { stored.fileName }
 }
@@ -110,12 +95,12 @@ public struct ItemDraft: Equatable {
 private let masked = "<masked>"
 
 extension VaultValue: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var description: String { "VaultValue(id: \(id), name: \(name), kind: \(kind.rawValue), value: \(masked), isSecret: \(isSecret))" }
+    public var description: String { "VaultValue(id: \(id), name: \(name), kind: \(kind.rawValue), content: \(masked), isSecret: \(isSecret))" }
 
     public var debugDescription: String { description }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["id": id, "name": name, "kind": kind.rawValue, "value": masked, "isSecret": isSecret])
+        Mirror(self, children: ["id": id, "name": name, "kind": kind.rawValue, "content": masked, "isSecret": isSecret])
     }
 }
 

@@ -26,8 +26,8 @@ public enum DeleteSlot: Equatable {
     case restore(minutesLeft: Int)
 
     public static func of(_ item: VaultItem, at now: Date) -> DeleteSlot {
-        guard let deletedAt = item.deletedAt else { return .delete }
-        return .restore(minutesLeft: RemainingTime.minutes(until: deletedAt.addingTimeInterval(VaultContents.deletionGrace), from: now))
+        guard let deletionRequestedAt = item.deletionRequestedAt else { return .delete }
+        return .restore(minutesLeft: RemainingTime.minutes(until: deletionRequestedAt.addingTimeInterval(VaultContents.deletionGrace), from: now))
     }
 
     public var buttonTitle: String {
@@ -47,6 +47,8 @@ public struct ItemListRow: Identifiable, Equatable {
     public let input: InputButton
     /// 로그인 항목의 URL (#1564). 상세를 열지 않고 어디에 쓰는 계정인지 보인다. 금고 윈도우에서만 정해진다.
     public let url: String?
+    /// 이름 앞에 보일 태그: 묶음 제목으로 이미 보이는 것을 뺀 나머지 (#1571).
+    public let tags: [VaultTag]
 
     public var isPendingDeletion: Bool { slot != .delete }
 
@@ -63,10 +65,12 @@ public struct ItemListRow: Identifiable, Equatable {
     /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
     /// showsInput 은 금고 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
     /// urls 는 항목마다 보일 URL 이다(VaultContents.loginURLs).
-    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false, urls: [UUID: String] = [:]) -> [ItemListRow] {
+    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false, urls: [UUID: String] = [:],
+                            tags: [VaultTag] = [], under heading: UUID? = nil) -> [ItemListRow] {
         items.map { item in
             ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
-                        input: showsInput ? InputButton.of(item) : .hidden, url: urls[item.id])
+                        input: showsInput ? InputButton.of(item) : .hidden, url: urls[item.id],
+                        tags: tags.filter { $0.id != heading && item.tagIDs.contains($0.id) })
         }
     }
 }
@@ -77,7 +81,7 @@ extension VaultContents {
         var urls: [UUID: String] = [:]
         for item in items where item.credentialKind == .login {
             guard let field = item.fields.first(where: { $0.purpose == .address }), let stored = value(id: field.valueID), !stored.isFile else { continue }
-            let url = stored.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = stored.content.trimmingCharacters(in: .whitespacesAndNewlines)
             if !url.isEmpty { urls[item.id] = url }
         }
         return urls
@@ -127,8 +131,8 @@ extension VaultContents {
     /// 10분이 지나 정리할 항목이 있다. 없으면 금고 파일을 다시 쓰지 않는다.
     public func hasExpiredDeletions(at now: Date) -> Bool {
         items.contains { item in
-            guard let deletedAt = item.deletedAt else { return false }
-            return now >= deletedAt.addingTimeInterval(Self.deletionGrace)
+            guard let deletionRequestedAt = item.deletionRequestedAt else { return false }
+            return now >= deletionRequestedAt.addingTimeInterval(Self.deletionGrace)
         }
     }
 }
@@ -235,7 +239,7 @@ extension VaultItem {
         var targets: [AdapterKind] = []
         if hasFileKey { targets.append(.ssh) }
         if deliveryAdapter == .api { targets.append(.api) }
-        if let adapter = deliveryAdapter, !AdapterRegistration.builtins.contains(where: { $0.kind == adapter }) {
+        if let adapter = deliveryAdapter, !AdapterRegistration.builtins.contains(where: { $0.id == adapter }) {
             targets.append(adapter)
         }
         return targets
@@ -254,7 +258,7 @@ public enum DelegationText {
 /// 어댑터의 화면 이름: 앱에 든 것은 등록표의 이름(SSH · API 통신 · 타이핑), 등록한 프로그램은 그 표시 이름이다.
 public enum AdapterName {
     public static func of(_ kind: AdapterKind, registry: [AdapterRegistration] = AdapterRegistration.builtins) -> String {
-        registry.first { $0.kind == kind }?.displayName ?? kind.rawValue
+        registry.first { $0.id == kind }?.displayName ?? kind.rawValue
     }
 }
 
@@ -285,6 +289,8 @@ public struct ItemOverview: Equatable {
     }
 
     public let title: String
+    /// 항목에 붙인 태그를 태그 순서대로 (#1571).
+    public let tags: [VaultTag]
     public let kind: String
     public let adapter: String
     public let fields: [FieldLine]
@@ -303,7 +309,7 @@ public struct ItemOverview: Equatable {
         let fields = item.fields.map { field -> FieldLine in
             let others = ValuePath.others(ofValue: field.valueID, in: contents, excluding: item.id, field: field.name)
             let stored = contents.value(id: field.valueID)
-            let shown = field.purpose.hidesValue || stored?.isFile != false ? nil : stored?.value
+            let shown = field.purpose.hidesValue || stored?.isFile != false ? nil : stored?.content
             return FieldLine(name: field.name, purpose: field.purpose.label, value: shown,
                              reference: others.isEmpty ? nil : "함께 바뀌는 곳: \(ValuePath.summary(others))",
                              canCopy: FieldCopy.allows(field, of: item))
@@ -322,7 +328,7 @@ public struct ItemOverview: Equatable {
         } else {
             deletion = nil
         }
-        return ItemOverview(title: ItemLabel.text(item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
+        return ItemOverview(title: ItemLabel.text(item), tags: contents.tags(of: item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
                             delegations: delegations, authScheme: item.authScheme == nil ? "인증 방식 없음" : "인증 방식 있음",
                             tunnel: tunnel, passwordsApp: item.inPasswordsApp ? "있음 · 계정 · 암호를 바꾸면 알림" : nil, deletion: deletion)
     }
@@ -360,6 +366,7 @@ public enum VaultStatusLine: CaseIterable {
 /// 설정 화면(금고 윈도우의 톱니바퀴)의 섹션. 자주 쓰지 않는 것만 모은다. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
 public enum SettingsSection: String, CaseIterable, Identifiable {
     case vault
+    case tags
     case backup
     case agent
     case adapter
@@ -369,6 +376,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .vault: return "금고"
+        case .tags: return "태그"
         case .backup: return "백업"
         case .agent: return "에이전트"
         case .adapter: return "어댑터"
@@ -456,14 +464,14 @@ public struct AdapterRow: Identifiable, Equatable {
     public static func rows(_ registry: [AdapterRegistration], isCurrent: (AdapterRegistration) -> Bool) -> [AdapterRow] {
         registry.map { registration in
             guard !registration.isBuiltin else {
-                return AdapterRow(kind: registration.kind, name: registration.displayName, detail: "앱에 포함", isBuiltin: true,
+                return AdapterRow(kind: registration.id, name: registration.displayName, detail: "앱에 포함", isBuiltin: true,
                                   needsReconfirmation: false)
             }
             var detail = ""
             if case .sha256(let path, _) = registration.pin { detail = path }
             let actions = registration.actions.map { "\($0.name)(\(accessLabel($0.access)))" }.joined(separator: ", ")
             if !actions.isEmpty { detail += " · 동작: \(actions)" }
-            return AdapterRow(kind: registration.kind, name: registration.displayName, detail: detail, isBuiltin: false,
+            return AdapterRow(kind: registration.id, name: registration.displayName, detail: detail, isBuiltin: false,
                               needsReconfirmation: !isCurrent(registration))
         }
     }
@@ -497,7 +505,7 @@ public enum InputButton: Equatable {
     case enabled
 
     public static func of(_ item: VaultItem) -> InputButton {
-        item.deletedAt == nil && typesAnyField(item) ? .enabled : .hidden
+        item.deletionRequestedAt == nil && typesAnyField(item) ? .enabled : .hidden
     }
 
     /// 입력 순서가 가리키는 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
@@ -553,7 +561,7 @@ public enum InputDecision: Equatable {
 /// 조회 화면의 「복사」 대상. 텍스트 필드만, 삭제 예정이 아닌 항목만이다. 값은 SecretClipboard.copyField 로만 나간다.
 public enum FieldCopy {
     public static func allows(_ field: VaultItem.Field, of item: VaultItem) -> Bool {
-        item.deletedAt == nil && !field.isFile
+        item.deletionRequestedAt == nil && !field.isFile
     }
 
     /// 복사한 뒤 조회 화면에 보이는 토스트 (#1564). 필드 이름만 있고 값은 없다.

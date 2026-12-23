@@ -5,14 +5,14 @@ import Security
 /// 어댑터 등록표의 한 줄 (ADR-0053 「도메인」 어댑터 등록표, docs/design/secrets.md 「흐름」 어댑터 등록, #1485).
 /// 어댑터마다 식별자 · 표시 이름 · 실행 파일 고정값을 둔다. 앱에 든 어댑터와 사람이 등록한 프로그램의 차이는 고정 수단 하나뿐이다.
 public struct AdapterRegistration: Codable, Equatable {
-    public let kind: AdapterKind
+    public let id: AdapterKind
     public var displayName: String
     public var pin: ExecutablePin
     /// 사람이 등록한 프로그램의 동작과 읽기 · 쓰기 표시. 표시 없는 동작 · 목록 밖 동작은 쓰기로 본다. 앱에 든 어댑터는 비어 있다.
     public var actions: [RegisteredAction]
 
-    public init(kind: AdapterKind, displayName: String, pin: ExecutablePin, actions: [RegisteredAction] = []) {
-        self.kind = kind
+    public init(id: AdapterKind, displayName: String, pin: ExecutablePin, actions: [RegisteredAction] = []) {
+        self.id = id
         self.displayName = displayName
         self.pin = pin
         self.actions = actions
@@ -21,12 +21,12 @@ public struct AdapterRegistration: Codable, Equatable {
     /// 처음부터 등록된 어댑터. 앱 서명으로 고정하고, 앱이 부르는 시스템 실행 파일은 Apple 서명 요건으로 본다.
     /// OS 업데이트로 시스템 실행 파일의 해시가 바뀌어도 Apple 서명이면 막지 않는다.
     public static let builtins: [AdapterRegistration] = [
-        AdapterRegistration(kind: .typing, displayName: "타이핑", pin: .appSignature(executables: [])),
-        AdapterRegistration(kind: .ssh, displayName: "SSH", pin: .appSignature(executables: [SSHAdapter.defaultExecutable])),
-        AdapterRegistration(kind: .api, displayName: "API 통신", pin: .appSignature(executables: [APIAdapter.defaultExecutable])),
+        AdapterRegistration(id: .typing, displayName: "타이핑", pin: .appSignature(executables: [])),
+        AdapterRegistration(id: .ssh, displayName: "SSH", pin: .appSignature(executables: [SSHAdapter.defaultExecutable])),
+        AdapterRegistration(id: .api, displayName: "API 통신", pin: .appSignature(executables: [APIAdapter.defaultExecutable])),
     ]
 
-    public var isBuiltin: Bool { Self.builtins.contains { $0.kind == kind } }
+    public var isBuiltin: Bool { Self.builtins.contains { $0.id == id } }
 
     /// 동작의 읽기 · 쓰기 표시. 표시가 없거나 목록에 없으면 쓰기다(보수적).
     public func access(of action: String) -> Access {
@@ -42,10 +42,10 @@ public struct AdapterRegistration: Codable, Equatable {
     func verify(with verifier: ExecutableVerifying) throws {
         switch pin {
         case .appSignature(let executables):
-            guard executables.allSatisfy(verifier.isAppleSigned) else { throw AdapterRejection.needsReconfirmation(kind) }
+            guard executables.allSatisfy(verifier.isAppleSigned) else { throw AdapterRejection.needsReconfirmation(id) }
         case .sha256(let path, let digest):
             guard let current = try? verifier.sha256(ofFileAt: path), current == digest else {
-                throw AdapterRejection.needsReconfirmation(kind)
+                throw AdapterRejection.needsReconfirmation(id)
             }
         }
     }
@@ -127,20 +127,20 @@ extension VaultContents {
         guard !kind.rawValue.isEmpty,
               kind.rawValue.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-").contains($0) })
         else { throw AdapterRegistrationRejection.invalidKind }
-        guard !adapterRegistry.contains(where: { $0.kind == kind }) else { throw AdapterRegistrationRejection.duplicateKind }
+        guard !adapterRegistry.contains(where: { $0.id == kind }) else { throw AdapterRegistrationRejection.duplicateKind }
         let name = displayName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { throw AdapterRegistrationRejection.emptyName }
         guard path.hasPrefix("/") else { throw AdapterRegistrationRejection.relativePath }
         guard let digest = try? verifier.sha256(ofFileAt: path) else { throw AdapterRegistrationRejection.unreadable }
         guard approve("어댑터 등록: \(name) · \(path)") else { throw AdapterRegistrationRejection.notApproved }
-        let registration = AdapterRegistration(kind: kind, displayName: name, pin: .sha256(path: path, digest: digest), actions: actions)
+        let registration = AdapterRegistration(id: kind, displayName: name, pin: .sha256(path: path, digest: digest), actions: actions)
         registeredPrograms.append(registration)
         return registration
     }
 
     /// 고정한 실행 파일이 바뀐 프로그램을 사람이 다시 확인해 새 해시로 고정한다. approve 거절이면 그대로 둔다.
     public mutating func reconfirmProgram(_ kind: AdapterKind, verifier: ExecutableVerifying, approve: (String) -> Bool) throws {
-        guard let index = registeredPrograms.firstIndex(where: { $0.kind == kind }),
+        guard let index = registeredPrograms.firstIndex(where: { $0.id == kind }),
               case .sha256(let path, _) = registeredPrograms[index].pin else { throw AdapterRegistrationRejection.unknownProgram }
         guard let digest = try? verifier.sha256(ofFileAt: path) else { throw AdapterRegistrationRejection.unreadable }
         guard approve("어댑터 다시 확인: \(registeredPrograms[index].displayName) · \(path)") else {

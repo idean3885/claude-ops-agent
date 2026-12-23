@@ -18,7 +18,7 @@ final class ItemViewWindowController: NSWindowController {
     private let toast = ToastState()
 
     init(edit: @escaping (UUID) -> Void, addReference: @escaping (UUID) -> Void, copy: @escaping (UUID, String) -> Void) {
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let view = ItemView(model: model, edit: { [weak self] in
@@ -30,8 +30,8 @@ final class ItemViewWindowController: NSWindowController {
         }, copy: { [weak self] fieldName in
             guard let id = self?.model.itemID else { return }
             copy(id, fieldName)
-        })
-        window.contentView = NSHostingView(rootView: view.toast(toast))
+        }, close: { [weak self] in self?.dismiss() })
+        window.setGlassContent(view.toast(toast))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -67,12 +67,20 @@ private struct ItemView: View {
     let edit: () -> Void
     let addReference: () -> Void
     let copy: (String) -> Void
+    let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.section) {
             if let overview = model.overview {
                 GlassCard {
                     SectionTitle(overview.title)
+                    LabeledRow("태그", alignment: overview.tags.isEmpty ? .center : .top) {
+                        if overview.tags.isEmpty {
+                            Text("없음").textStyle(.note)
+                        } else {
+                            WrapLayout { ForEach(overview.tags) { TagChip($0.name) } }
+                        }
+                    }
                     LabeledRow("종류") { Text(overview.kind).textStyle(.note) }
                     LabeledRow("어댑터") { Text(overview.adapter).textStyle(.note) }
                     if let passwordsApp = overview.passwordsApp {
@@ -138,6 +146,8 @@ private struct ItemView: View {
                         .buttonKind(.primary)
                         .disabled(overview.deletion != nil)
                         .help("편집 화면을 엽니다. 금고가 잠겨 있으면 Touch ID 를 받습니다")
+                    Button("닫기", action: close)
+                        .buttonKind(.secondary)
                 }
             }
         }

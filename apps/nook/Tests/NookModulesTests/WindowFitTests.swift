@@ -59,4 +59,28 @@ final class WindowFitTests: XCTestCase {
         let small = CGRect(x: 2000, y: 0, width: 400, height: 300)
         XCTAssertEqual(WindowFit.origin(of: CGRect(x: 0, y: 0, width: 500, height: 620), on: small, visible: small), CGPoint(x: 2000, y: 0))
     }
+
+    // 상황: 기억해 둔 크기로 윈도우를 되살리는데, 최소보다 작거나 지금 화면(작은 모니터)보다 크다.
+    // 기대: 왼쪽 위는 그대로이고 최소와 화면 사이로 맞춘다. 그대로 쓰면 단추가 잘리거나 아래가 화면 밖으로 나간다.
+    func test_조절한_크기는_최소와_화면_사이로_맞춘다() {
+        let current = CGRect(x: 100, y: 200, width: 500, height: 600), minimum = CGSize(width: 340, height: 320)
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        XCTAssertEqual(WindowFit.resized(current, to: CGSize(width: 400, height: 500), minimum: minimum, visible: screen),
+                       CGRect(x: 100, y: 300, width: 400, height: 500))
+        XCTAssertEqual(WindowFit.resized(current, to: CGSize(width: 10, height: 10), minimum: minimum, visible: screen).size, minimum)
+        XCTAssertEqual(WindowFit.resized(current, to: CGSize(width: 3000, height: 3000), minimum: minimum, visible: screen).size, screen.size)
+    }
+
+    // 상황: 금고 윈도우의 크기를 조절하고 앱을 다시 켠다. 처음 켰거나 저장된 값이 깨져 있을 때도 있다.
+    // 기대: 조절한 크기로 열리고, 읽을 수 없으면 기본 크기다. 0 크기로 열리면 윈도우가 보이지 않는다.
+    func test_조절한_크기를_기억하고_읽을_수_없으면_기본_크기다() throws {
+        let name = "nook-window-\(UUID().uuidString)", standard = CGSize(width: 500, height: 652)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(RememberedSize(key: "size", standard: standard, defaults: defaults).value, standard)
+        RememberedSize(key: "size", standard: standard, defaults: defaults).remember(CGSize(width: 400, height: 520))
+        XCTAssertEqual(RememberedSize(key: "size", standard: standard, defaults: defaults).value, CGSize(width: 400, height: 520))
+        defaults.set("깨진 값", forKey: "size")
+        XCTAssertEqual(RememberedSize(key: "size", standard: standard, defaults: defaults).value, standard)
+    }
 }

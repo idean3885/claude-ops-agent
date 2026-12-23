@@ -19,11 +19,11 @@ final class VaultFileTests: XCTestCase {
     private func contents() throws -> VaultContents {
         let draft = try webItem(password: fixtureValue(80))
         var contents = try vaultContents(draft)
-        contents.pending = [PendingSecret(valueID: draft.item.fields[1].valueID, value: fixtureValue(81))]
+        try contents.createTag("비공개 묶음")
         return contents
     }
 
-    // 같은 키로 연 금고는 저장한 항목 · 보류를 그대로 돌려줘야 단축키 · 회전이 이어진다. 파일에는 평문 값이 없어야 한다.
+    // 같은 키로 연 금고는 저장한 항목 · 태그를 그대로 돌려줘야 단축키 입력이 이어진다. 파일에는 평문 값이 없어야 한다.
     func test_봉인한_금고는_같은_키로_열면_그대로이고_파일에_평문이_없다() throws {
         let original = try contents()
         let vault = try setUpVault(at: url)
@@ -32,7 +32,7 @@ final class VaultFileTests: XCTestCase {
 
         let raw = try Data(contentsOf: url)
         XCTAssertTrue(raw.starts(with: VaultHeader.magic))
-        for secret in [fixtureValue(80), fixtureValue(81), "dummy-user", "login.dev.example.com"] {
+        for secret in [fixtureValue(80), "비공개 묶음", "dummy-user", "login.dev.example.com"] {
             XCTAssertNil(raw.range(of: Data(secret.utf8)), secret)
         }
     }

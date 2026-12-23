@@ -17,12 +17,16 @@ struct EditContext {
     var sshItems: [(id: UUID, label: String)] = []
     /// 새 항목의 필드가 연결할 수 있는 기존 값 (#1558). 수정이면 비어 있다(조회 화면의 「참조 추가」가 맡는다).
     var links: [ValueLink] = []
+    /// 태그 목록과, 순서 미리 보기에 쓸 다른 항목 (#1571).
+    var tags: [VaultTag] = []
+    var items: [VaultItem] = []
 
     static func make(_ contents: VaultContents, editing: UUID?) -> EditContext {
-        EditContext(programs: contents.registeredPrograms.map { Choice(id: $0.kind.rawValue, name: $0.displayName) },
+        EditContext(programs: contents.registeredPrograms.map { Choice(id: $0.id.rawValue, name: $0.displayName) },
                     sshItems: contents.visibleItems.filter { $0.credentialKind == .ssh && $0.id != editing }
                         .map { ($0.id, ItemLabel.text($0)) },
-                    links: editing == nil ? contents.valueLinks : [])
+                    links: editing == nil ? contents.valueLinks : [],
+                    tags: contents.tags, items: contents.visibleItems.filter { $0.id != editing })
     }
 }
 
@@ -33,14 +37,18 @@ final class RegisterModel: ObservableObject {
 }
 
 /// 등록 · 편집 윈도우. 팝오버와 같은 카드 구성으로 그린다 (#1426, #1466, #1485).
-/// 회전도 여기서 한다: 필드마다 「생성」으로 새 값을 넣고 저장이 확정이다 (#1472).
+/// 암호를 바꾸는 일도 여기서 한다: 「생성」이 암호 생성기를 열고, 사이트에서 바꾼 뒤 입력한 값은 저장이 확정이다 (#1472, #1571).
 /// 저장할 때 같은 값을 다른 항목이 쓰고 있으면 묻지 않고 그 값을 가리키고, 조회 화면의 토스트로 알린다 (#1512). 인증 방식을 새로 넣거나 바꿨으면
 /// 「이 인증 방식을 저장할까요」로 Touch ID 를 받는다. AI 위임의 쓰기는 켜는 순간 Touch ID 를 받는다.
 final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile
     private let model = RegisterModel()
-    /// 「생성」이 쓰는 규칙 (#1458). 생성 버튼 옆 메뉴에서 고른다.
-    private let rules: RuleSelection
+    /// 암호 생성기 (#1571). 이 화면이 닫히면 함께 닫힌다.
+    private lazy var generator = PasswordGeneratorPanel()
+    /// 태그를 만들거나 붙일 때 금고에 쓰는 동작. 만든 태그는 이 화면을 저장하지 않아도 남는다.
+    private let tagActions: TagActions
+    /// 화면을 연 때의 폼. 달라졌으면 닫기 전에 묻는다.
+    private var opened = RegisterForm.new
     /// 저장할 때 고른 파일 키의 원본 경로를 「원본 남음」으로 적는다. 원본을 지울지는 그 파일 키로 에이전트 요청이 처음 성공한 뒤 묻는다 (#1479).
     private let originals: RemainingOriginals
     /// Touch ID 확인 (금고 잠금의 confirm, 암호 대체 없음). 쓰기 위임 · 인증 방식 저장에 쓴다.
@@ -52,16 +60,20 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
     private var returnItemID: UUID?
 
-    init(vault: VaultFile, rules: RuleSelection, originals: RemainingOriginals,
+    init(vault: VaultFile, tagActions: TagActions, originals: RemainingOriginals,
          confirmTouchID: @escaping (String) throws -> Void) {
         self.vault = vault
-        self.rules = rules
+        self.tagActions = tagActions
         self.originals = originals
         self.confirmTouchID = confirmTouchID
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        let view = RegisterView(model: model, rules: rules,
+        let view = RegisterView(model: model, tagActions: TagActions(create: { [weak self] name, position in
+                                    let made = tagActions.create(name, position)
+                                    if case .success = made, let tags = try? vault.load().tags { self?.model.context.tags = tags }
+                                    return made
+                                }, rename: tagActions.rename, move: tagActions.move, delete: tagActions.delete),
                                 generate: { [weak self] index in self?.generate(fieldAt: index) },
                                 pickFile: { [weak self] in self?.pickFileKey() },
                                 pasteFile: { [weak self] in self?.pasteFileKey() },
@@ -69,10 +81,9 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
                                 link: { [weak self] link, index in self?.connect(link, fieldAt: index) },
                                 save: { [weak self] in self?.save() },
                                 sizeChanged: { [weak self] size in self?.requestFit(contentSize: size) })
-        let hosting = NSHostingView(rootView: view)
+        let hosting = window.setGlassContent(view)
         // 윈도우 크기는 hosting 이 아니라 fit(contentSize:) 이 맞춘다. hosting 에 맡기면 줄을 더할 때 위아래로 함께 커졌다 (#1472).
         hosting.sizingOptions = []
-        window.contentView = hosting
         // 창 크기를 내용에 맞춘다. 고정 크기로 두면 여백이 잘리고 입력란이 눌렸다 (#1426).
         // sizingOptions 가 비어 있으면 fittingSize 가 0 이라 윈도우가 보이지 않는다. 첫 크기는 내용 폭으로 두고 높이는 뷰가 알린다.
         window.setContentSize(NSSize(width: RegisterView.width, height: 400))
@@ -101,15 +112,14 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// 내용 크기가 바뀌면 윈도우 위쪽 끝을 그대로 두고 아래로만 늘이거나 줄인다. 계산은 WindowFit 이 한다 (#1472).
     private func fit(contentSize: CGSize) {
         guard let window else { return }
-        let contentRect = window.contentRect(forFrameRect: window.frame)
-        let chrome = CGSize(width: window.frame.width - contentRect.width, height: window.frame.height - contentRect.height)
-        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: chrome, content: contentSize) else { return }
+        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: window.glassChrome, content: contentSize) else { return }
         window.setFrame(frame, display: true, animate: false)
     }
 
     /// 편집 화면을 채워 보인다. 비밀 텍스트 필드 값은 언제 열어도 화면에 내지 않는다 (#1426). 비워 두면 저장 값이 남는다 (#1472).
     func present(_ form: RegisterForm, context: EditContext) {
         model.form = form
+        opened = form
         returnItemID = form.editingID
         model.context = context
         window?.title = form.editingID == nil ? "항목 등록" : "항목 편집"
@@ -122,10 +132,20 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         bringToFront()
     }
 
-    /// 필드 줄의 「생성」: 선택한 규칙으로 새 값을 만들어 그 입력란과 클립보드에 넣는다. 대상에서 바꾼 뒤 누르는 저장이 확정이다 (#1422, #1472).
+    /// 필드 줄의 「생성」: 암호 생성기를 연다 (#1571). 지난번에 통과한 규칙이 필드에 있으면 그 규칙으로 바로 만든다.
+    /// 수정 화면의 값은 사람이 입력을 승인할 때까지 그대로다. 저장이 확정이다 (#1422, #1472).
     private func generate(fieldAt index: Int) {
         guard model.form.fields.indices.contains(index) else { return }
-        model.form.fillGenerated(SecretClipboard.copyNewPassword(rule: rules.selected), at: index)
+        let field = model.form.fields[index]
+        generator.present(rule: field.passwordRule ?? .standard, presets: PasswordRules.load(), beside: window) { [weak self] made in
+            guard let self else { return }
+            guard let target = self.model.form.textFieldIndex(named: field.name, near: index) else {
+                self.warn("입력할 필드가 없습니다.", detail: "생성기를 연 「\(field.name)」 필드가 지워졌습니다. 암호는 클립보드에 있습니다.")
+                return
+            }
+            self.model.form.fillGenerated(made.password, rule: made.rule, at: target)
+            self.bringToFront()
+        }
     }
 
     /// 새 항목의 필드를 기존 값에 연결한다 (#1558). 값은 금고에서 바로 읽고, 화면에는 「항목 › 필드」만 보인다.
@@ -229,6 +249,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// 저장: 항목 검사 → (인증 방식을 새로 넣거나 바꿨으면) Touch ID → 금고에 쓴다.
     /// 저장 직후에는 원본을 지울지 묻지 않는다. 고른 파일의 원본 경로를 「원본 남음」으로 적고, 그 키로 에이전트 요청이 처음 성공하면 묻는다 (#1479).
     private func save() {
+        // 사이트에 넣은 암호를 입력하지 않은 채 저장하면 금고에는 이전 암호가 남는다.
+        guard !generator.hasUnusedCopy else { return generator.ask() }
         let draft: ItemDraft
         do {
             draft = try model.form.build()
@@ -300,30 +322,30 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         onSaved?(item.id, passwordsApp)
     }
 
-    /// 저장 없이 닫혔으면(취소 · 버리기 · 닫기 버튼) 연 조회 화면으로 돌아간다.
+    /// 저장 없이 닫혔으면(취소 · 닫기 버튼 · Esc) 연 조회 화면으로 돌아간다.
     func windowWillClose(_ notification: Notification) {
+        generator.dismiss()
         guard let id = returnItemID else { return }
         returnItemID = nil
         onCancelled?(id)
     }
 
-    /// 생성한 값을 저장하지 않고 닫으려 하면 묻는다. 대상에서 이미 그 값으로 바꿨다면 닫는 순간 잃는다 (#1472).
+    /// 저장하지 않은 입력이 있으면 묻는다 (EditorClosing, #1571).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard model.form.hasUnsavedGeneratedValue else { return true }
-        let alert = NSAlert()
-        alert.messageText = "생성한 새 값이 저장되지 않았습니다."
-        alert.informativeText = "대상에서 이미 이 값으로 바꿨다면 버리면 잃습니다."
-        alert.addButton(withTitle: "저장")
-        alert.addButton(withTitle: "버리기")
-        alert.beginSheetModal(for: sender) { [weak self] response in
-            guard let self else { return }
-            if response == .alertFirstButtonReturn {
-                self.save()
-            } else {
-                self.model.form = .new
-                self.window?.close()
-            }
+        if generator.hasUnusedCopy {
+            generator.ask()
+            return false
         }
+        let closing = EditorClosing.of(model.form, opened: opened)
+        guard closing != .close else { return true }
+        let generated = closing == .confirmGenerated
+        NSAlert.confirmDiscard(on: sender, title: generated ? "생성한 새 값이 저장되지 않았습니다." : "저장하지 않은 내용이 있습니다.",
+                               detail: generated ? "대상에서 이미 이 값으로 바꿨다면 저장하지 않고 닫을 때 잃습니다." : "저장하지 않고 닫으면 입력한 내용이 사라집니다.",
+                               save: { [weak self] in self?.save() },
+                               discard: { [weak self] in
+                                   self?.model.form = .new
+                                   self?.window?.close()
+                               })
         return false
     }
 
@@ -349,6 +371,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
             }
+        case let rejection as VaultTag.Rejection:
+            return rejection.text + "."
         case let incomplete as RegisterForm.IncompleteKind:
             return incomplete.kind.required
         case VaultContents.ValueRejection.emptyName:
@@ -379,7 +403,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
 /// 팝오버와 같은 토큰 · 카드를 쓴다.
 private struct RegisterView: View {
     @ObservedObject var model: RegisterModel
-    @ObservedObject var rules: RuleSelection
+    let tagActions: TagActions
     let generate: (Int) -> Void
     let pickFile: () -> Void
     let pasteFile: () -> Void
@@ -430,6 +454,9 @@ private struct RegisterView: View {
     private var itemEditor: some View {
         SectionTitle(model.form.editingID == nil ? "새 항목" : "항목 편집 · 비워 둔 비밀 필드는 저장된 값 그대로입니다")
         LabeledRow("이름") { TextField("관리 콘솔", text: $model.form.name) }
+        LabeledRow("태그", alignment: .firstTextBaseline) {
+            TagPicker(tags: model.context.tags, items: model.context.items, itemName: model.form.name, attached: $model.form.tagIDs, actions: tagActions)
+        }
         LabeledRow("종류") {
             if let kind = model.form.chosenKind {
                 Picker("", selection: Binding(get: { kind }, set: { model.form.choose($0) })) {
@@ -502,11 +529,6 @@ private struct RegisterView: View {
                 }
             }
         }
-        if let notice = rules.notice {
-            Label(notice, systemImage: "exclamationmark.triangle")
-                .textStyle(.warning)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     /// 새 항목의 필드 한 줄 (#1558): 이름 · 값 · 「연결」. 이름과 용도는 종류가 정하고, 일반만 이름을 적는다.
@@ -554,10 +576,9 @@ private struct RegisterView: View {
                     TextField("", text: value)
                 }
                 if model.form.purpose(at: index) == .password {
-                    IconButton(.generate, help: "새 값 생성(\(rules.selected.name) 규칙): 이 필드와 클립보드에 넣습니다(60초 뒤 지움). 대상에서 바꾼 뒤 저장") {
+                    IconButton(.generate, help: "암호 생성기를 엽니다. 사이트 조건에 맞춰 만들고, 사이트에서 바꾼 뒤 입력합니다") {
                         generate(index)
                     }
-                    ruleMenu
                 }
                 linkMenu(index)
             }
@@ -579,9 +600,7 @@ private struct RegisterView: View {
                 }
             }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .hoverHighlight()
+        .textMenuLook()
         .disabled(choices.same.isEmpty && choices.other.isEmpty)
         .help("다른 항목에 저장한 값을 골라 함께 씁니다")
     }
@@ -619,10 +638,12 @@ private struct RegisterView: View {
                     } else {
                         TextField("", text: value)
                     }
-                    IconButton(.generate, help: "새 값 생성(\(rules.selected.name) 규칙): 이 필드와 클립보드에 넣습니다(60초 뒤 지움). 대상에서 바꾼 뒤 저장") {
-                        generate(index)
+                    // 계정 · 주소 · 일반은 보이는 값이라 만들 일이 없다 (#1571).
+                    if model.form.hidesValue(at: index) {
+                        IconButton(.generate, help: "암호 생성기를 엽니다. 사이트 조건에 맞춰 만들고, 사이트에서 바꾼 뒤 입력합니다") {
+                            generate(index)
+                        }
                     }
-                    ruleMenu
                 }
                 IconButton(.delete, help: "필드 삭제 (입력 순서에서도 뺍니다)") { model.form.removeField(at: index) }
             }
@@ -647,9 +668,6 @@ private struct RegisterView: View {
                 Text("연결을 끊었습니다. 저장하면 이 필드만 따로 값을 가집니다")
                     .textStyle(.fine)
                     .padding(.leading, Column.label)
-            }
-            if model.form.pendingFieldIndex == index {
-                pendingRow
             }
         }
     }
@@ -695,43 +713,6 @@ private struct RegisterView: View {
         }
     }
 
-    /// 생성 규칙 선택. 생성 버튼 옆의 작은 메뉴다. 대상이 기본 규칙을 거부할 때만 프리셋을 고른다.
-    private var ruleMenu: some View {
-        Menu {
-            Picker("생성 규칙", selection: $rules.selectedName) {
-                ForEach(rules.rules, id: \.name) { rule in
-                    Text(rule.name).tag(rule.name)
-                }
-            }
-            .pickerStyle(.inline)
-            Text(rules.selected.summary)
-        } label: {
-            Image(systemName: "chevron.down")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .hoverHighlight()
-        .help("생성 규칙: \(rules.selected.name). 프리셋 파일: \(PasswordRules.fileURL.path)")
-    }
-
-    /// 이전 회전이 남긴 보류 값. 넣고 저장하면 금고의 보류가 지워진다. 넣지 않고 저장하면 남는다.
-    private var pendingRow: some View {
-        HStack(spacing: Space.row) {
-            if model.form.pendingInserted {
-                Text("보류 값을 넣음 · 저장하면 보류를 지웁니다")
-                    .textStyle(.note)
-            } else {
-                Text("보류 값 있음")
-                    .textStyle(.badge)
-                Button("넣기") { model.form.insertPending() }
-                    .buttonKind(.secondary)
-                    .help("이전 회전에서 만든 새 값을 이 필드에 넣습니다. 대상에서 그 값으로 바꿨다면 넣고 저장")
-            }
-        }
-        .padding(.leading, Column.label + Space.row)
-    }
-
     // MARK: AI 위임
 
     /// 어댑터별 위임 (ADR-0053 「결정과 근거」). 「SSH」 · 「API 통신」이 기본 선택지이고, 어댑터를 등록한 프로그램으로 골랐으면 그 이름이 붙는다.
@@ -758,7 +739,7 @@ private struct RegisterView: View {
     private var delegationOptions: [EditContext.Choice] {
         var options = [EditContext.Choice(id: AdapterKind.ssh.rawValue, name: AdapterName.of(.ssh)),
                        EditContext.Choice(id: AdapterKind.api.rawValue, name: AdapterName.of(.api))]
-        if let adapter = model.form.adapter, !AdapterRegistration.builtins.contains(where: { $0.kind == adapter }) {
+        if let adapter = model.form.adapter, !AdapterRegistration.builtins.contains(where: { $0.id == adapter }) {
             options.append(.init(id: adapter.rawValue, name: adapterChoices.first { $0.id == adapter.rawValue }?.name ?? adapter.rawValue))
         }
         return options

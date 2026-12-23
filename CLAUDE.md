@@ -70,10 +70,9 @@ CLAUDE.md 조각·스킬·훅·서브에이전트의 구조는 예외다. `code.
 
 | 용도 | 도구 |
 |------|------|
-| 플로우, 시퀀스, 구조도 | Mermaid (README 임베딩) |
-| 클래스, ERD 등 상세 | PlantUML + SVG |
-
-PlantUML 사용 시: `example.puml` → `example.svg` 필수 생성
+| 플로우, 시퀀스 | Mermaid |
+| 구조도, ERD | `<이름>.drawio.svg` 파일 하나. 그림이 곧 편집 원본이다 ([ADR-0063](docs/adr/0063-structure-diagrams-are-drawio-svg.md)). |
+| 클래스 등 그 밖의 상세 | PlantUML + SVG. `example.puml` → `example.svg` 필수 생성 |
 
 구조를 그릴 때는 **어느 레벨인지 먼저 정한다.** 레벨 선택·정지 조건·다이어그램 자립 조건은 [config/style-rules/extensions/architecture.md](config/style-rules/extensions/architecture.md) 가 정본이다.
 

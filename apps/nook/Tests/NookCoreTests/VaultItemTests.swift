@@ -10,28 +10,29 @@ final class VaultItemTests: XCTestCase {
         var bare = ItemDraft(item: VaultItem(environment: "", name: "토큰", destination: .none, fields: [], inputOrder: []))
         bare.addText("키", fixtureValue(3))
         var contents = try vaultContents(web, tool, bare)
-        contents.pending = [PendingSecret(valueID: web.item.fields[1].valueID, value: fixtureValue(4))]
+        let tag = try contents.createTag("업무")
+        contents.items[0].tagIDs = [tag.id]
+        contents.items[0].fields[1].passwordRule = .standard
         let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONEncoder().encode(contents))
         XCTAssertEqual(decoded, contents)
         XCTAssertEqual(decoded.formatVersion, VaultContents.currentFormatVersion)
     }
 
-    // 항목 · 칸 · 값 · 보류 · 타이핑 단계를 실수로 보간 · print · dump 해도 로그에 값이 남지 않아야 한다(값을 로그에 남기지 않는다).
+    // 항목 · 칸 · 값 · 타이핑 단계를 실수로 보간 · print · dump 해도 로그에 값이 남지 않아야 한다(값을 로그에 남기지 않는다).
     func test_항목과_값을_문자열로_바꿔도_값이_나오지_않는다() throws {
         let draft = try webItem(password: fixtureValue(90))
         let contents = try vaultContents(draft)
-        let pending = PendingSecret(valueID: draft.item.fields[1].valueID, value: fixtureValue(91))
         let steps = try contents.typingSteps(for: draft.item)
         let resolved = try contents.resolvedFields(of: draft.item)
         var outputs: [String] = []
         for value in [draft.item as Any, draft.item.fields[1] as Any, draft as Any, draft.values[1] as Any, resolved[0] as Any,
-                      resolved[1] as Any, pending as Any, steps[2] as Any, contents as Any] {
+                      resolved[1] as Any, steps[2] as Any, contents as Any] {
             var dumped = ""
             dump(value, to: &dumped)
             outputs += ["\(value)", String(describing: value), String(reflecting: value), dumped]
         }
         for output in outputs {
-            for secret in [fixtureValue(90), fixtureValue(91), "dummy-user"] {
+            for secret in [fixtureValue(90), "dummy-user"] {
                 XCTAssertFalse(output.contains(secret), "값이 문자열 출력에 나왔다")
             }
         }

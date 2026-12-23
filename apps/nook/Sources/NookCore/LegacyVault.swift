@@ -10,7 +10,7 @@ import Foundation
 /// - 값 이름은 필드 이름이다(#1507). 한 항목의 필드 이름은 겹치지 않아 한 항목 안의 값 이름도 겹치지 않는다.
 /// - 용도는 종류 · 비밀 여부 · 이름에서 보수적으로 고른다(Purpose.inferred).
 /// - SSH 위임(sshDelegation)은 SSH 어댑터의 위임이 된다.
-/// - 회전 보류(항목 · 칸 이름)는 그 칸이 가리키게 된 값의 보류가 된다. 칸이 없으면 버린다(형식 1 저장도 그때 지웠다).
+/// - 회전 보류(항목 · 칸 이름)는 그 항목의 새 필드로 남긴다(VaultContents.keepPending). 칸이 없으면 버린다(형식 1 저장도 그때 지웠다).
 /// - 환경 변수 이름 · 허용 명령은 옮기지 않는다. 쓰던 마지막 수단 실행이 없어졌다(ADR-0059). 본문에 있어도 읽을 때 무시한다.
 enum LegacyVault {
     static let formatVersion = 1
@@ -28,10 +28,10 @@ enum LegacyVault {
 
         func migrated() -> VaultContents {
             var values: [VaultValue] = []
-            var newPending: [PendingSecret] = []
+            var kept: [(UUID, String)] = []
             let migratedItems = items.map { legacy -> VaultItem in
                 let fields = legacy.fields.map { field -> VaultItem.Field in
-                    let value = VaultValue(id: valueID(item: legacy.id, field: field.name), name: field.name, kind: field.kind, value: field.value, isSecret: field.isSecret, fileName: field.fileName)
+                    let value = VaultValue(id: valueID(item: legacy.id, field: field.name), name: field.name, kind: field.kind, content: field.value, isSecret: field.isSecret, fileName: field.fileName)
                     values.append(value)
                     return VaultItem.Field(name: field.name,
                                            purpose: Purpose.inferred(kind: field.kind, isSecret: field.isSecret, name: field.name),
@@ -39,14 +39,16 @@ enum LegacyVault {
                 }
                 for proposed in pending where proposed.itemID == legacy.id {
                     guard let index = legacy.fields.firstIndex(where: { $0.name == proposed.fieldName }) else { continue }
-                    newPending.append(PendingSecret(valueID: fields[index].valueID, value: proposed.value))
+                    kept.append((fields[index].valueID, proposed.value))
                 }
                 return VaultItem(id: legacy.id, environment: legacy.environment, name: legacy.name,
                                  destination: legacy.destination, fields: fields, inputOrder: legacy.inputOrder,
                                  memo: legacy.memo,
                                  delegations: legacy.sshDelegation.map { [.ssh: $0] } ?? [:])
             }
-            return VaultContents(items: migratedItems, values: values, pending: newPending)
+            var contents = VaultContents(items: migratedItems, values: values)
+            for (valueID, content) in kept { contents.keepPending(content, of: valueID) }
+            return contents
         }
     }
 

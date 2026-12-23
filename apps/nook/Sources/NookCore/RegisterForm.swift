@@ -25,6 +25,8 @@ public struct RegisterForm: Equatable {
     public private(set) var destination: VaultItem.Destination
     public var fields: [Row]
     public private(set) var inputOrder: [VaultItem.InputStep]
+    /// 붙인 태그 (ADR-0062).
+    public var tagIDs: [UUID] = []
     /// 수정으로 열 때 입력 순서에 없던 칸. 저장할 때 끝에 더하지 않아 저장된 입력 순서를 지킨다.
     private var unorderedFieldNames: Set<String>
     /// 호스트 같은 부가 정보를 적는 자유 텍스트.
@@ -45,8 +47,6 @@ public struct RegisterForm: Equatable {
     private var valueUsers: [UUID: [String]]
     /// 수정으로 열 때의 항목 경로(「환경/이름」). 줄이 가리키던 자기 자리 「항목 › 필드」를 함께 바뀌는 곳에서 뺄 때 쓴다.
     private var loadedReference: String
-    /// 금고에 남아 있는 이 항목의 회전 보류 (#1472). 수정 화면이 그 칸 옆에 「넣기」로 보인다.
-    public private(set) var pending: PendingSlot?
     /// 「생성」으로 만든 값. 이 값이 칸에 남아 있으면 저장하지 않고 닫기 전에 묻는다.
     private var generatedValues: Set<String>
     /// 이번에 고른 파일. 저장하면 원본 경로를 「원본 남음」으로 기억한다 (#1479).
@@ -75,6 +75,8 @@ public struct RegisterForm: Equatable {
         fileprivate var loadedName: String?
         /// 새 항목에서 연결한 기존 값 (#1558). 있으면 값을 새로 만들지 않고 그 값을 가리킨다.
         public fileprivate(set) var link: ValueLink?
+        /// 이 필드의 암호를 만든 생성 규칙 (ADR-0062 결정 7).
+        public var passwordRule: PasswordRule?
 
         public init(name: String, value: String, isSecret: Bool) {
             self.name = name
@@ -98,13 +100,14 @@ public struct RegisterForm: Equatable {
 
         fileprivate init(_ field: VaultItem.Field, stored: VaultValue) {
             name = field.name
-            value = stored.value
+            value = stored.content
             isSecret = stored.isSecret
             kind = stored.kind
             fileName = stored.fileName
             purpose = field.purpose
             valueID = stored.id
             loadedName = field.name
+            passwordRule = field.passwordRule
         }
 
         public var isFile: Bool { kind == .file }
@@ -117,12 +120,6 @@ public struct RegisterForm: Equatable {
 
     /// 파일 키 크기 상한. PEM · 인증서 키는 수 KiB 이다. 큰 파일은 금고와 백업 사본을 함께 불린다.
     public static let fileKeyLimit = 64 * 1024
-
-    /// 금고의 회전 보류 한 칸. 값은 넣기 전까지 화면에 나오지 않는다.
-    public struct PendingSlot: Equatable {
-        public let fieldName: String
-        fileprivate let value: String
-    }
 
     /// 이번에 고른 파일 하나. 원본 경로는 「원본 남음」 기억(RemainingOriginals, 앱 로컬)에만 두고 금고에 저장하지 않는다.
     public struct PickedFile: Equatable {
@@ -147,7 +144,7 @@ public struct RegisterForm: Equatable {
         RegisterForm(title: "항목 등록", editingID: nil, environment: "", name: "", destination: .none,
                      fields: [Self.newTextKey], inputOrder: [], unorderedFieldNames: [], memo: "",
                      delegations: [:], authSchemeDraft: nil, loadedAuthScheme: nil, adapter: nil, tunnel: nil,
-                     valueUsers: [:], loadedReference: "", pending: nil, generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
+                     valueUsers: [:], loadedReference: "", generatedValues: [], pickedFiles: [], carriedOriginals: [], loadedValues: [nil])
     }
 
     /// 「항목 등록」 (#1558): 고른 종류의 정해진 필드로 연다.
@@ -194,7 +191,7 @@ public struct RegisterForm: Equatable {
     /// 새 항목의 필드를 기존 값에 연결한다. 넣었던 값은 버린다. 저장하면 값을 복사하지 않고 같은 값을 가리킨다.
     public mutating func link(_ link: ValueLink, stored: VaultValue, at index: Int) {
         guard chosenKind != nil, fields.indices.contains(index), stored.id == link.valueID, stored.isFile == fields[index].isFile else { return }
-        fields[index].value = stored.isFile ? stored.value : ""
+        fields[index].value = stored.isFile ? stored.content : ""
         fields[index].isSecret = stored.isSecret
         fields[index].fileName = stored.fileName
         fields[index].valueID = stored.id
@@ -235,9 +232,9 @@ public struct RegisterForm: Equatable {
     }
 
     /// 항목 줄의 수정: 그 항목과 그 항목이 참조하는 금고 값으로 채운다. 비밀 텍스트 키 값은 화면에서 비우고(참조는 따로 둔다),
-    /// 파일 키는 그대로 둔다. pending 은 금고에 남아 있는 그 항목의 회전 보류, originals 는 그 항목의 「원본 남음」 기억이다.
+    /// 파일 키는 그대로 둔다. originals 는 그 항목의 「원본 남음」 기억이다.
     /// 값을 찾지 못한 칸은 빈 새 줄로 연다.
-    public static func replacing(_ item: VaultItem, in contents: VaultContents, pending: PendingSecret? = nil,
+    public static func replacing(_ item: VaultItem, in contents: VaultContents,
                                  originals: [RemainingOriginal] = []) -> RegisterForm {
         var form = RegisterForm.new
         form.title = "항목 수정"
@@ -255,6 +252,7 @@ public struct RegisterForm: Equatable {
         }
         form.loadedValues = stored
         form.inputOrder = item.inputOrder
+        form.tagIDs = item.tagIDs
         form.unorderedFieldNames = Set(item.fields.map(\.name)).subtracting(item.inputOrder.fieldNames)
         form.memo = item.memo ?? ""
         form.delegations = item.delegations
@@ -268,9 +266,6 @@ public struct RegisterForm: Equatable {
             form.valueUsers[valueID] = ValuePath.all(ofValue: valueID, in: contents)
         }
         form.carriedOriginals = originals.filter { $0.itemID == item.id && item.field(named: $0.fieldName)?.isFile == true }
-        if let pending, let field = item.fields.first(where: { $0.valueID == pending.valueID }), !field.isFile {
-            form.pending = PendingSlot(fieldName: field.name, value: pending.value)
-        }
         return form
     }
 
@@ -291,16 +286,16 @@ public struct RegisterForm: Equatable {
             let purpose = row.purpose ?? Purpose.inferred(kind: row.kind, isSecret: row.isSecret, name: name)
             let loaded = loadedValue(at: offset)
             let valueID: UUID
-            if let loaded, loaded.id == row.valueID, row.link != nil || keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.value == row.value && loaded.isSecret == row.isSecret) {
+            if let loaded, loaded.id == row.valueID, row.link != nil || keepsStoredValue(at: offset) || (loaded.kind == row.kind && loaded.content == row.value && loaded.isSecret == row.isSecret) {
                 valueID = loaded.id
             } else {
                 let keptName = loaded.flatMap { $0.id == row.valueID && $0.hasName ? $0.name : nil }
-                let value = VaultValue(id: row.valueID ?? UUID(), name: keptName ?? name, kind: row.kind, value: row.value,
+                let value = VaultValue(id: row.valueID ?? UUID(), name: keptName ?? name, kind: row.kind, content: row.value,
                                        isSecret: row.isSecret, fileName: row.fileName)
                 values.append(value)
                 valueID = value.id
             }
-            return VaultItem.Field(name: name, purpose: purpose, valueID: valueID)
+            return VaultItem.Field(name: name, purpose: purpose, valueID: valueID, passwordRule: row.passwordRule)
         }
         let trimmedMemo = memo.trimmingCharacters(in: .whitespacesAndNewlines)
         var saved = delegations
@@ -312,7 +307,7 @@ public struct RegisterForm: Equatable {
                              fields: named, inputOrder: completedInputOrder(named),
                              memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
                              adapter: adapter, tunnel: try resolvedTunnel(),
-                             inPasswordsApp: inPasswordsApp && offersPasswordsApp)
+                             inPasswordsApp: inPasswordsApp && offersPasswordsApp, tagIDs: tagIDs)
         item.inputOrder = item.typingOrder   // 줄을 옮겼으면 입력 순서도 옮긴 순서다.
         try item.validate()
         return ItemDraft(item: item, values: values)
@@ -459,7 +454,7 @@ public struct RegisterForm: Equatable {
     /// 비워 둔 비밀 줄(「저장됨」)은 저장돼 있던 내용을 채워 새 값으로 옮긴다. 비워 둔 채 떼면 빈 값이 된다.
     public mutating func detachValue(at index: Int) {
         guard !sharedPlaces(at: index).isEmpty, let loaded = loadedValue(at: index) else { return }
-        if keepsStoredValue(at: index) { fields[index].value = loaded.value }
+        if keepsStoredValue(at: index) { fields[index].value = loaded.content }
         fields[index].valueID = nil
     }
 
@@ -473,7 +468,7 @@ public struct RegisterForm: Equatable {
         let places = sharedPlaces(at: index)
         guard !places.isEmpty, let loaded = loadedValue(at: index), !keepsStoredValue(at: index) else { return nil }
         let row = fields[index]
-        guard row.value != loaded.value || row.isSecret != loaded.isSecret else { return nil }
+        guard row.value != loaded.content || row.isSecret != loaded.isSecret else { return nil }
         return "저장하면 함께 바뀝니다: \(ValuePath.summary(places))"
     }
 
@@ -614,7 +609,7 @@ public struct RegisterForm: Equatable {
             guard field.isFile, stored.fields.indices.contains(index) else { return nil }
             let saved = stored.fields[index]
             guard saved.isFile, let savedValue = contents.value(id: saved.valueID), savedValue.isFile,
-                  savedValue.value == field.value else { return nil }
+                  savedValue.content == field.value else { return nil }
             let source: (fileName: String, path: String)
             if let picked = pickedFiles.last(where: { $0.encoded == field.value }) {
                 source = (picked.fileName, picked.source.path)
@@ -629,34 +624,24 @@ public struct RegisterForm: Equatable {
     }
 
     /// 「생성」: 새 값을 그 텍스트 키에 넣는다. 저장하지 않고 닫으면 묻는다.
-    public mutating func fillGenerated(_ value: String, at index: Int) {
+    /// rule 은 그 값을 만든 규칙이고, 저장하면 필드에 남아 다음 생성에 쓴다 (ADR-0062 결정 7).
+    public mutating func fillGenerated(_ value: String, rule: PasswordRule? = nil, at index: Int) {
         guard fields.indices.contains(index), !fields[index].isFile else { return }
         fields[index].value = value
+        if let rule { fields[index].passwordRule = rule }
         generatedValues.insert(value)
+    }
+
+    /// 생성기를 연 필드의 지금 자리. 생성기가 떠 있는 동안 줄을 옮기거나 지울 수 있어, 자리가 아니라 이름으로 찾는다. 없으면 nil 이다.
+    public func textFieldIndex(named name: String, near index: Int) -> Int? {
+        if fields.indices.contains(index), fields[index].name == name, !fields[index].isFile { return index }
+        return fields.firstIndex { $0.name == name && !$0.isFile }
     }
 
     /// 생성한 값이 아직 칸에 남아 있고 저장하지 않았다. 목적지에서 이미 그 값으로 바꿨다면 닫을 때 잃는다.
     /// 그 줄을 지웠거나 다른 값으로 덮었으면 묻지 않는다.
     public var hasUnsavedGeneratedValue: Bool {
         fields.contains { !$0.isFile && generatedValues.contains($0.value) }
-    }
-
-    /// 보류가 있는 칸의 줄 번호. 칸 이름이 바뀌면 nil 이다.
-    public var pendingFieldIndex: Int? {
-        guard let pending else { return nil }
-        return fields.firstIndex { $0.name == pending.fieldName && !$0.isFile }
-    }
-
-    /// 「넣기」: 보류 값을 그 칸에 넣는다. 저장하면 금고의 보류가 지워진다(VaultContents.save).
-    public mutating func insertPending() {
-        guard let pending, let index = pendingFieldIndex else { return }
-        fields[index].value = pending.value
-    }
-
-    /// 보류 값이 지금 그 칸에 들어 있다.
-    public var pendingInserted: Bool {
-        guard let pending, let index = pendingFieldIndex else { return false }
-        return fields[index].value == pending.value
     }
 
     /// 줄을 지우면 그 칸을 가리키던 입력 순서도 지운다. 남기면 저장 검사에서 걸린다. 저장 값도 함께 버린다.
@@ -782,5 +767,18 @@ public struct TunnelDraft: Equatable {
 
     public init(_ tunnel: VaultItem.Tunnel) {
         self.init(viaItemID: tunnel.viaItemID, remoteHost: tunnel.remoteHost, remotePort: String(tunnel.remotePort))
+    }
+}
+
+/// 등록 · 편집 화면을 닫을 때 물을지 (#1571). Esc 는 실수로 누르기 쉬워 입력한 것을 말없이 버리지 않는다.
+public enum EditorClosing: Equatable {
+    case close
+    case confirm
+    /// 생성한 값은 대상에서 이미 그 값으로 바꿨다면 닫는 순간 잃어 따로 알린다 (#1472).
+    case confirmGenerated
+
+    public static func of(_ form: RegisterForm, opened: RegisterForm) -> EditorClosing {
+        guard form != opened else { return .close }
+        return form.hasUnsavedGeneratedValue ? .confirmGenerated : .confirm
     }
 }

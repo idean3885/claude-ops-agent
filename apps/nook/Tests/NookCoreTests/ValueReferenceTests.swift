@@ -40,7 +40,7 @@ final class ValueReferenceTests: XCTestCase {
         let contents = try vault.load()
         XCTAssertEqual(try contents.typingSteps(for: first.item), [.text("dummy-user"), .tab, .text(fixtureValue(2))])
         XCTAssertEqual(try contents.typingSteps(for: second.item), [.text("other-user"), .tab, .text(fixtureValue(2))])
-        XCTAssertFalse(contents.values.contains { $0.value == fixtureValue(1) }, "이전 값은 남기지 않는다")
+        XCTAssertFalse(contents.values.contains { $0.content == fixtureValue(1) }, "이전 값은 남기지 않는다")
         XCTAssertEqual(contents.values.count, 3)
     }
 
@@ -102,7 +102,7 @@ final class ValueReferenceTests: XCTestCase {
         var form = RegisterForm.replacing(draft.item, in: contents)
         form.removeField(at: 1)
         try contents.save(try form.build())
-        XCTAssertEqual(contents.values.map(\.value), ["dummy-user"])
+        XCTAssertEqual(contents.values.map(\.content), ["dummy-user"])
     }
 
     // 상황: 칸이 금고에 없는 값을 가리키거나, 파일 키 용도의 칸이 텍스트 값을(그 반대도) 가리킨 채 저장한다.
@@ -168,7 +168,7 @@ final class ValueReferenceTests: XCTestCase {
         editing.fields[1].value = fixtureValue(2)
         try saveUnasked(try editing.build(), in: &contents)
         XCTAssertEqual(Set(contents.usages(ofValue: sharedID).map(\.name)), ["A", "B"], "함께 쓰던 값이 갈라졌다")
-        XCTAssertTrue(contents.value(id: sharedID)?.value == fixtureValue(2), "함께 쓰는 값이 바뀌지 않았다")
+        XCTAssertTrue(contents.value(id: sharedID)?.content == fixtureValue(2), "함께 쓰는 값이 바뀌지 않았다")
     }
 
     // 상황: B 의 계정 · 암호가 A 의 값을 함께 쓴다. B 의 수정 화면에서 두 줄을 「연결 끊기」하고 암호만 새 값으로 바꿔 저장한다.
@@ -192,9 +192,9 @@ final class ValueReferenceTests: XCTestCase {
 
         let detached = try XCTUnwrap(contents.item(id: second.item.id)).fields
         XCTAssertFalse(detached.contains { first.item.fields.map(\.valueID).contains($0.valueID) }, "아직 A 의 값을 가리킨다")
-        XCTAssertEqual(contents.value(id: detached[0].valueID)?.value, "dummy-user")
-        XCTAssertTrue(contents.value(id: detached[1].valueID)?.value == fixtureValue(2), "바꾼 암호가 아니다")
-        XCTAssertTrue(contents.value(id: first.item.fields[1].valueID)?.value == fixtureValue(1), "A 의 암호가 바뀌었다")
+        XCTAssertEqual(contents.value(id: detached[0].valueID)?.content, "dummy-user")
+        XCTAssertTrue(contents.value(id: detached[1].valueID)?.content == fixtureValue(2), "바꾼 암호가 아니다")
+        XCTAssertTrue(contents.value(id: first.item.fields[1].valueID)?.content == fixtureValue(1), "A 의 암호가 바뀌었다")
     }
 
     // 상황: 함께 쓰는 비밀 값을 화면에 내지 않은 채(「저장됨」) 연결만 끊고 저장한다.
@@ -211,22 +211,7 @@ final class ValueReferenceTests: XCTestCase {
         try saveUnasked(try form.build(), in: &contents)
         let field = try XCTUnwrap(contents.item(id: second.item.id)?.fields.first)
         XCTAssertNotEqual(field.valueID, first.item.fields[1].valueID)
-        XCTAssertTrue(contents.value(id: field.valueID)?.value == fixtureValue(1), "내용이 옮겨지지 않았다")
-    }
-
-    // 상황: 회전 보류(대상에서 이미 바꿨을 수 있는 새 값)가 남은 암호를 다른 값으로 저장한다.
-    // 기대: 보류가 남는다. 보류를 지우면 대상의 새 값을 잃는다.
-    func test_회전_보류가_남은_값은_다른_값으로_저장해도_보류가_남는다() throws {
-        let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
-        let second = try webItem("b.example.com", name: "B", password: fixtureValue(2))
-        var contents = try vaultContents(first, second)
-        let proposed = PendingSecret(valueID: first.item.fields[1].valueID, value: fixtureValue(3))
-        contents.pending = [proposed]
-
-        var draft = ItemDraft(item: first.item)
-        draft.values = [.text(fixtureValue(2), isSecret: true, name: "암호", id: proposed.valueID)]
-        try saveUnasked(draft, in: &contents)
-        XCTAssertEqual(contents.pending, [proposed])
+        XCTAssertTrue(contents.value(id: field.valueID)?.content == fixtureValue(1), "내용이 옮겨지지 않았다")
     }
 }
 
