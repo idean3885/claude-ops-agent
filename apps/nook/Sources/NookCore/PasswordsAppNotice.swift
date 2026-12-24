@@ -10,7 +10,7 @@ public struct PasswordsAppNotice: Equatable {
     public static func make(before: VaultContents, after: VaultContents) -> PasswordsAppNotice? {
         var added: [String] = []
         var changed: [String] = []
-        for item in after.visibleItems where item.inPasswordsApp {
+        for item in after.sortedItems where item.inPasswordsApp {
             guard let old = before.item(id: item.id), old.inPasswordsApp else {
                 added.append(item.reference)
                 continue

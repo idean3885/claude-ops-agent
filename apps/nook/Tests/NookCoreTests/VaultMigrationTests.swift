@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import NookCore
 
-/// 스키마 버전 3 → 4 마이그레이션 (docs/design/migrations/vault-v4.md, #1571).
+/// 스키마 버전 3 에서 지금 버전으로의 마이그레이션 (docs/design/migrations/vault-v4.md, #1571). 버전 4 에서 오는 것은 VaultV4MigrationTests 가 본다.
 final class VaultMigrationTests: XCTestCase {
     /// 0.37.0 의 코드가 저장한 스키마 버전 3 본문(더미 값). 고치지 않는다: 지금 코드로 다시 만들면 실제 이전 금고와 달라져도 드러나지 않는다.
     private static let v3 = #"""
@@ -41,11 +41,11 @@ final class VaultMigrationTests: XCTestCase {
     private func names() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)) }
 
     // 상황: 버전 3 금고를 쓰던 사람이 업데이트한 뒤 금고를 연다.
-    // 기대: 항목 · 값 · 위임 · 인증 방식 · 터널 · 삭제 예정 · 등록한 프로그램이 모두 그대로다. 하나라도 빠지면 로그인이나 AI 위임을 잃는다.
+    // 기대: 항목 · 값 · 위임 · 인증 방식 · 터널 · 등록한 프로그램이 모두 그대로다. 10분이 지난 삭제 예정 항목만 없다. 하나라도 빠지면 로그인이나 AI 위임을 잃는다.
     func test_버전_3_금고를_열면_모든_내용이_그대로다() throws {
         let contents = try oldVault().load()
-        XCTAssertEqual(contents.formatVersion, 4)
-        XCTAssertEqual(contents.tags, [])
+        XCTAssertEqual(contents.formatVersion, VaultContents.currentFormatVersion)
+        XCTAssertEqual(contents.categories, [])
         let web = try XCTUnwrap(contents.item(id: self.web)), api = try XCTUnwrap(contents.item(id: self.api)), ssh = try XCTUnwrap(contents.item(id: self.ssh))
         XCTAssertEqual(web.reference, "dev/콘솔")
         XCTAssertEqual(web.destination.label, "login.dev.example.com")
@@ -58,7 +58,8 @@ final class VaultMigrationTests: XCTestCase {
         XCTAssertEqual(ssh.adapter, AdapterKind(rawValue: "deploy-tool"))
         XCTAssertEqual(try contents.resolvedFields(of: ssh)[0].fileContents, Data("dummy pem".utf8))
         XCTAssertEqual(try contents.resolvedFields(of: ssh)[0].fileName, "bastion.pem")
-        XCTAssertEqual(contents.item(id: gone)?.deletionRequestedAt, Date(timeIntervalSinceReferenceDate: 800_000_100))
+        XCTAssertNil(contents.item(id: gone))
+        XCTAssertEqual(contents.values.count, Set(contents.items.flatMap { $0.fields.map(\.valueID) }).count, "지운 항목의 값이 남았다")
         XCTAssertEqual(contents.registeredPrograms, [AdapterRegistration(id: AdapterKind(rawValue: "deploy-tool"), displayName: "배포 도구",
                                                                         pin: .sha256(path: "/usr/local/bin/deploy", digest: "abc"),
                                                                         actions: [RegisteredAction(name: "status", access: .read)])])
@@ -80,24 +81,21 @@ final class VaultMigrationTests: XCTestCase {
         XCTAssertEqual(contents.item(id: api)?.fields.filter { $0.purpose == .secret }.count, 1)
     }
 
-    // 상황: 보류된 값이 저장된 값과 같거나, 그 값을 쓰는 항목이 여럿이고 첫 항목은 삭제 예정이다.
-    // 기대: 같으면 필드를 만들지 않는다. 여럿이면 남을 항목에 둔다. 삭제 예정 항목에 두면 10분 뒤 함께 지워진다.
-    func test_보류는_필요할_때만_남을_항목에_둔다() throws {
+    // 상황: 보류된 값이 저장된 값과 같거나, 그 값을 쓰는 항목이 여럿이다. 기대: 같으면 필드를 만들지 않는다. 여럿이면 첫 항목에만 둔다.
+    func test_보류는_필요할_때만_한_항목에_둔다() throws {
         let same = Self.v3.replacingOccurrences(of: #""value":"v3-new-password""#, with: #""value":"v3-old-password""#)
         try sealed(same).write(to: url)
         XCTAssertEqual(try VaultFile(url: url, keySource: keys).load().item(id: web)?.fields.count, 2)
 
         let password = UUID(uuidString: "00000000-0000-0000-0000-000000000012")!
-        func item(_ name: String, deleted: Bool) -> VaultItem {
-            var item = VaultItem(environment: "", name: name, destination: .none,
+        func item(_ name: String) -> VaultItem {
+            VaultItem(environment: "", name: name, destination: .none,
                                  fields: [.init(name: "암호", purpose: .password, valueID: password)], inputOrder: [])
-            item.deletionRequestedAt = deleted ? Date() : nil
-            return item
         }
-        var contents = VaultContents(items: [item("지울 항목", deleted: true), item("남을 항목", deleted: false)],
+        var contents = VaultContents(items: [item("첫 항목"), item("다음 항목")],
                                      values: [VaultValue(id: password, name: "암호", kind: .text, content: "v3-old-password", isSecret: true)])
         contents.keepPending("v3-new-password", of: password)
-        XCTAssertEqual(contents.items.map(\.fields.count), [1, 2])
+        XCTAssertEqual(contents.items.map(\.fields.count), [2, 1])
     }
 
     // 상황: 업데이트한 뒤 저장하지 않고 금고를 여러 번 연다. 화면을 열 때와 저장할 때 각각 변환한다.
@@ -111,17 +109,17 @@ final class VaultMigrationTests: XCTestCase {
     }
 
     // 상황: 업데이트한 뒤 처음 저장한다. 자동 백업은 같은 이름으로 덮어써 이전 스키마가 남지 않는다.
-    // 기대: 저장 직전의 파일이 사본으로 남고 금고는 버전 4 다. 다음 저장은 사본을 바꾸지 않는다.
+    // 기대: 저장 직전의 파일이 사본으로 남고 금고는 지금 버전이다. 다음 저장은 사본을 바꾸지 않는다.
     func test_처음_저장할_때만_이전_금고를_사본으로_남긴다() throws {
         let vault = try oldVault()
         let before = try Data(contentsOf: url)
-        try vault.update { _ = try $0.createTag("업무") }
+        try vault.update { _ = try $0.createCategory("업무") }
         XCTAssertEqual(try Data(contentsOf: copy), before)
-        XCTAssertEqual(try VaultFile.openVersioned(try Data(contentsOf: url), key: keys.key).version, 4)
+        XCTAssertEqual(try VaultFile.openVersioned(try Data(contentsOf: url), key: keys.key).version, VaultContents.currentFormatVersion)
         XCTAssertEqual(try VaultFile.openVersioned(try Data(contentsOf: copy), key: keys.key).version, 3)
-        XCTAssertEqual(try vault.load().tags.map(\.name), ["업무"])
+        XCTAssertEqual(try vault.load().categories.map(\.name), ["업무"])
         XCTAssertEqual(try vault.load().item(id: web)?.fields.count, 3)
-        try vault.update { _ = try $0.createTag("개인") }
+        try vault.update { _ = try $0.createCategory("개인") }
         XCTAssertEqual(try Data(contentsOf: copy), before)
     }
 
@@ -131,30 +129,30 @@ final class VaultMigrationTests: XCTestCase {
         let before = try Data(contentsOf: url)
         // 사본 자리를 지울 수 없는 폴더로 막는다. 금고 파일 자리는 쓸 수 있다.
         try FileManager.default.createDirectory(at: copy.appendingPathComponent("x"), withIntermediateDirectories: true)
-        XCTAssertThrowsError(try vault.update { _ = try $0.createTag("업무") }) { XCTAssertEqual($0 as? VaultFile.Failure, .migrationCopyFailed) }
+        XCTAssertThrowsError(try vault.update { _ = try $0.createCategory("업무") }) { XCTAssertEqual($0 as? VaultFile.Failure, .migrationCopyFailed) }
         XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
-    // 상황: 버전 3 때의 백업으로 복구한다. 복구한 뒤의 자동 백업은 그 백업을 버전 4 로 덮어쓴다.
-    // 기대: 버전 4 금고가 되고 값이 그대로이며, 복구에 쓴 원본이 사본으로 남는다.
+    // 상황: 버전 3 때의 백업으로 복구한다. 복구한 뒤의 자동 백업은 그 백업을 지금 버전으로 덮어쓴다.
+    // 기대: 지금 버전의 금고가 되고 값이 그대로이며, 복구에 쓴 원본이 사본으로 남는다.
     func test_버전_3_백업으로_복구한다() throws {
         let vault = VaultFile(url: url, keySource: keys)
         let source = try sealed()
         try vault.rewrite(from: source, header: VaultHeader(), key: keys.key)
         XCTAssertEqual(try Data(contentsOf: copy), source)
-        XCTAssertEqual(try VaultFile.openVersioned(try Data(contentsOf: url), key: keys.key).version, 4)
+        XCTAssertEqual(try VaultFile.openVersioned(try Data(contentsOf: url), key: keys.key).version, VaultContents.currentFormatVersion)
         let contents = try vault.load()
         XCTAssertEqual(contents.text(contents.item(id: web), "암호"), "v3-old-password")
     }
 
-    // 상황: 더 새로운 앱이 저장한 버전 5 금고를 이 앱으로 연다. 기대: 열지도 저장하지도 않는다. 모르는 내용을 버린 채 덮어쓰면 잃는다.
+    // 상황: 더 새로운 앱이 저장한 버전 6 금고를 이 앱으로 연다. 기대: 열지도 저장하지도 않는다. 모르는 내용을 버린 채 덮어쓰면 잃는다.
     func test_더_높은_버전의_금고는_열지도_바꾸지도_않는다() throws {
-        let body = Self.v3.replacingOccurrences(of: #""formatVersion":3"#, with: #""formatVersion":5"#)
+        let body = Self.v3.replacingOccurrences(of: #""formatVersion":3"#, with: #""formatVersion":6"#)
         let file = try sealed(body)
         try file.write(to: url)
         let vault = VaultFile(url: url, keySource: keys)
         XCTAssertThrowsError(try vault.load()) { XCTAssertEqual($0 as? VaultFile.Failure, .unsupportedVersion) }
-        XCTAssertThrowsError(try vault.update { _ = try $0.createTag("업무") })
+        XCTAssertThrowsError(try vault.update { _ = try $0.createCategory("업무") })
         XCTAssertEqual(try Data(contentsOf: url), file)
         XCTAssertEqual(try names(), ["vault.nook"])
     }
@@ -162,7 +160,7 @@ final class VaultMigrationTests: XCTestCase {
     // 상황: 사본을 만든 지 29일 · 30일이 지났다. 사본에는 바꾸거나 지운 암호도 들어 있다. 기대: 30일이 지난 뒤에만 지우고 금고는 그대로다.
     func test_사본은_30일이_지나면_지운다() throws {
         let vault = try oldVault()
-        try vault.update { _ = try $0.createTag("업무") }
+        try vault.update { _ = try $0.createCategory("업무") }
         let day: TimeInterval = 24 * 60 * 60
         VaultMigrationCopy.removeExpired(beside: url, at: Date().addingTimeInterval(29 * day))
         XCTAssertEqual(try names(), ["vault.nook", "vault.v3.nook"])
@@ -175,7 +173,7 @@ final class VaultMigrationTests: XCTestCase {
     func test_버전_2_금고의_사본도_원래_버전으로_남고_30일_뒤_지운다() throws {
         let source = try sealed(Self.v3.replacingOccurrences(of: #""formatVersion":3"#, with: #""formatVersion":2"#))
         try source.write(to: url)
-        try VaultFile(url: url, keySource: keys).update { _ = try $0.createTag("업무") }
+        try VaultFile(url: url, keySource: keys).update { _ = try $0.createCategory("업무") }
         XCTAssertEqual(try names(), ["vault.nook", "vault.v2.nook"])
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("vault.v2.nook")), source)
         VaultMigrationCopy.removeExpired(beside: url, at: Date().addingTimeInterval(31 * 24 * 60 * 60))
@@ -184,7 +182,7 @@ final class VaultMigrationTests: XCTestCase {
 
     // 상황: 마이그레이션 사본이 남은 채 Secrets 를 삭제한다. 기대: 사본도 지운다. 남기면 삭제한 뒤에도 이전 암호가 디스크에 있다.
     func test_앱을_삭제하면_사본도_지운다() throws {
-        try oldVault().update { _ = try $0.createTag("업무") }
+        try oldVault().update { _ = try $0.createCategory("업무") }
         try VaultRemoval(support: directory, defaultFolder: directory.appendingPathComponent("backup"),
                          keyFiles: RunKeyFiles(root: directory.appendingPathComponent("run"))).remove(deletingBackups: false)
         XCTAssertEqual(try names(), [])

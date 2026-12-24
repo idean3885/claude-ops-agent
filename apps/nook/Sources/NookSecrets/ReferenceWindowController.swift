@@ -8,7 +8,7 @@ import SwiftUI
 /// 사람이 확인(값 삭제 확인 · Touch ID)을 거절했다. 금고 쓰기(VaultFile.update) 안에서 던져 아무것도 쓰지 않는다.
 struct NotConfirmed: Error {}
 
-/// 값이 함께 지워질 때의 확인 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1507). 문구는 「항목 › 필드」만 담는다(ValueRemovalNotice).
+/// 값이 함께 지워질 때의 확인 (docs/design/secrets.md 「흐름」 값 참조, #1507). 문구는 「항목 › 필드」만 담는다(ValueRemovalNotice).
 /// 금고 쓰기 안에서 묻고, 거절이면 부르는 쪽이 NotConfirmed 를 던진다.
 enum ValueRemovalConfirm {
     static func ask(_ detail: String) -> Bool {
@@ -48,6 +48,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile
     private let model = ReferenceModel()
     private let toast = ToastState()
+    private var sizing: WindowSizing?
     private let confirmTouchID: (String) throws -> Void
     private var columnWatch: AnyCancellable?
     /// 저장한 뒤 부른다(그 항목 id). 앱은 목록을 새로 읽고 조회 화면을 연다.
@@ -68,6 +69,7 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
                                  cancel: { [weak self] in self?.window?.close() },
                                  save: { [weak self] in self?.save() })
         window.setGlassContent(view.toast(toast))
+        sizing = WindowSizing(window, key: "referenceWindowSize", width: Column.reference * 2, minimum: CGSize(width: 580, height: 320))
         window.delegate = self
         // 열이 펼쳐질 때마다 윈도우 폭을 맞춘다. 왼쪽 위 모서리는 그대로 둬 지나온 열이 움직이지 않는다.
         columnWatch = model.$board.map(\.columns).removeDuplicates().sink { [weak self] _ in
@@ -95,11 +97,10 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func fitToColumns() {
-        guard let window, let hosting = window.contentView else { return }
-        hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: window.glassChrome, content: size) else { return }
-        window.setFrame(frame, display: true, animate: window.isVisible)
+        // 붙는 곳 열까지 센다. 조절하지 않았으면 열이 펼쳐질 때마다 폭이 늘고, 조절했으면 그 폭을 나눠 쓴다.
+        let count = CGFloat(model.board.columns.count + 1)
+        sizing?.natural(CGSize(width: Space.screen * 2 + count * Column.reference + (count - 1) * Space.section, height: Column.referenceHeight))
+        sizing?.prepare()
     }
 
     /// Touch ID 대화상자가 닫히면 다른 앱이 앞으로 올 수 있어 다시 올린다.
@@ -113,6 +114,8 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
                                save: { [weak self] in self?.save() }, discard: { [weak self] in self?.window?.close() })
         return false
     }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { sizing?.allowed(frameSize) ?? frameSize }
 
     /// 저장 없이 닫혔으면(취소 · 닫기 버튼) 연 조회 화면으로 돌아간다.
     func windowWillClose(_ notification: Notification) {
@@ -176,8 +179,8 @@ final class ReferenceWindowController: NSWindowController, NSWindowDelegate {
 
     private static func reason(_ error: Error) -> String {
         switch error {
-        case VaultContents.ReferenceRejection.unknownItem: return "이 항목이 없거나 삭제 예정입니다."
-        case VaultContents.ReferenceRejection.unknownSource: return "고른 항목이 없거나 삭제 예정입니다."
+        case VaultContents.ReferenceRejection.unknownItem: return "이 항목이 없습니다."
+        case VaultContents.ReferenceRejection.unknownSource: return "고른 항목이 없습니다."
         case VaultContents.ReferenceRejection.unknownField: return "고른 필드가 그 항목에 없습니다."
         case VaultContents.ReferenceRejection.alreadyReferenced: return "이 항목에 그 값을 가리키는 필드가 이미 있습니다."
         case VaultItem.Rejection.emptyFieldName: return "필드 이름을 넣어 주세요."
@@ -208,16 +211,15 @@ private struct ReferenceView: View {
             HStack(alignment: .top, spacing: Space.section) {
                 ForEach(model.board.columns, id: \.self) { column in
                     GlassCard { columnView(column) }
-                        .frame(width: Column.reference, height: Column.referenceHeight, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
                 GlassCard { targetColumn }
-                    .frame(width: Column.reference, height: Column.referenceHeight, alignment: .top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .textFieldStyle(.roundedBorder)
         .padding(Space.screen)
-        .fixedSize()
     }
 
     @ViewBuilder

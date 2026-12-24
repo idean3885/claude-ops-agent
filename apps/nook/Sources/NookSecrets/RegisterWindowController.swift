@@ -17,16 +17,16 @@ struct EditContext {
     var sshItems: [(id: UUID, label: String)] = []
     /// 새 항목의 필드가 연결할 수 있는 기존 값 (#1558). 수정이면 비어 있다(조회 화면의 「참조 추가」가 맡는다).
     var links: [ValueLink] = []
-    /// 태그 목록과, 순서 미리 보기에 쓸 다른 항목 (#1571).
-    var tags: [VaultTag] = []
+    /// 카테고리 목록과, 순서를 정할 때 함께 보일 다른 항목 (#1576).
+    var categories: [VaultCategory] = []
     var items: [VaultItem] = []
 
     static func make(_ contents: VaultContents, editing: UUID?) -> EditContext {
         EditContext(programs: contents.registeredPrograms.map { Choice(id: $0.id.rawValue, name: $0.displayName) },
-                    sshItems: contents.visibleItems.filter { $0.credentialKind == .ssh && $0.id != editing }
+                    sshItems: contents.sortedItems.filter { $0.credentialKind == .ssh && $0.id != editing }
                         .map { ($0.id, ItemLabel.text($0)) },
                     links: editing == nil ? contents.valueLinks : [],
-                    tags: contents.tags, items: contents.visibleItems.filter { $0.id != editing })
+                    categories: contents.categories, items: contents.sortedItems.filter { $0.id != editing })
     }
 }
 
@@ -45,8 +45,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     private let model = RegisterModel()
     /// 암호 생성기 (#1571). 이 화면이 닫히면 함께 닫힌다.
     private lazy var generator = PasswordGeneratorPanel()
-    /// 태그를 만들거나 붙일 때 금고에 쓰는 동작. 만든 태그는 이 화면을 저장하지 않아도 남는다.
-    private let tagActions: TagActions
+    /// 카테고리를 만들 때 금고에 쓰는 동작. 만든 카테고리는 이 화면을 저장하지 않아도 남는다.
+    private let categoryActions: CategoryActions
     /// 화면을 연 때의 폼. 달라졌으면 닫기 전에 묻는다.
     private var opened = RegisterForm.new
     /// 저장할 때 고른 파일 키의 원본 경로를 「원본 남음」으로 적는다. 원본을 지울지는 그 파일 키로 에이전트 요청이 처음 성공한 뒤 묻는다 (#1479).
@@ -59,62 +59,32 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     var onCancelled: ((UUID) -> Void)?
     /// 이 편집을 연 조회 화면의 항목. 저장하면 비운다. 새 항목 등록은 조회 화면에서 열지 않아 비어 있다.
     private var returnItemID: UUID?
+    private var sizing: WindowSizing?
 
-    init(vault: VaultFile, tagActions: TagActions, originals: RemainingOriginals,
+    init(vault: VaultFile, categoryActions: CategoryActions, originals: RemainingOriginals,
          confirmTouchID: @escaping (String) throws -> Void) {
         self.vault = vault
-        self.tagActions = tagActions
+        self.categoryActions = categoryActions
         self.originals = originals
         self.confirmTouchID = confirmTouchID
         let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        let view = RegisterView(model: model, tagActions: TagActions(create: { [weak self] name, position in
-                                    let made = tagActions.create(name, position)
-                                    if case .success = made, let tags = try? vault.load().tags { self?.model.context.tags = tags }
-                                    return made
-                                }, rename: tagActions.rename, move: tagActions.move, delete: tagActions.delete),
+        let view = RegisterView(model: model, categoryActions: categoryActions,
                                 generate: { [weak self] index in self?.generate(fieldAt: index) },
                                 pickFile: { [weak self] in self?.pickFileKey() },
                                 pasteFile: { [weak self] in self?.pasteFileKey() },
                                 requestWrite: { [weak self] adapter, name in self?.requestWrite(adapter, name: name) },
                                 link: { [weak self] link, index in self?.connect(link, fieldAt: index) },
                                 save: { [weak self] in self?.save() },
-                                sizeChanged: { [weak self] size in self?.requestFit(contentSize: size) })
-        let hosting = window.setGlassContent(view)
-        // 윈도우 크기는 hosting 이 아니라 fit(contentSize:) 이 맞춘다. hosting 에 맡기면 줄을 더할 때 위아래로 함께 커졌다 (#1472).
-        hosting.sizingOptions = []
-        // 창 크기를 내용에 맞춘다. 고정 크기로 두면 여백이 잘리고 입력란이 눌렸다 (#1426).
-        // sizingOptions 가 비어 있으면 fittingSize 가 0 이라 윈도우가 보이지 않는다. 첫 크기는 내용 폭으로 두고 높이는 뷰가 알린다.
-        window.setContentSize(NSSize(width: RegisterView.width, height: 400))
+                                sizing: { [weak self] in self?.sizing })
+        window.setGlassContent(view)
+        sizing = WindowSizing(window, key: "registerWindowSize", width: 520, minimum: CGSize(width: 460, height: 320))
         window.center()
         window.delegate = self
     }
 
     required init?(coder: NSCoder) { nil }
-
-    /// 크기 알림을 모아 마지막 값 하나만 반영한다. 한 번의 갱신에서 중간 크기가 먼저 오면
-    /// 윈도우가 잠깐 줄었다 돌아오며 흔들렸다 (#1474).
-    private var pendingSize: CGSize?
-    private func requestFit(contentSize: CGSize) {
-        let scheduled = pendingSize != nil
-        pendingSize = contentSize
-        guard !scheduled else { return }
-        DispatchQueue.main.async { [weak self] in self?.applyPendingFit() }
-    }
-
-    private func applyPendingFit() {
-        guard let size = pendingSize else { return }
-        pendingSize = nil
-        fit(contentSize: size)
-    }
-
-    /// 내용 크기가 바뀌면 윈도우 위쪽 끝을 그대로 두고 아래로만 늘이거나 줄인다. 계산은 WindowFit 이 한다 (#1472).
-    private func fit(contentSize: CGSize) {
-        guard let window else { return }
-        guard let frame = WindowFit.topAnchored(current: window.frame, chrome: window.glassChrome, content: contentSize) else { return }
-        window.setFrame(frame, display: true, animate: false)
-    }
 
     /// 편집 화면을 채워 보인다. 비밀 텍스트 필드 값은 언제 열어도 화면에 내지 않는다 (#1426). 비워 두면 저장 값이 남는다 (#1472).
     func present(_ form: RegisterForm, context: EditContext) {
@@ -123,9 +93,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         returnItemID = form.editingID
         model.context = context
         window?.title = form.editingID == nil ? "항목 등록" : "항목 편집"
-        // 보이기 전에 레이아웃을 끝내고 크기를 맞춘다. 보인 뒤 맞추면 여는 순간 크기가 바뀌어 보였다 (#1474).
-        window?.contentView?.layoutSubtreeIfNeeded()
-        applyPendingFit()
+        sizing?.prepare()
         window?.moveToFocusedScreen()
         showWindow(nil)
         // 편집 화면은 Touch ID 로 금고를 연 직후 뜰 수 있다. 앱을 앞으로 올리지 않으면 확인 뒤 되살아난 다른 앱 뒤에 숨는다 (#1483).
@@ -185,6 +153,14 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
     /// Touch ID 대화상자가 닫히면 시스템이 앞에 있던 다른 앱을 되살려 이 윈도우가 그 뒤로 숨는다. 확인 뒤에는 다시 앞으로 올린다 (#1483).
     /// 보이는 편집 화면이 고치는 항목. 새 항목이거나 닫혀 있으면 nil (#1507 겹치는 저장 막기).
     var openItemID: UUID? { window?.isVisible == true ? model.form.editingID : nil }
+
+    /// 다른 화면에서 카테고리를 바꿨다. 선택한 카테고리가 지워졌으면 금고의 항목과 같이 상위로 올린다.
+    func categoriesChanged(_ categories: [VaultCategory]) {
+        let place = model.context.categories.place(of: model.form.categoryID, after: categories)
+        if opened.categoryID == model.form.categoryID { opened.categoryID = place }
+        model.context.categories = categories
+        model.form.categoryID = place
+    }
 
     /// 이미 열린 편집 화면을 앞으로 가져온다.
     func focus() { bringToFront() }
@@ -322,6 +298,8 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
         onSaved?(item.id, passwordsApp)
     }
 
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { sizing?.allowed(frameSize) ?? frameSize }
+
     /// 저장 없이 닫혔으면(취소 · 닫기 버튼 · Esc) 연 조회 화면으로 돌아간다.
     func windowWillClose(_ notification: Notification) {
         generator.dismiss()
@@ -371,7 +349,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
             case .purposeKindMismatch: return "파일 키 용도의 필드만 파일을 담습니다."
             case .invalidTunnel: return "터널은 SSH 자격 증명 항목 · 원격 호스트 · 포트(1-65535)를 모두 넣어야 하고 자기 자신을 가리킬 수 없습니다."
             }
-        case let rejection as VaultTag.Rejection:
+        case let rejection as VaultCategory.Rejection:
             return rejection.text + "."
         case let incomplete as RegisterForm.IncompleteKind:
             return incomplete.kind.required
@@ -403,7 +381,7 @@ final class RegisterWindowController: NSWindowController, NSWindowDelegate {
 /// 팝오버와 같은 토큰 · 카드를 쓴다.
 private struct RegisterView: View {
     @ObservedObject var model: RegisterModel
-    let tagActions: TagActions
+    let categoryActions: CategoryActions
     let generate: (Int) -> Void
     let pickFile: () -> Void
     let pasteFile: () -> Void
@@ -412,40 +390,32 @@ private struct RegisterView: View {
     /// 새 항목의 필드를 기존 값에 연결한다.
     let link: (ValueLink, Int) -> Void
     let save: () -> Void
-    /// 내용 크기(여백 포함)를 윈도우에 알린다. 윈도우는 위쪽 끝을 고정해 맞춘다 (#1472).
-    let sizeChanged: (CGSize) -> Void
-    static let width: CGFloat = 520
+    let sizing: () -> WindowSizing?
     /// 메모 입력란 높이. 네댓 줄이 보인다.
     static let memoHeight: CGFloat = 72
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            GlassCard { itemEditor }
-            GlassCard { fieldsEditor }
-            GlassCard { delegationEditor }
-            if model.form.credentialKind == .api || model.form.authSchemeDraft != nil {
-                GlassCard { authSchemeEditor }
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                GlassCard { itemEditor }
+                GlassCard { fieldsEditor }
+                GlassCard { delegationEditor }
+                if model.form.credentialKind == .api || model.form.authSchemeDraft != nil {
+                    GlassCard { authSchemeEditor }
+                }
+                if model.form.credentialKind == .api || model.form.tunnel != nil {
+                    GlassCard { tunnelEditor }
+                }
+                GlassCard { memoEditor }
             }
-            if model.form.credentialKind == .api || model.form.tunnel != nil {
-                GlassCard { tunnelEditor }
-            }
-            GlassCard { memoEditor }
+            .textFieldStyle(.roundedBorder)
+        } footer: {
             HStack {
                 Spacer()
                 Button("저장", action: save)
                     .buttonKind(.primary)
             }
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(Space.screen)
-        .frame(width: Self.width)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(GeometryReader { proxy in
-            Color.clear
-                .onAppear { sizeChanged(proxy.size) }
-                .onChange(of: proxy.size) { sizeChanged($0) }
-        })
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: 항목
@@ -454,8 +424,8 @@ private struct RegisterView: View {
     private var itemEditor: some View {
         SectionTitle(model.form.editingID == nil ? "새 항목" : "항목 편집 · 비워 둔 비밀 필드는 저장된 값 그대로입니다")
         LabeledRow("이름") { TextField("관리 콘솔", text: $model.form.name) }
-        LabeledRow("태그", alignment: .firstTextBaseline) {
-            TagPicker(tags: model.context.tags, items: model.context.items, itemName: model.form.name, attached: $model.form.tagIDs, actions: tagActions)
+        LabeledRow("카테고리", alignment: .firstTextBaseline) {
+            CategoryPicker(categories: model.context.categories, items: model.context.items, selected: $model.form.categoryID, actions: categoryActions)
         }
         LabeledRow("종류") {
             if let kind = model.form.chosenKind {

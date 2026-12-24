@@ -1,15 +1,16 @@
 import Foundation
 
-/// 금고 파일의 본문 (ADR-0053 「도메인」 금고 파일). 태그 · 항목 · 값을 함께 담아 한 번에 암호화한다.
+/// 금고 파일의 본문 (ADR-0053 「도메인」 금고 파일). 카테고리 · 항목 · 값을 함께 담아 한 번에 암호화한다.
 /// 형식 2(#1485)부터 필드는 값을 담지 않고 values 의 값을 id 로 참조한다. 형식 1(필드가 값을 직접 가진 본문)은 읽을 때 옮긴다(LegacyVault).
 /// 형식 3(#1507)부터 값은 이름을 가진다. 형식 2 는 읽을 때 값 이름을 필드 이름으로 채운다(fillMissingValueNames).
-/// 형식 4(#1571)부터 태그 · 생성 규칙이 있고 회전 보류가 없다. 이전 형식의 변환은 VaultSchemaV3 · LegacyVault 가 맡는다.
+/// 형식 4(#1571)부터 태그 · 생성 규칙이 있고 회전 보류가 없다.
+/// 형식 5(#1576)부터 태그 대신 카테고리가 있고 삭제 예정이 없다. 이전 형식의 변환은 VaultSchemaV4 · VaultSchemaV3 · LegacyVault 가 맡는다.
 public struct VaultContents: Equatable, Codable {
-    public static let currentFormatVersion = 4
+    public static let currentFormatVersion = 5
 
     public var formatVersion: Int
-    /// 태그 목록 (ADR-0062). 목록에서의 위치가 태그의 순서다.
-    public internal(set) var tags: [VaultTag]
+    /// 카테고리 목록 (ADR-0064). 같은 단계끼리의 앞뒤가 순서다.
+    public internal(set) var categories: [VaultCategory]
     public internal(set) var items: [VaultItem]
     /// 단독 값 (ADR-0053 「도메인」 값). 참조가 없어진 값은 남기지 않는다.
     public internal(set) var values: [VaultValue]
@@ -19,15 +20,15 @@ public struct VaultContents: Equatable, Codable {
 
     public init() {
         formatVersion = Self.currentFormatVersion
-        tags = []
+        categories = []
         items = []
         values = []
         registeredPrograms = []
     }
 
-    init(tags: [VaultTag] = [], items: [VaultItem], values: [VaultValue], registeredPrograms: [AdapterRegistration] = []) {
+    init(categories: [VaultCategory] = [], items: [VaultItem], values: [VaultValue], registeredPrograms: [AdapterRegistration] = []) {
         formatVersion = Self.currentFormatVersion
-        self.tags = tags
+        self.categories = categories
         self.items = items
         self.values = values
         self.registeredPrograms = registeredPrograms
@@ -36,21 +37,27 @@ public struct VaultContents: Equatable, Codable {
     public static let empty = VaultContents()
 
     enum CodingKeys: String, CodingKey {
-        case formatVersion, tags, items, values, registeredPrograms
+        case formatVersion, categories, items, values, registeredPrograms
     }
 
-    /// 형식 1 · 2 는 새 형식으로 옮겨 읽고, 모르는 형식은 읽지 않는다.
+    /// 이전 형식의 삭제 예정이 지났는지 잴 시각. 테스트만 정하고, 없으면 지금이다.
+    static let nowKey = CodingUserInfoKey(rawValue: "now")!
+
+    /// 이전 형식은 새 형식으로 옮겨 읽고, 모르는 형식은 읽지 않는다.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decode(Int.self, forKey: .formatVersion)
+        let now = decoder.userInfo[Self.nowKey] as? Date ?? Date()
         switch version {
         case LegacyVault.formatVersion:
             self = try LegacyVault.Contents(from: decoder).migrated()
         case VaultSchemaV3.versions:
-            self = try VaultSchemaV3.Contents(from: decoder).migrated()
+            self = try VaultSchemaV3.Contents(from: decoder).migrated(at: now)
+        case VaultSchemaV4.version:
+            self = try VaultSchemaV4.Contents(from: decoder).migrated(at: now)
         case Self.currentFormatVersion:
             formatVersion = version
-            tags = try container.decode([VaultTag].self, forKey: .tags)
+            categories = try container.decode([VaultCategory].self, forKey: .categories)
             items = try container.decode([VaultItem].self, forKey: .items)
             values = try container.decode([VaultValue].self, forKey: .values)
             registeredPrograms = try container.decode([AdapterRegistration].self, forKey: .registeredPrograms)
@@ -82,14 +89,9 @@ public struct VaultContents: Equatable, Codable {
         }
     }
 
-    /// 목록 순서: 가장 앞선 태그의 순서 → 이름. 태그 없는 항목은 맨 끝이다 (ADR-0062). 삭제 예정 항목도 들어 있다.
+    /// 목록 순서: 카테고리 순서 → 이름. 상위에만 넣은 항목이 하위의 항목보다 앞이고, 카테고리 없는 항목은 맨 끝이다 (ADR-0064).
     public var sortedItems: [VaultItem] {
-        TagGroup.make(items, tags: tags).flatMap(\.items)
-    }
-
-    /// 보이는 항목: 삭제 예정을 뺀 목록이다. 단축키 목록 · 에이전트 요청은 이 목록만 본다(ADR-0053 「도메인」 삭제 예정).
-    public var visibleItems: [VaultItem] {
-        sortedItems.filter { $0.deletionRequestedAt == nil }
+        CategorySection.make(items, categories: categories).flatMap(\.allItems)
     }
 
     public func item(id: UUID) -> VaultItem? {
@@ -130,15 +132,9 @@ public struct VaultContents: Equatable, Codable {
         }
     }
 
-    /// 그 값을 쓰는 곳(참조하는 항목). 삭제 예정 항목도 쓰는 곳이다. 복구하면 그 값을 다시 쓴다.
+    /// 그 값을 쓰는 곳(참조하는 항목).
     public func usages(ofValue valueID: UUID) -> [VaultItem] {
         sortedItems.filter { item in item.fields.contains { $0.valueID == valueID } }
-    }
-
-    /// 그 값을 앞으로도 쓸 곳: 삭제 예정이 아닌 항목만이다. 값이 사라지기 전에 확인받을지는 이것으로 정한다.
-    /// 삭제 예정 항목을 쓰는 곳으로 치면, 같은 값을 쓰는 항목을 차례로 지울 때 확인 없이 값을 잃는다 (#1514).
-    public func lastingUsages(ofValue valueID: UUID) -> [VaultItem] {
-        usages(ofValue: valueID).filter { $0.deletionRequestedAt == nil }
     }
 
     public enum ValueRejection: Error, Equatable {
@@ -164,14 +160,14 @@ public struct VaultContents: Equatable, Codable {
 
     /// 편집 저장 (docs/design/secrets.md 「흐름」 값 참조). 금고에 같은 내용의 값이 있어도 연결하지 않는다. 연결은 사람이 고를 때만 생긴다: 새 항목의 「연결」 · 기존 항목의 「참조 추가」 (#1552, #1558).
     /// 내용이 같을 뿐인 값을 묶으면 한쪽을 바꿀 때 사람이 모르는 다른 항목까지 바뀐다(#1512 의 자동 참조 결정 번복).
-    /// 마지막 참조가 사라지는 값(삭제 예정 항목만 남는 값 포함)이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
+    /// 마지막 참조가 사라지는 값이 있으면 confirm(그 값을 가리키던 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
     /// 거절이면 이 본문을 바꾸지 않고 false 다. 확인 없이 값을 지우면 다른 항목에서 다시 쓸 값을 모르는 사이 잃는다.
     @discardableResult
     public mutating func saveConfirmingLastReference(_ draft: ItemDraft, confirm: ([String]) -> Bool) throws -> Bool {
         var next = self
         try next.save(draft)
-        let removedPaths = values.filter { next.lastingUsages(ofValue: $0.id).isEmpty }
-            .compactMap { value in lastingUsages(ofValue: value.id).first.flatMap { ValuePath.first(ofValue: value.id, in: $0) } }
+        let removedPaths = values.filter { next.usages(ofValue: $0.id).isEmpty }
+            .compactMap { value in usages(ofValue: value.id).first.flatMap { ValuePath.first(ofValue: value.id, in: $0) } }
         guard removedPaths.isEmpty || confirm(removedPaths) else { return false }
         self = next
         return true
@@ -185,7 +181,8 @@ public struct VaultContents: Equatable, Codable {
     public mutating func save(_ item: VaultItem, values changed: [VaultValue] = []) throws {
         try item.validate()
         var item = item
-        item.tagIDs = try checkedTagIDs(item)
+        // 편집하는 사이 카테고리가 지워졌을 수 있다. 없는 카테고리를 가리키면 카테고리 없는 항목이 된다.
+        if !categories.contains(where: { $0.id == item.categoryID }) { item.categoryID = nil }
         guard changed.allSatisfy(\.hasName) else { throw ValueRejection.emptyName }
         var next = self
         for value in changed {
@@ -196,8 +193,6 @@ public struct VaultContents: Equatable, Codable {
             }
         }
         if let index = next.items.firstIndex(where: { $0.id == item.id }) {
-            // 삭제 예정은 delete · restore 로만 바뀐다. 수정 저장이 삭제 예정을 풀지 않는다.
-            item.deletionRequestedAt = next.items[index].deletionRequestedAt
             next.items[index] = item
         } else {
             next.items.append(item)
@@ -218,64 +213,16 @@ public struct VaultContents: Equatable, Codable {
     }
 
     /// 참조가 없어진 값을 지운다.
-    private mutating func removeUnreferencedValues() {
+    mutating func removeUnreferencedValues() {
         let referenced = Set(items.flatMap { $0.fields.map(\.valueID) })
         values.removeAll { !referenced.contains($0.id) }
     }
 
-    // MARK: 삭제 예정 · 복구
+    // MARK: 삭제
 
-    /// 삭제 예정으로 머무는 시간 (ADR-0053 「도메인」 삭제 예정).
-    public static let deletionGrace: TimeInterval = 10 * 60
-
-    public enum DeletionRejection: Error, Equatable {
-        /// 그 id 의 항목이 없다.
-        case unknownItem
-        /// 삭제 예정이 아니다.
-        case notPending
-        /// 삭제 예정 10분이 지났다.
-        case expired
-    }
-
-    /// 항목을 지운다: 삭제 예정으로 두고 그 시각을 남긴다. 10분 뒤 purge 가 금고에서 지운다.
-    /// 이미 삭제 예정이면 처음 시각을 그대로 둔다.
-    public mutating func delete(id: UUID, at now: Date) {
-        guard let index = items.firstIndex(where: { $0.id == id }), items[index].deletionRequestedAt == nil else { return }
-        items[index].deletionRequestedAt = now
-    }
-
-    /// 삭제 예정 항목을 되살린다. 10분이 지났으면 되살리지 않는다.
-    public mutating func restore(id: UUID, at now: Date) throws {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { throw DeletionRejection.unknownItem }
-        guard let deletionRequestedAt = items[index].deletionRequestedAt else { throw DeletionRejection.notPending }
-        guard now < deletionRequestedAt.addingTimeInterval(Self.deletionGrace) else { throw DeletionRejection.expired }
-        items[index].deletionRequestedAt = nil
-    }
-
-    /// ⌘Z: among(포커스된 목록의 항목) 가운데 삭제 예정이고 10분이 지나지 않은 항목을 가장 최근에 지운 것부터 하나 되살린다.
-    /// 되살린 항목을 돌려주고, 없으면 nil 이다.
-    @discardableResult
-    public mutating func restoreMostRecent(among ids: Set<UUID>, at now: Date) -> VaultItem? {
-        let candidate = items
-            .filter { ids.contains($0.id) }
-            .compactMap { item in item.deletionRequestedAt.map { (item, $0) } }
-            .filter { now < $0.1.addingTimeInterval(Self.deletionGrace) }
-            .max { $0.1 < $1.1 }?.0
-        guard let candidate, (try? restore(id: candidate.id, at: now)) != nil else { return nil }
-        return item(id: candidate.id)
-    }
-
-    /// 삭제 예정 10분이 지난 항목을 금고에서 지우고, 지운 항목의 id 를 돌려준다. 참조가 없어진 값도 함께 지운다.
-    /// 잠긴 동안에는 지울 수 없으므로 금고를 열 때마다 이 함수로 지난 것을 바로 지운다(docs/design/secrets.md 「흐름」 삭제 · 복구).
-    @discardableResult
-    public mutating func purge(at now: Date) -> [UUID] {
-        let expired = items.filter { item in
-            guard let deletionRequestedAt = item.deletionRequestedAt else { return false }
-            return now >= deletionRequestedAt.addingTimeInterval(Self.deletionGrace)
-        }.map(\.id)
-        guard !expired.isEmpty else { return [] }
-        items.removeAll { expired.contains($0.id) }
+    /// 항목을 금고에서 바로 지운다. 참조가 없어진 값도 함께 지운다. 복구할 수 없어 화면이 먼저 확인받는다(DeletionConfirmation, #1576).
+    public mutating func delete(id: UUID) {
+        items.removeAll { $0.id == id }
         removeUnreferencedValues()
-        return expired
     }
 }

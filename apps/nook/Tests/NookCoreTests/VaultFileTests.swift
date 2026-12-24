@@ -19,11 +19,11 @@ final class VaultFileTests: XCTestCase {
     private func contents() throws -> VaultContents {
         let draft = try webItem(password: fixtureValue(80))
         var contents = try vaultContents(draft)
-        try contents.createTag("비공개 묶음")
+        try contents.createCategory("비공개 묶음")
         return contents
     }
 
-    // 같은 키로 연 금고는 저장한 항목 · 태그를 그대로 돌려줘야 단축키 입력이 이어진다. 파일에는 평문 값이 없어야 한다.
+    // 같은 키로 연 금고는 저장한 항목 · 카테고리를 그대로 돌려줘야 단축키 입력이 이어진다. 파일에는 평문 값이 없어야 한다.
     func test_봉인한_금고는_같은_키로_열면_그대로이고_파일에_평문이_없다() throws {
         let original = try contents()
         let vault = try setUpVault(at: url)

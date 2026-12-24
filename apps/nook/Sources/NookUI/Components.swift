@@ -117,17 +117,21 @@ private struct ButtonHover: ViewModifier {
 public struct IconButton: View {
     let icon: ActionIcon
     let help: String
+    let danger: Bool
     let action: () -> Void
 
-    public init(_ icon: ActionIcon, help: String, action: @escaping () -> Void) {
+    /// danger 는 복구할 수 없는 동작이다. 빨간색으로 보인다 (#1576).
+    public init(_ icon: ActionIcon, help: String, danger: Bool = false, action: @escaping () -> Void) {
         self.icon = icon
         self.help = help
+        self.danger = danger
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             Image(systemName: icon.rawValue)
+                .foregroundStyle(danger ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(.foreground))
                 .padding(Space.tight)
                 .contentShape(Rectangle())
         }

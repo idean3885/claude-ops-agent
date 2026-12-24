@@ -39,7 +39,7 @@ public final class LockedVault: AgentVault {
     public func saveAuthScheme(_ scheme: AuthScheme, itemID: UUID, reason: String) throws {
         try lock.confirm(try vault.readHeader(), reason: reason)
         try vault.update { contents in
-            guard var item = contents.item(id: itemID), item.deletionRequestedAt == nil else { throw VaultContents.ValueRejection.unknownItem }
+            guard var item = contents.item(id: itemID) else { throw VaultContents.ValueRejection.unknownItem }
             item.authScheme = scheme
             try contents.save(item)
         }
@@ -64,7 +64,7 @@ public protocol AgentEvents: AnyObject {
 ///
 /// show · connect (#1485): 자격 증명 전달 포트에만 의존하고 개별 어댑터를 알지 않는다.
 /// 에이전트 위임은 connect 하나로 어댑터를 거친다. 명령을 직접 실행하는 길은 두지 않는다(ADR-0059 결정 1).
-/// connect 순서: 항목을 찾는다(삭제 예정은 없는 항목) → 항목이 정한 어댑터로 포트에 계획을 받는다(등록표 · 실행 파일 고정 확인 ·
+/// connect 순서: 항목을 찾는다 → 항목이 정한 어댑터로 포트에 계획을 받는다(등록표 · 실행 파일 고정 확인 ·
 /// 어댑터의 읽기 · 쓰기 판정) → 그 어댑터의 위임과 대조한다. 읽기가 꺼져 있으면 거부, 쓰기는 켜진 30분 동안만 실행마다 지문을 받는다
 /// (그 지문은 승인 윈도우를 열지 않는다) → 터널 너머면 터널 항목의 위임(읽기)을 본다 → 포트로 건넨다 → 어댑터가 받아들임을 알리고
 /// 제안한 인증 방식으로 부른 것이면 사람에게 저장을 묻는다 → 사전 조건 실패면 알린다.
@@ -133,7 +133,7 @@ public final class AgentService {
             throw Denial(code: .approvalFailed, message: "금고를 열지 못했다")
         }
         let item = try Self.find(reference, in: contents)
-        let via = item.tunnel.flatMap { tunnel in contents.visibleItems.first { $0.id == tunnel.viaItemID } }
+        let via = item.tunnel.flatMap { tunnel in contents.sortedItems.first { $0.id == tunnel.viaItemID } }
         return AgentShownItem(item, tunnelVia: item.tunnel == nil ? nil : (via?.reference ?? "(없는 항목)"), now: now())
     }
 
@@ -272,10 +272,10 @@ public final class AgentService {
         }
     }
 
-    /// 터널 너머 API: 터널 항목(삭제 예정 아님)의 어댑터로 「tunnel」을 계획하고 그 위임(읽기)을 본다.
+    /// 터널 너머 API: 터널 항목의 어댑터로 「tunnel」을 계획하고 그 위임(읽기)을 본다.
     private func route(for item: VaultItem, in contents: VaultContents) throws -> TunnelRoute? {
         guard let tunnel = item.tunnel else { return nil }
-        guard let via = contents.visibleItems.first(where: { $0.id == tunnel.viaItemID }), let adapter = via.deliveryAdapter else {
+        guard let via = contents.sortedItems.first(where: { $0.id == tunnel.viaItemID }), let adapter = via.deliveryAdapter else {
             throw Denial(code: .unknownItem, message: "「\(item.reference)」의 터널 항목이 없다")
         }
         let plan = try Self.planned { try port.plan(DeliveryRequest(item: via, adapter: adapter, action: "tunnel"),
@@ -333,7 +333,7 @@ public final class AgentService {
         let time = now()
         events.listed(UsageEntry(time: time, item: Self.allItems, command: "list", decision: .allowed,
                                  callerPID: callerPID, action: .list))
-        return contents.visibleItems.map { AgentListedItem($0, now: time) }
+        return contents.sortedItems.map { AgentListedItem($0, now: time) }
     }
 
     /// 실행 기록에서 「항목 목록」의 항목 자리.
@@ -352,9 +352,8 @@ public final class AgentService {
     }
 
     /// 항목 찾기: 「환경/이름」이 맞는 항목, 없으면 이름이 같은 항목이 하나뿐일 때 그 항목.
-    /// 삭제 예정 항목은 없는 항목이다(docs/design/secrets.md 「흐름」 에이전트 요청, #1485).
     static func find(_ reference: String, in contents: VaultContents) throws -> VaultItem {
-        let visible = contents.visibleItems
+        let visible = contents.sortedItems
         let byReference = visible.filter { $0.reference == reference }
         let candidates = byReference.isEmpty ? visible.filter { $0.name == reference } : byReference
         switch candidates.count {

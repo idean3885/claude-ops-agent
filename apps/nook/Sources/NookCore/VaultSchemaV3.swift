@@ -4,7 +4,7 @@ import Foundation
 /// 스키마 버전 2 · 3 의 금고 본문 (docs/design/migrations/vault-v4.md, #1571). 읽을 때 지금 스키마로 변환한다.
 /// 이전에 저장된 금고 · 백업을 읽는 모양이라 고치지 않는다. 지금 스키마에서 이름이 바뀐 타입만 여기 따로 두고 나머지는 그대로 쓴다.
 ///
-/// 파일은 처음 저장할 때까지 이전 버전으로 남아 열 때마다 다시 변환한다. 새로 만드는 id 는 매번 같아야 한다(#1509).
+/// 앱은 금고를 연 직후 옮겨 저장하지만(VaultFile.persistMigration), 저장하지 못하면 이전 버전으로 남아 읽을 때마다 다시 변환한다. 새로 만드는 id 는 매번 같아야 한다(#1509).
 enum VaultSchemaV3 {
     static let versions = 2...3
 
@@ -14,11 +14,13 @@ enum VaultSchemaV3 {
         let pending: [Pending]
         let registeredPrograms: [Program]?
 
-        func migrated() -> VaultContents {
-            var contents = VaultContents(items: items.map(\.migrated), values: values.map(\.migrated),
+        func migrated(at now: Date) -> VaultContents {
+            let kept = items.filter { !VaultSchemaV4.isExpired($0.deletedAt, at: now) }
+            var contents = VaultContents(items: kept.map(\.migrated), values: values.map(\.migrated),
                                          registeredPrograms: (registeredPrograms ?? []).map(\.migrated))
             contents.fillMissingValueNames()
             for proposed in pending { contents.keepPending(proposed.value, of: proposed.valueID) }
+            if kept.count < items.count { contents.removeUnreferencedValues() }
             return contents
         }
     }
@@ -39,11 +41,9 @@ enum VaultSchemaV3 {
         let deletedAt: Date?
 
         var migrated: VaultItem {
-            var item = VaultItem(id: id, environment: environment, name: name, destination: destination, fields: fields, inputOrder: inputOrder,
-                                 memo: memo, delegations: delegations ?? [:], authScheme: authScheme, adapter: adapter, tunnel: tunnel,
-                                 inPasswordsApp: inPasswordsApp ?? false)
-            item.deletionRequestedAt = deletedAt
-            return item
+            VaultItem(id: id, environment: environment, name: name, destination: destination, fields: fields, inputOrder: inputOrder,
+                      memo: memo, delegations: delegations ?? [:], authScheme: authScheme, adapter: adapter, tunnel: tunnel,
+                      inPasswordsApp: inPasswordsApp ?? false)
         }
     }
 
@@ -83,12 +83,11 @@ extension VaultContents {
     static let pendingFieldSuffix = " (보류된 새 값)"
 
     /// 이전 스키마의 회전 보류를 그 값을 쓰는 항목의 새 필드로 남긴다. 목적지에서 이미 그 값으로 바꿨을 수 있어 버리지 않는다.
-    /// 쓰는 항목이 여럿이면 삭제 예정이 아닌 첫 항목 하나에만 둔다. 저장된 값과 같으면 남길 것이 없다.
+    /// 쓰는 항목이 여럿이면 첫 항목 하나에만 둔다. 저장된 값과 같으면 남길 것이 없다.
     /// 입력 순서에는 넣지 않는다. 넣으면 「입력」이 다음 입력란에 이 값을 친다.
     mutating func keepPending(_ content: String, of valueID: UUID) {
         guard let stored = value(id: valueID), stored.content != content else { return }
-        let users = items.indices.filter { index in items[index].fields.contains { $0.valueID == valueID } }
-        guard let index = users.first(where: { items[$0].deletionRequestedAt == nil }) ?? users.first,
+        guard let index = items.firstIndex(where: { $0.fields.contains { $0.valueID == valueID } }),
               let origin = items[index].fields.first(where: { $0.valueID == valueID }) else { return }
         let taken = Set(items[index].fields.map(\.name))
         var name = origin.name + Self.pendingFieldSuffix

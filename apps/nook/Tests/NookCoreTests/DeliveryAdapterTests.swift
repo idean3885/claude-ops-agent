@@ -179,7 +179,7 @@ final class DeliveryAdapterTests: XCTestCase {
         var draft = try webItem()
         draft.addFile("PEM", contents: dummyKeyFile(), fileName: "k.pem")
         let contents = try vaultContents(draft)
-        let item = contents.visibleItems[0]
+        let item = contents.sortedItems[0]
         let typer = RecordingTyper()
         let port = AdapterPort(adapters: [TypingAdapter(typer: typer)], verifier: FakeVerifier())
         let fields = try contents.resolvedFields(of: item)
@@ -223,17 +223,17 @@ final class DeliveryAdapterTests: XCTestCase {
         general.item.fields[0].purpose = .general
         for draft in [extra, twoSteps, general] {
             let contents = try vaultContents(draft)
-            XCTAssertFalse(LoginFill.applies(to: contents.visibleItems[0]))
+            XCTAssertFalse(LoginFill.applies(to: contents.sortedItems[0]))
             let typer = RecordingTyper()
             typer.fillResult = 0
             try deliver(contents, "type", [], to: typer)
             XCTAssertEqual(typer.filled, [])
-            XCTAssertEqual(typer.typed, [try contents.typingSteps(for: contents.visibleItems[0])])
+            XCTAssertEqual(typer.typed, [try contents.typingSteps(for: contents.sortedItems[0])])
         }
     }
 
     private func deliver(_ contents: VaultContents, _ action: String, _ arguments: [String], to typer: RecordingTyper) throws {
-        let item = contents.visibleItems[0]
+        let item = contents.sortedItems[0]
         let port = AdapterPort(adapters: [TypingAdapter(typer: typer)], verifier: FakeVerifier())
         let plan = try port.plan(DeliveryRequest(item: item, adapter: .typing, action: action, arguments: arguments),
                                  registry: contents.adapterRegistry)
@@ -253,8 +253,8 @@ final class DeliveryAdapterTests: XCTestCase {
         items[0].removeValue(forKey: "adapter")
         object["items"] = items
         let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONSerialization.data(withJSONObject: object))
-        XCTAssertNil(decoded.visibleItems[0].tunnel)
-        XCTAssertNil(decoded.visibleItems[0].adapter)
+        XCTAssertNil(decoded.sortedItems[0].tunnel)
+        XCTAssertNil(decoded.sortedItems[0].adapter)
         XCTAssertEqual(decoded.registeredPrograms, [])
         XCTAssertEqual(decoded.adapterRegistry.map(\.id), [.typing, .ssh, .api])
     }
@@ -285,12 +285,12 @@ final class DeliveryAdapterTests: XCTestCase {
         var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: []))
         draft.addText("앱키", fixtureValue(31), purpose: .appKey)
         let contents = try vaultContents(draft)
-        let text = AgentShowing.render(AgentShownItem(contents.visibleItems[0], tunnelVia: nil, now: Date()))
+        let text = AgentShowing.render(AgentShownItem(contents.sortedItems[0], tunnelVia: nil, now: Date()))
         XCTAssertTrue(text.contains("앱키\tappKey(앱키)"), text)
         XCTAssertTrue(text.contains("위임 api: 읽기 켬 · 쓰기 끔"), text)
         XCTAssertTrue(text.contains("인증 방식: 없음"), text)
         XCTAssertFalse(text.contains(fixtureValue(31)))
-        XCTAssertFalse(String(decoding: try JSONEncoder().encode(AgentShownItem(contents.visibleItems[0], tunnelVia: nil, now: Date())),
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(AgentShownItem(contents.sortedItems[0], tunnelVia: nil, now: Date())),
                               as: UTF8.self).contains(fixtureValue(31)))
     }
 }

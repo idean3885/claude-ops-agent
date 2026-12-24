@@ -53,14 +53,6 @@ public final class StatusPanel: NSPanel {
         makeKeyAndOrderFront(nil)
     }
 
-    /// 이 목록(팝오버 목록)의 ⌘Z. 삭제 예정 복구만 여기 쌓인다 (#1485). 설정 윈도우는 따로 가진다.
-    private let deletionUndo = UndoManager()
-    override public var undoManager: UndoManager? { deletionUndo }
-
-    /// 편집 메뉴의 「실행 취소」(⌘Z)가 이 윈도우에 닿게 한다.
-    @objc func undo(_ sender: Any?) {
-        deletionUndo.undo()
-    }
 
     /// anchor(상단 바 아이콘의 화면 좌표) 바로 아래에 말풍선으로 띄운다.
     public func show(below anchor: NSRect) {

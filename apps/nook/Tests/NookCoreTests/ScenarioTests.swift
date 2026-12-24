@@ -40,7 +40,7 @@ final class ScenarioTests: XCTestCase {
             XCTAssertThrowsError(try app.vault.load())
             XCTAssertEqual(app.lock.state, .locked)
             app.enclave.failure = nil
-            XCTAssertEqual(try app.vault.load().visibleItems.count, 3)
+            XCTAssertEqual(try app.vault.load().sortedItems.count, 3)
         }
     }
 
@@ -319,7 +319,7 @@ final class ScenarioTests: XCTestCase {
         }
     }
 
-    // MARK: 5. 삭제 · 복구
+    // MARK: 5. 삭제
 
     // 상황: 앱키 하나만 든 항목을 지우려다 확인에서 취소한다.
     // 기대: 사라질 값을 「항목 › 필드」로 묻고, 취소하면 파일이 그대로다.
@@ -328,39 +328,18 @@ final class ScenarioTests: XCTestCase {
             let before = try app.fileBytes()
             app.answer = false
             XCTAssertFalse(try app.delete(app.appKey))
-            XCTAssertEqual(app.asked, ["이 항목만 쓰는 값 1개도 함께 지워집니다: dev/앱키 › appkey"])
+            XCTAssertTrue(app.asked[0].contains("이 항목만 쓰는 값 1개도 함께 지워집니다: dev/앱키 › appkey"))
             XCTAssertEqual(try app.fileBytes(), before)
         }
     }
 
-    // 상황: 항목 둘을 지우고, 하나는 「복구」로 하나는 ⌘Z 로 되살린다.
-    // 기대: 값까지 그대로 돌아오고, 10분이 지나도 지워지지 않는다.
-    func test_시나리오_5_2_10분_안에_복구하면_값까지_그대로다() throws {
-        try everyVault { app in
-            let steps = try app.vault.load().typingSteps(for: try app.item(app.web))
-            XCTAssertTrue(try app.delete(app.web))
-            XCTAssertTrue(try app.delete(app.appKey))
-            XCTAssertEqual(try app.vault.load().visibleItems.map(\.name), ["API"])
-
-            app.clock.advance(VaultContents.deletionGrace - 1)
-            try app.restore(app.web)
-            XCTAssertEqual(try app.undoDeletion(), "앱키")
-            app.clock.advance(VaultContents.deletionGrace)
-            try app.purge()
-            XCTAssertTrue(try app.vault.load().typingSteps(for: try app.item(app.web)) == steps, "복구한 항목의 값이 다르다")
-            XCTAssertTrue(try app.text(app.appKey, "appkey") == fixtureValue(2), "복구한 앱키가 다르다")
-        }
-    }
-
-    // 상황: 단독으로 쓸 일이 없는 앱키 항목을 정리한다: API 항목에 연결 → 앱키 항목 삭제 → 10분 경과 → API 항목을 고치고 앱키를 바꾼다.
-    // 기대: 묻지 않고 지워지고 값은 API 항목에 남아 계속 쓰고 고칠 수 있다. 이제 API 항목만 쓰는 값이라, 그 항목을 지울 때는 묻는다.
-    func test_시나리오_5_3_연결한_값은_원래_항목을_지워도_남아_쓰고_고칠_수_있다() throws {
+    // 상황: 단독으로 쓸 일이 없는 앱키 항목을 정리한다: API 항목에 연결 → 앱키 항목 삭제 → API 항목을 고치고 앱키를 바꾼다.
+    // 기대: 확인에 함께 지워질 값이 없고, 값은 API 항목에 남아 계속 쓰고 고칠 수 있다. 이제 API 항목만 쓰는 값이라, 그 항목을 지울 때는 알린다.
+    func test_시나리오_5_2_연결한_값은_원래_항목을_지워도_남아_쓰고_고칠_수_있다() throws {
         try everyVault { app in
             try app.addReferences(to: app.api, from: [(app.appKey, ["appkey"])])
             XCTAssertTrue(try app.delete(app.appKey))
-            XCTAssertEqual(app.asked, [], "다른 항목도 쓰는 값인데 물었다")
-            app.clock.advance(VaultContents.deletionGrace)
-            try app.purge()
+            XCTAssertFalse(app.asked[0].contains("값"), "다른 항목도 쓰는 값인데 함께 지워진다고 알렸다")
 
             XCTAssertNil(try app.vault.load().item(id: app.appKey))
             XCTAssertTrue(try app.text(app.api, "appkey") == fixtureValue(2), "연결한 값이 함께 지워졌다")
@@ -370,41 +349,21 @@ final class ScenarioTests: XCTestCase {
             XCTAssertTrue(try app.text(app.api, "appkey") == fixtureValue(9), "바꾼 앱키가 저장되지 않았다")
 
             XCTAssertTrue(try app.delete(app.api))
-            XCTAssertEqual(app.asked, ["이 항목만 쓰는 값 2개도 함께 지워집니다: dev/API › secret 외 1"])
+            XCTAssertTrue(app.asked[0].contains("이 항목만 쓰는 값 2개도 함께 지워집니다: dev/API › secret 외 1"))
         }
     }
 
-    // 상황: 앱키를 함께 쓰는 두 항목을 10분 안에 차례로 지운다. 두 번째 삭제에서 취소해 본 뒤 확인한다.
-    // 기대: 두 번째 삭제가 앱키도 사라진다고 묻는다. 먼저 지운 항목도 곧 사라지므로, 묻지 않으면 앱키를 모르는 사이 잃는다.
-    func test_시나리오_5_4_함께_쓰는_항목을_차례로_지우면_값이_사라지기_전에_묻는다() throws {
+    // 상황: 앱키를 함께 쓰는 두 항목을 차례로 지우다, 두 번째 삭제에서 체크하지 않고 닫는다.
+    // 기대: 두 번째 확인이 앱키도 사라진다고 알리고, 닫으면 항목과 값이 그대로다.
+    func test_시나리오_5_1_함께_쓰는_항목을_차례로_지우면_값이_사라지기_전에_묻는다() throws {
         try everyVault { app in
             try app.addReferences(to: app.api, from: [(app.appKey, ["appkey"])])
             XCTAssertTrue(try app.delete(app.appKey))
-            app.clock.advance(60)
 
             app.answer = false
             XCTAssertFalse(try app.delete(app.api))
-            XCTAssertEqual(app.asked, ["이 항목만 쓰는 값 2개도 함께 지워집니다: dev/API › secret 외 1"])
-            app.clock.advance(VaultContents.deletionGrace)
-            try app.purge()
+            XCTAssertTrue(app.asked[0].contains("이 항목만 쓰는 값 2개도 함께 지워집니다: dev/API › secret 외 1"))
             XCTAssertTrue(try app.text(app.api, "appkey") == fixtureValue(2), "취소했는데 값이 사라졌다")
-        }
-    }
-
-    // 상황: 앱키 항목을 지운 뒤 10분 안에, 앱키를 연결한 API 항목의 편집 화면에서 앱키 줄을 지우고 저장한다.
-    // 기대: 「항목 › 필드」로 묻는다. 남은 곳이 삭제 예정 항목뿐이라 10분 뒤 값이 사라진다.
-    func test_시나리오_5_5_삭제_예정_항목과_함께_쓰던_값을_편집에서_지워도_묻는다() throws {
-        try everyVault { app in
-            try app.addReferences(to: app.api, from: [(app.appKey, ["appkey"])])
-            XCTAssertTrue(try app.delete(app.appKey))
-            app.answer = false
-            XCTAssertFalse(try app.edit(app.api) { $0.removeField(at: 1) })
-            XCTAssertEqual(app.asked, ["더 쓰는 곳이 없는 값 1개가 함께 지워집니다: dev/API › appkey"])
-
-            app.answer = true
-            XCTAssertTrue(try app.edit(app.api) { $0.removeField(at: 1) })
-            try app.restore(app.appKey)
-            XCTAssertTrue(try app.text(app.appKey, "appkey") == fixtureValue(2), "복구한 항목의 값이 없다")
         }
     }
 
@@ -430,7 +389,7 @@ final class ScenarioTests: XCTestCase {
         }
     }
 
-    // 상황: 새 로그인을 등록하고 그 자리에서 조회 · 입력 · 수정 · 삭제 · 복구 · 삭제를 이어서 한다.
+    // 상황: 새 로그인을 등록하고 그 자리에서 조회 · 입력 · 수정 · 삭제를 이어서 한다.
     // 기대: 등록한 항목이 다른 항목과 똑같이 동작하고, 다른 항목은 그대로다.
     func test_시나리오_7_2_등록한_항목을_조회_입력_수정_삭제한다() throws {
         try everyVault { app in
@@ -451,10 +410,6 @@ final class ScenarioTests: XCTestCase {
             XCTAssertTrue(try app.edit(id) { $0.fields[1].value = fixtureValue(6) })
             XCTAssertTrue(try app.text(id, "암호") == fixtureValue(6), "고친 값이 저장되지 않았다")
             XCTAssertTrue(try app.delete(id))
-            try app.restore(id)
-            XCTAssertTrue(try app.delete(id))
-            app.clock.advance(VaultContents.deletionGrace)
-            try app.purge()
             XCTAssertNil(try app.vault.load().item(id: id))
             XCTAssertEqual(try [app.web, app.appKey, app.api].map(app.item), others)
         }
@@ -483,7 +438,7 @@ final class ScenarioTests: XCTestCase {
 /// 항목 셋이 들어 있다: 웹 로그인(아이디 · 암호), 앱키 하나만 든 항목, 시크릿이 든 API 항목.
 private final class ScenarioApp {
     enum Format: CaseIterable {
-        case current, withoutTags, withoutValueNames, valuesInFields
+        case current, withTags, withoutTags, withoutValueNames, valuesInFields
     }
 
     let clock = TestClock()
@@ -493,7 +448,6 @@ private final class ScenarioApp {
     let web = UUID(), appKey = UUID(), api = UUID()
     var answer = true
     private(set) var asked: [String] = []
-    private var deletions = DeletionScope()
 
     init(_ format: Format, at url: URL) throws {
         let clock = self.clock
@@ -523,7 +477,7 @@ private final class ScenarioApp {
         ]]
         guard format != .valuesInFields else { return legacy }
         let contents = try JSONDecoder().decode(VaultContents.self, from: JSONSerialization.data(withJSONObject: legacy))
-        guard format == .current else { return try olderBody(contents, version: format == .withoutTags ? 3 : 2) }
+        guard format == .current else { return try olderBody(contents, version: format == .withTags ? 4 : format == .withoutTags ? 3 : 2) }
         return try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as? [String: Any])
     }
 
@@ -595,35 +549,21 @@ private final class ScenarioApp {
         try vault.update { try $0.addReferences(board.additions()) }
     }
 
-    /// 목록의 「삭제」. 확인을 거절하면 false 다.
+    /// 목록의 「삭제」. answer 가 false 면 체크하지 않고 닫은 것이라 지우지 않는다.
     func delete(_ id: UUID) throws -> Bool {
         asked = []
         do {
             try vault.update { contents in
-                guard contents.delete(id: id, at: self.clock.now, confirmValueRemoval: { self.ask(ValueRemovalNotice.itemDeletion($0)) }) else {
-                    throw Declined()
-                }
+                let item = try XCTUnwrap(contents.item(id: id))
+                var confirmation = DeletionConfirmation(item: ItemLabel.text(item), removing: contents.pathsRemoved(withItem: id))
+                confirmation.acknowledged = self.ask(confirmation.detail)
+                guard confirmation.allowsDeletion else { throw Declined() }
+                contents.delete(id: id)
             }
+            return true
         } catch is Declined {
             return false
         }
-        deletions.noteDeleted(id)
-        return true
-    }
-
-    /// 삭제 자리의 「복구」.
-    func restore(_ id: UUID) throws {
-        try vault.update { try $0.restore(id: id, at: self.clock.now) }
-    }
-
-    /// 목록의 ⌘Z. 되살린 항목의 이름이다.
-    func undoDeletion() throws -> String? {
-        try vault.update { self.deletions.undo(in: &$0, at: self.clock.now)?.name }
-    }
-
-    /// 주기 점검이 10분 지난 항목을 지운다.
-    func purge() throws {
-        try vault.update { _ = $0.purge(at: self.clock.now) }
     }
 
     private struct Declined: Error {}

@@ -7,6 +7,7 @@ import SwiftUI
 /// 화면은 설명 → 설정 카드(밝기 · 불투명도 · 기본값으로) → 가로선 → 흰 바탕의 결과 예시 순서다. 예시는 설정이 적용된 결과만 보이고 누르지 않는다.
 final class CaptureSettingsWindow: NSWindowController {
     let model = CaptureSettingsModel()
+    private var sizing: WindowSizing?
 
     init() {
         let preview = CaptureToolbar.preview()
@@ -15,9 +16,10 @@ final class CaptureSettingsWindow: NSWindowController {
                               backing: .buffered, defer: false)
         window.title = "Capture 설정"
         window.isReleasedWhenClosed = false
-        let host = window.setGlassContent(CaptureSettingsView(model: model, previewSize: preview.frame.size).frame(width: width))
-        window.setContentSize(host.fittingSize)
         super.init(window: window)
+        window.setGlassContent(CaptureSettingsView(model: model, sizing: { [weak self] in self?.sizing }, previewSize: preview.frame.size))
+        // 예시 도구 막대가 잘리지 않는 폭보다는 줄이지 못한다.
+        sizing = WindowSizing(window, key: "captureSettingsWindowSize", width: width, minimum: CGSize(width: width, height: 160))
     }
 
     @available(*, unavailable)
@@ -25,6 +27,7 @@ final class CaptureSettingsWindow: NSWindowController {
 
     func present() {
         model.style = ToolbarStyle.load()
+        sizing?.prepare()
         NSApp.activate(ignoringOtherApps: true)
         if window?.isVisible != true { window?.center() }
         window?.makeKeyAndOrderFront(nil)
@@ -40,38 +43,40 @@ final class CaptureSettingsModel: ObservableObject {
 
 struct CaptureSettingsView: View {
     @ObservedObject var model: CaptureSettingsModel
+    let sizing: () -> WindowSizing?
     let previewSize: CGSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            Text("영역을 고르면 아래에 뜨는 도구 막대의 밝기와 불투명도입니다. 바꾼 값은 다음 캡처부터 쓰입니다")
-                .textStyle(.note)
-                .fixedSize(horizontal: false, vertical: true)
-            GlassCard {
-                HStack(spacing: Space.group) {
-                    Grid(alignment: .leading, horizontalSpacing: Space.group, verticalSpacing: Space.row) {
-                        slider("밝기", value: $model.style.brightness, in: ToolbarStyle.brightnessRange)
-                        slider("불투명도", value: $model.style.opacity, in: ToolbarStyle.opacityRange)
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                Text("영역을 고르면 아래에 뜨는 도구 막대의 밝기와 불투명도입니다. 바꾼 값은 다음 캡처부터 쓰입니다")
+                    .textStyle(.note)
+                    .fixedSize(horizontal: false, vertical: true)
+                GlassCard {
+                    HStack(spacing: Space.group) {
+                        Grid(alignment: .leading, horizontalSpacing: Space.group, verticalSpacing: Space.row) {
+                            slider("밝기", value: $model.style.brightness, in: ToolbarStyle.brightnessRange)
+                            slider("불투명도", value: $model.style.opacity, in: ToolbarStyle.opacityRange)
+                        }
+                        Spacer()
+                        Button("기본값으로") { model.style = .standard }
+                            .buttonKind(.secondary)
+                            .disabled(model.style == .standard)
                     }
-                    Spacer()
-                    Button("기본값으로") { model.style = .standard }
-                        .buttonKind(.secondary)
-                        .disabled(model.style == .standard)
                 }
+                // 위는 설정, 아래는 그 설정이 적용된 결과다.
+                SeparatorLine()
+                ToolbarPreview(style: model.style)
+                    .frame(width: previewSize.width, height: previewSize.height)
+                    .padding(Space.card)
+                    .frame(maxWidth: .infinity)
+                    .background(Palette.previewBackdrop, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                        .strokeBorder(Palette.cardBorder, lineWidth: Palette.cardBorderWidth))
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("도구 막대 예시")
             }
-            // 위는 설정, 아래는 그 설정이 적용된 결과다.
-            SeparatorLine()
-            ToolbarPreview(style: model.style)
-                .frame(width: previewSize.width, height: previewSize.height)
-                .padding(Space.card)
-                .frame(maxWidth: .infinity)
-                .background(Palette.previewBackdrop, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                    .strokeBorder(Palette.cardBorder, lineWidth: Palette.cardBorderWidth))
-                .allowsHitTesting(false)
-                .accessibilityLabel("도구 막대 예시")
         }
-        .padding(Space.screen)
     }
 
     private func slider(_ name: String, value: Binding<CGFloat>, in range: ClosedRange<CGFloat>) -> some View {

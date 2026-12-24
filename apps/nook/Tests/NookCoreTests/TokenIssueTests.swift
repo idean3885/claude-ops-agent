@@ -254,7 +254,7 @@ final class TokenIssueTests: XCTestCase {
         fixture.runner.steps = [.init(output: jsonResponse(issued)), .init()]
         let proposal = scheme()
         guard case .success(0)? = connect(fixture, proposal: proposal) else { return XCTFail() }
-        XCTAssertEqual(fixture.vault.contents.visibleItems[0].authScheme, proposal)
+        XCTAssertEqual(fixture.vault.contents.sortedItems[0].authScheme, proposal)
         XCTAssertEqual(fixture.vault.confirmReasons.count, 1)
         XCTAssertTrue(fixture.vault.confirmReasons[0].contains("토큰 발급 POST https://auth.example.com/v2.0/tokens → X-Auth-Token"),
                       fixture.vault.confirmReasons[0])
@@ -297,7 +297,7 @@ final class TokenIssueTests: XCTestCase {
     // 터널은 기본 주소의 host:port 하나만 잇는다. 같은 곳을 터널 없이 보내면 닿지 않고, 다른 호스트를 터널로 돌리면 엉뚱한 서버로 간다.
     func test_터널은_발급_주소가_기본_주소와_같은_곳일_때만_쓴다() throws {
         let contents = try vaultContents(item(nil))
-        let resolved = try contents.resolvedFields(of: contents.visibleItems[0])
+        let resolved = try contents.resolvedFields(of: contents.sortedItems[0])
         let same = try TokenRequest.build(token(url: "https://api.example.com/identity/tokens"), baseURL: "https://api.example.com/v1",
                                           fields: resolved, tunnelPort: 40001)
         XCTAssertEqual(same.request.connectTo, "api.example.com:443:127.0.0.1:40001")
@@ -332,7 +332,7 @@ final class TokenIssueTests: XCTestCase {
     func test_편집_화면으로_저장해도_토큰_발급이_남는다() throws {
         let draft = item(scheme())
         let contents = try vaultContents(draft)
-        var form = RegisterForm.replacing(contents.visibleItems[0], in: contents)
+        var form = RegisterForm.replacing(contents.sortedItems[0], in: contents)
         XCTAssertEqual(form.authSchemeDraft?.token, token())
         form.memo = "메모"
         XCTAssertFalse(form.authSchemeChanged)
@@ -345,7 +345,7 @@ final class TokenIssueTests: XCTestCase {
         form.authSchemeDraft = nil
         XCTAssertNil(try form.build().item.authScheme)
 
-        let overview = ItemOverview.make(contents.visibleItems[0], in: contents, at: clock.now)
+        let overview = ItemOverview.make(contents.sortedItems[0], in: contents, at: clock.now)
         XCTAssertEqual(overview.authScheme, "인증 방식 있음")
     }
 }

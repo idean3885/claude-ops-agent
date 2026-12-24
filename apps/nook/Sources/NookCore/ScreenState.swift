@@ -1,76 +1,46 @@
 import Foundation
 
-// 화면 뒤의 판정 · 상태 계산 (#1485). 화면(Sources/Nook)은 자동 테스트가 없어, 어떤 버튼이 보이는지 · 남은 시간 문구 ·
-// ⌘Z 대상 · 편집 화면을 열 때 Touch ID 가 필요한지 같은 판정을 여기 순수 타입으로 두고 결정적 테스트로 고정한다.
+// 화면 뒤의 판정 · 상태 계산 (#1485). 화면(Sources/Nook)은 자동 테스트가 없어, 어떤 버튼이 보이는지 · 삭제를 막는 확인 ·
+// 편집 화면을 열 때 Touch ID 가 필요한지 같은 판정을 여기 순수 타입으로 두고 결정적 테스트로 고정한다.
 // 여기 문구는 화면에 그대로 나온다. 값(필드 값)은 어떤 문구에도 넣지 않는다.
 
-// MARK: 삭제 예정 · 복구 (docs/design/secrets.md 「흐름」 삭제 · 복구)
+// MARK: 삭제 (docs/design/secrets.md 「흐름」 삭제)
 
-/// 남은 시간 문구. 분 단위로 올림한다(9분 1초 남으면 10분).
-public enum RemainingTime {
-    public static func minutes(until end: Date, from now: Date) -> Int {
-        let seconds = end.timeIntervalSince(now)
-        guard seconds > 0 else { return 0 }
-        return Int((seconds / 60).rounded(.up))
-    }
+/// 항목 삭제 확인 (#1576). 복구할 수 없어, 체크 박스를 켜야만 「삭제」를 누를 수 있다.
+/// 버튼만 있는 확인은 손에 익으면 읽지 않고 누른다. 버튼 순서를 바꿔도 같아서, 다른 동작을 한 번 하게 해 흐름을 끊는다.
+public struct DeletionConfirmation: Equatable {
+    public let title: String
+    public let detail: String
+    /// 열 때마다 꺼져 있다. 켠 상태를 기억하면 확인이 다시 클릭 한 번이 된다.
+    public var acknowledged = false
 
-    /// 0분이면 곧 금고에서 지운다(다음 정리 때).
-    public static func text(minutes: Int) -> String {
-        minutes > 0 ? "\(minutes)분 남음" : "곧 지움"
-    }
-}
+    public var allowsDeletion: Bool { acknowledged }
 
-/// 항목 줄의 삭제 버튼 자리. 삭제를 누르면 같은 자리에 「복구」가 대신 나타나, 습관적인 두 번 클릭이 복구가 된다.
-public enum DeleteSlot: Equatable {
-    case delete
-    case restore(minutesLeft: Int)
+    public static let checkbox = "복구할 수 없음을 확인했습니다"
+    public static let button = "삭제"
 
-    public static func of(_ item: VaultItem, at now: Date) -> DeleteSlot {
-        guard let deletionRequestedAt = item.deletionRequestedAt else { return .delete }
-        return .restore(minutesLeft: RemainingTime.minutes(until: deletionRequestedAt.addingTimeInterval(VaultContents.deletionGrace), from: now))
-    }
-
-    public var buttonTitle: String {
-        switch self {
-        case .delete: return "삭제"
-        case .restore: return "복구"
-        }
+    /// paths 는 이 항목과 함께 지워질 값의 「항목 › 필드」다(VaultContents.pathsRemoved).
+    public init(item label: String, removing paths: [String]) {
+        title = "「\(label)」 항목을 삭제할까요?"
+        detail = "삭제하면 복구할 수 없습니다." + (paths.isEmpty ? "" : " " + ValueRemovalNotice.itemDeletion(paths))
     }
 }
 
-/// 항목 목록(팝오버 · 설정) 한 줄. 값은 없고 이름 · 입력 버튼 자리 · 삭제 자리만 있다. 삭제 예정 줄은 흐리게 남은 시간을 보인다.
+/// 항목 목록(팝오버 · 설정) 한 줄. 값은 없고 이름 · URL · 입력 버튼 자리만 있다.
 public struct ItemListRow: Identifiable, Equatable {
     public let id: UUID
     public let label: String
-    public let slot: DeleteSlot
     /// 금고 윈도우에서만 정해진다. 팝오버 목록은 늘 hidden 이다 (#1507).
     public let input: InputButton
     /// 로그인 항목의 URL (#1564). 상세를 열지 않고 어디에 쓰는 계정인지 보인다. 금고 윈도우에서만 정해진다.
     public let url: String?
-    /// 이름 앞에 보일 태그: 묶음 제목으로 이미 보이는 것을 뺀 나머지 (#1571).
-    public let tags: [VaultTag]
 
-    public var isPendingDeletion: Bool { slot != .delete }
-
-    public var remainingText: String? {
-        guard case .restore(let minutes) = slot else { return nil }
-        return "삭제 예정 · \(RemainingTime.text(minutes: minutes))"
-    }
-
-    /// 목록 줄: 삭제 예정 항목도 그 자리에 남긴다(단축키 목록 · 에이전트 요청은 visibleItems 만 본다).
-    public static func rows(_ contents: VaultContents, at now: Date) -> [ItemListRow] {
-        rows(contents.sortedItems, at: now)
-    }
-
-    /// 화면이 들고 있는 항목(값 없음)으로 다시 계산한다. 남은 시간이 흐르는 동안 금고를 다시 읽지 않는다.
+    /// 화면이 들고 있는 항목(값 없음)으로 만든다.
     /// showsInput 은 금고 윈도우만 켠다. 끄면 입력 버튼을 두지 않는 목록(팝오버)이다.
     /// urls 는 항목마다 보일 URL 이다(VaultContents.loginURLs).
-    public static func rows(_ items: [VaultItem], at now: Date, showsInput: Bool = false, urls: [UUID: String] = [:],
-                            tags: [VaultTag] = [], under heading: UUID? = nil) -> [ItemListRow] {
+    public static func rows(_ items: [VaultItem], showsInput: Bool = false, urls: [UUID: String] = [:]) -> [ItemListRow] {
         items.map { item in
-            ItemListRow(id: item.id, label: ItemLabel.text(item), slot: DeleteSlot.of(item, at: now),
-                        input: showsInput ? InputButton.of(item) : .hidden, url: urls[item.id],
-                        tags: tags.filter { $0.id != heading && item.tagIDs.contains($0.id) })
+            ItemListRow(id: item.id, label: ItemLabel.text(item), input: showsInput ? InputButton.of(item) : .hidden, url: urls[item.id])
         }
     }
 }
@@ -88,54 +58,6 @@ extension VaultContents {
     }
 }
 
-/// 목록 하나(팝오버 목록 · 설정의 목록 각각)의 ⌘Z 범위. 그 목록에서 지운 「삭제 예정」 항목만 최근 것부터 하나씩 복구한다.
-/// 값 변경 · 회전 · 위임 · 인증 방식 저장은 여기 들어오지 않는다(삭제만 noteDeleted 로 적는다).
-public struct DeletionScope: Equatable {
-    public private(set) var deletedHere: Set<UUID> = []
-
-    public init() {}
-
-    public mutating func noteDeleted(_ id: UUID) {
-        deletedHere.insert(id)
-    }
-
-    /// ⌘Z. 되살린 항목을 돌려주고, 이 목록에서 지운 삭제 예정 항목이 없으면 nil 이다.
-    @discardableResult
-    public mutating func undo(in contents: inout VaultContents, at now: Date) -> VaultItem? {
-        guard let restored = contents.restoreMostRecent(among: deletedHere, at: now) else { return nil }
-        deletedHere.remove(restored.id)
-        return restored
-    }
-}
-
-/// 10분 지난 삭제 예정 항목 정리 시점. 금고가 잠겨 있으면 정리할 수 없고 앱 시작 때 Touch ID 를 묻지 않으므로,
-/// 금고를 열 때마다 바로 지우고 열려 있는 동안은 타이머로 지운다(잠겨 있으면 건너뛴다).
-/// 첫 해제 때만 지우면, 잠긴 사이 10분이 지난 항목이 다음에 열었을 때 목록에 다시 보인다 (#1488).
-public final class DeletionPurger {
-    private let isUnlocked: () -> Bool
-    private let purge: () -> Void
-
-    public init(isUnlocked: @escaping () -> Bool, purge: @escaping () -> Void) {
-        self.isUnlocked = isUnlocked
-        self.purge = purge
-    }
-
-    /// 금고가 열린 직후(VaultLock.onUnlock)와 주기 점검에서 부른다. 잠겨 있으면 Touch ID 를 묻지 않고 건너뛴다.
-    public func tick() {
-        guard isUnlocked() else { return }
-        purge()
-    }
-}
-
-extension VaultContents {
-    /// 10분이 지나 정리할 항목이 있다. 없으면 금고 파일을 다시 쓰지 않는다.
-    public func hasExpiredDeletions(at now: Date) -> Bool {
-        items.contains { item in
-            guard let deletionRequestedAt = item.deletionRequestedAt else { return false }
-            return now >= deletionRequestedAt.addingTimeInterval(Self.deletionGrace)
-        }
-    }
-}
 
 // MARK: 편집 화면 열기
 
@@ -175,7 +97,7 @@ public enum ValuePath {
         item.fields.first { $0.valueID == valueID }.map { of(item, field: $0.name) }
     }
 
-    /// 그 값을 가리키는 모든 필드의 경로(항목 목록 순서 → 필드 순서). 삭제 예정 항목도 쓰는 곳이다.
+    /// 그 값을 가리키는 모든 필드의 경로(항목 목록 순서 → 필드 순서).
     public static func all(ofValue valueID: UUID, in contents: VaultContents) -> [String] {
         contents.usages(ofValue: valueID).flatMap { item in
             item.fields.filter { $0.valueID == valueID }.map { of(item, field: $0.name) }
@@ -203,9 +125,9 @@ public enum ExistingValueNotice {
     }
 }
 
-/// 값이 함께 지워질 때의 확인 문구 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
+/// 값이 함께 지워질 때의 확인 문구 (docs/design/secrets.md 「흐름」 삭제, #1507). 값을 가리키던 「항목 › 필드」만 보이고 값 내용은 없다.
 public enum ValueRemovalNotice {
-    /// 항목을 지울 때: 그 항목만 쓰던 값(값마다 경로 하나). 값은 삭제 예정 10분이 지나 삭제가 확정될 때 함께 지워진다.
+    /// 항목을 지울 때: 그 항목만 쓰던 값(값마다 경로 하나).
     public static func itemDeletion(_ paths: [String]) -> String {
         "이 항목만 쓰는 값 \(paths.count)개도 함께 지워집니다: \(ValuePath.summary(paths))"
     }
@@ -284,13 +206,13 @@ public struct ItemOverview: Equatable {
         public let value: String?
         /// 다른 필드도 가리키는 값이면 「함께 바뀌는 곳: 항목 › 필드 외 N」 (#1507).
         public let reference: String?
-        /// 줄에 「복사」를 둔다: 텍스트 필드이고 항목이 삭제 예정이 아니다. 파일 키는 복사하지 않는다 (#1479, #1507).
+        /// 줄에 「복사」를 둔다: 텍스트 필드다. 파일 키는 복사하지 않는다 (#1479, #1507).
         public let canCopy: Bool
     }
 
     public let title: String
-    /// 항목에 붙인 태그를 태그 순서대로 (#1571).
-    public let tags: [VaultTag]
+    /// 「상위 › 하위」. 카테고리가 없으면 nil 이다 (#1576).
+    public let category: String?
     public let kind: String
     public let adapter: String
     public let fields: [FieldLine]
@@ -299,7 +221,7 @@ public struct ItemOverview: Equatable {
     public let tunnel: String?
     /// 「암호 앱에도 있음」을 켠 항목의 줄 (#1509).
     public let passwordsApp: String?
-    public let deletion: String?
+
 
     /// 가린 값의 자리 표시.
     public static let hiddenValue = "••••••"
@@ -312,7 +234,7 @@ public struct ItemOverview: Equatable {
             let shown = field.purpose.hidesValue || stored?.isFile != false ? nil : stored?.content
             return FieldLine(name: field.name, purpose: field.purpose.label, value: shown,
                              reference: others.isEmpty ? nil : "함께 바뀌는 곳: \(ValuePath.summary(others))",
-                             canCopy: FieldCopy.allows(field, of: item))
+                             canCopy: FieldCopy.allows(field))
         }
         let adapter = item.deliveryAdapter.map { AdapterName.of($0, registry: registry) } ?? "없음 (단축키 입력만)"
         let delegations = item.delegationTargets.map {
@@ -322,15 +244,9 @@ public struct ItemOverview: Equatable {
             let via = contents.item(id: tunnel.viaItemID)?.reference ?? "(없는 항목)"
             return "\(via) → \(tunnel.remoteHost):\(tunnel.remotePort)"
         }
-        let deletion: String?
-        if case .restore(let minutes) = DeleteSlot.of(item, at: now) {
-            deletion = "삭제 예정 · \(RemainingTime.text(minutes: minutes))"
-        } else {
-            deletion = nil
-        }
-        return ItemOverview(title: ItemLabel.text(item), tags: contents.tags(of: item), kind: item.credentialKind.label, adapter: adapter, fields: fields,
+        return ItemOverview(title: ItemLabel.text(item), category: contents.categories.path(of: item.categoryID), kind: item.credentialKind.label, adapter: adapter, fields: fields,
                             delegations: delegations, authScheme: item.authScheme == nil ? "인증 방식 없음" : "인증 방식 있음",
-                            tunnel: tunnel, passwordsApp: item.inPasswordsApp ? "있음 · 계정 · 암호를 바꾸면 알림" : nil, deletion: deletion)
+                            tunnel: tunnel, passwordsApp: item.inPasswordsApp ? "있음 · 계정 · 암호를 바꾸면 알림" : nil)
     }
 }
 
@@ -366,7 +282,7 @@ public enum VaultStatusLine: CaseIterable {
 /// 설정 화면(금고 윈도우의 톱니바퀴)의 섹션. 자주 쓰지 않는 것만 모은다. 뒤에 다른 앱의 설정 페이지로 옮겨 갈 수 있게 섹션마다 독립된 화면이다.
 public enum SettingsSection: String, CaseIterable, Identifiable {
     case vault
-    case tags
+    case categories
     case backup
     case agent
     case adapter
@@ -376,7 +292,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .vault: return "금고"
-        case .tags: return "태그"
+        case .categories: return "카테고리"
         case .backup: return "백업"
         case .agent: return "에이전트"
         case .adapter: return "어댑터"
@@ -499,13 +415,13 @@ public enum ItemLabel {
 
 /// 금고 윈도우 항목 줄의 「입력」 버튼. 입력은 이 버튼으로만 한다. 키보드로 고르는 입력 전용 목록은 없다.
 public enum InputButton: Equatable {
-    /// 버튼을 두지 않는다: 삭제 예정이거나, 입력 순서에 입력할 필드가 없다.
+    /// 버튼을 두지 않는다: 입력 순서에 입력할 필드가 없다.
     case hidden
     /// 윈도우를 단축키로 열었는지 탭 · Finder 로 열었는지 구분하지 않고 켠다. 입력란에 커서를 두는 것은 사람 몫이다.
     case enabled
 
     public static func of(_ item: VaultItem) -> InputButton {
-        item.deletionRequestedAt == nil && typesAnyField(item) ? .enabled : .hidden
+        typesAnyField(item) ? .enabled : .hidden
     }
 
     /// 입력 순서가 가리키는 필드가 하나라도 있다. Tab · Enter 만 있으면 입력할 것이 없다.
@@ -558,10 +474,10 @@ public enum InputDecision: Equatable {
     }
 }
 
-/// 조회 화면의 「복사」 대상. 텍스트 필드만, 삭제 예정이 아닌 항목만이다. 값은 SecretClipboard.copyField 로만 나간다.
+/// 조회 화면의 「복사」 대상. 텍스트 필드만이다. 값은 SecretClipboard.copyField 로만 나간다.
 public enum FieldCopy {
-    public static func allows(_ field: VaultItem.Field, of item: VaultItem) -> Bool {
-        item.deletionRequestedAt == nil && !field.isFile
+    public static func allows(_ field: VaultItem.Field) -> Bool {
+        !field.isFile
     }
 
     /// 복사한 뒤 조회 화면에 보이는 토스트 (#1564). 필드 이름만 있고 값은 없다.

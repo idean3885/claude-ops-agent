@@ -51,10 +51,10 @@ public struct PurposeChange: Equatable, Identifiable {
 }
 
 extension VaultContents {
-    /// 용도를 바꿀 후보: 보이는 항목(삭제 예정 제외)의 용도가 암호 · 일반인 텍스트 필드 중, 필드 이름이 다른 용도를 가리키는 것.
+    /// 용도를 바꿀 후보: 항목의 용도가 암호 · 일반인 텍스트 필드 중, 필드 이름이 다른 용도를 가리키는 것.
     /// 금고를 바꾸지 않는다.
     public var purposeChanges: [PurposeChange] {
-        visibleItems.flatMap { item in
+        sortedItems.flatMap { item in
             item.fields.compactMap { field -> PurposeChange? in
                 guard [.password, .general].contains(field.purpose), !field.isFile,
                       let suggested = PurposeGuess.purpose(forFieldName: field.name), suggested != field.purpose else { return nil }
