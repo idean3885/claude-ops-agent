@@ -1,11 +1,20 @@
 # 변경 기록
 
-## Unreleased
+## 0.40.0 (2026-12-25)
 
-- [minor secrets feat 1576] 태그를 상위, 하위 2단계 카테고리로 변경
-- [minor secrets feat 1576] 카테고리 제목을 키우고 접어 두기 추가
-- [minor secrets feat 1576] 항목 삭제는 체크로 확인한 뒤 바로 지우고 복구는 제거
-- [minor nook feat 1576] 수정 화면을 포함한 모든 윈도우의 크기 조절과 기억
+### Nook
+
+#### 기능 추가 및 개선
+
+- 수정 화면을 포함한 모든 윈도우의 크기 조절과 기억 ([#1576](https://github.com/idean3885/claude-ops-agent/issues/1576))
+
+### Secrets
+
+#### 기능 추가 및 개선
+
+- 태그를 상위, 하위 2단계 카테고리로 변경 ([#1576](https://github.com/idean3885/claude-ops-agent/issues/1576))
+- 카테고리 제목을 키우고 접어 두기 추가 ([#1576](https://github.com/idean3885/claude-ops-agent/issues/1576))
+- 항목 삭제는 체크로 확인한 뒤 바로 지우고 복구는 제거 ([#1576](https://github.com/idean3885/claude-ops-agent/issues/1576))
 
 ## 0.39.0 (2026-12-23)
 
