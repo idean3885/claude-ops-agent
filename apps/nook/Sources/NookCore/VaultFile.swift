@@ -133,6 +133,18 @@ public final class VaultFile {
         return result
     }
 
+    /// 이전 스키마로 저장된 금고를 지금 스키마로 바로 저장한다 (#1576). 옮겼으면 true 다.
+    /// 삭제 예정이 지났는지는 옮기는 시각으로 잰다. 미루면 처음에 남은 항목이 다음에 열 때 말없이 사라진다.
+    @discardableResult
+    public func persistMigration() throws -> Bool {
+        guard exists else { return false }
+        let file = try Data(contentsOf: url)
+        let version = try Self.openVersioned(file, key: try keySource.masterKey(for: try VaultHeader.split(file).header)).version
+        guard version < VaultContents.currentFormatVersion else { return false }
+        try update { _ in }
+        return true
+    }
+
     /// 처음 설정: 새 머리와 마스터 키로 빈 금고를 쓴다.
     public func create(header: VaultHeader, key: SymmetricKey) throws {
         guard !exists else { throw Failure.alreadyExists }

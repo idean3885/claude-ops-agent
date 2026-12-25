@@ -25,8 +25,8 @@ public struct RegisterForm: Equatable {
     public private(set) var destination: VaultItem.Destination
     public var fields: [Row]
     public private(set) var inputOrder: [VaultItem.InputStep]
-    /// 붙인 태그 (ADR-0062).
-    public var tagIDs: [UUID] = []
+    /// 들어 있는 카테고리 (ADR-0064).
+    public var categoryID: UUID?
     /// 수정으로 열 때 입력 순서에 없던 칸. 저장할 때 끝에 더하지 않아 저장된 입력 순서를 지킨다.
     private var unorderedFieldNames: Set<String>
     /// 호스트 같은 부가 정보를 적는 자유 텍스트.
@@ -252,7 +252,7 @@ public struct RegisterForm: Equatable {
         }
         form.loadedValues = stored
         form.inputOrder = item.inputOrder
-        form.tagIDs = item.tagIDs
+        form.categoryID = item.categoryID
         form.unorderedFieldNames = Set(item.fields.map(\.name)).subtracting(item.inputOrder.fieldNames)
         form.memo = item.memo ?? ""
         form.delegations = item.delegations
@@ -307,7 +307,7 @@ public struct RegisterForm: Equatable {
                              fields: named, inputOrder: completedInputOrder(named),
                              memo: trimmedMemo.isEmpty ? nil : memo, delegations: saved, authScheme: resolvedAuthScheme,
                              adapter: adapter, tunnel: try resolvedTunnel(),
-                             inPasswordsApp: inPasswordsApp && offersPasswordsApp, tagIDs: tagIDs)
+                             inPasswordsApp: inPasswordsApp && offersPasswordsApp, categoryID: categoryID)
         item.inputOrder = item.typingOrder   // 줄을 옮겼으면 입력 순서도 옮긴 순서다.
         try item.validate()
         return ItemDraft(item: item, values: values)

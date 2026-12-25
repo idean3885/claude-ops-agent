@@ -11,7 +11,7 @@ import SwiftUI
 
 // MARK: 금고 섹션
 
-/// 금고 윈도우의 첫 화면: 잠금 상태 · 열기 · 잠그기와 항목 목록(등록 · 입력 · 삭제 · 복구 · ⌘Z), 설정으로 가는 톱니바퀴.
+/// 금고 윈도우의 첫 화면: 잠금 상태 · 열기 · 잠그기와 항목 목록(등록 · 입력 · 삭제 · 접기), 설정으로 가는 톱니바퀴.
 /// 단축키와 탭이 같은 화면을 연다 (#1507).
 struct VaultSectionState: Equatable {
     var access = VaultAccess.locked
@@ -20,8 +20,8 @@ struct VaultSectionState: Equatable {
     var items: [VaultItem] = []
     /// 로그인 항목마다 목록에 보일 URL (#1564).
     var urls: [UUID: String] = [:]
-    /// 태그 목록. 순서대로다 (ADR-0062).
-    var tags: [VaultTag] = []
+    /// 카테고리 목록. 순서대로다 (ADR-0064).
+    var categories: [VaultCategory] = []
     /// 금고의 인증 방식 (ADR-0061). 금고가 없거나 머리를 읽지 못하면 nil.
     var policy: UnlockPolicy?
     /// 손쉬운 사용이 꺼져 「입력」이 타이핑하지 못한다. 켤 때만 안내 줄이 보인다 (#1552, 이전에는 팝오버에 있었다).
@@ -36,19 +36,18 @@ struct VaultSectionActions {
     let openItem: (UUID) -> Void
     let type: (UUID) -> Void
     let delete: (UUID) -> Void
-    let restore: (UUID) -> Void
     let openAccessibilitySettings: () -> Void
     /// 목록에서 고친 이름을 저장한다. 저장하지 못한 이유는 앱이 알린다.
     let rename: (UUID, String) -> Void
-    let tags: TagActions
+    let categories: CategoryActions
 }
 
 struct VaultSectionView: View {
     let state: VaultSectionState
     let actions: VaultSectionActions
     @ObservedObject var renaming: NameEditing
-    /// 이 태그의 항목만 본다.
-    @State private var filter: UUID?
+    /// 접은 묶음 (#1576). 다시 열어도 남는다.
+    @AppStorage("foldedCategories") private var folded = FoldedSections()
     /// 헤더(상태 줄 · 항목 수 · 안내)를 고정하고 목록만 스크롤하는가 (#1552). 풀면 헤더도 목록과 함께 스크롤된다.
     /// 어느 쪽이든 스크롤은 카드 안에서만 일어나고, 카드 틀(테두리 · 바닥)은 같은 자리에 남는다.
     let pinned: Bool
@@ -75,23 +74,14 @@ struct VaultSectionView: View {
         }
     }
 
-    /// 헤더: 상태 줄 · 항목 수 · 안내 · 구분선.
+    /// 헤더: 상태 줄 · 항목 수 · 구분선.
     @ViewBuilder
     private var header: some View {
         statusRow
         HStack {
-            SectionTitle("항목 \(state.items.filter { $0.deletionRequestedAt == nil }.count)개")
+            SectionTitle("항목 \(state.items.count)개")
             Spacer()
             IconButton(.add, help: "항목 등록", action: actions.openRegister)
-        }
-        if let tag = filtered {
-            HStack(spacing: Space.row) {
-                TagChip(tag.name, remove: { filter = nil })
-                Text("태그의 항목만 보는 중").textStyle(.fine)
-            }
-        } else {
-            Text("⌘Z 는 이 목록에서 지운 항목을 최근 것부터 되살립니다")
-                .textStyle(.fine)
         }
         // 헤더와 목록의 경계 (#1552).
         SeparatorLine()
@@ -130,33 +120,43 @@ struct VaultSectionView: View {
     }
 
     private var rows: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
-            VStack(alignment: .leading, spacing: Space.tight) {
-                ForEach(groups) { group in
-                    // 태그가 하나도 없으면 이전처럼 이름순 목록 하나다. 태그가 있을 때만 묶음 제목을 둔다 (ADR-0062).
-                    if !state.tags.isEmpty, filtered == nil {
-                        Text(group.tag?.name ?? "태그 없음")
-                            .textStyle(.subsectionTitle)
-                            .foregroundStyle(Palette.muted)
-                            .padding(.top, Space.row)
-                            .padding(.horizontal, Space.tight)
-                    }
-                    ForEach(ItemListRow.rows(group.items, at: Date(), showsInput: true, urls: state.urls, tags: state.tags,
-                                             under: filtered?.id ?? group.tag?.id)) { row in
-                        ItemListLine(row: row, open: actions.openItem, type: actions.type, delete: actions.delete, restore: actions.restore,
-                                     draftName: renaming.id == row.id ? $renaming.text : nil, renaming: renaming, filter: { filter = $0.id })
-                    }
+        VStack(alignment: .leading, spacing: Space.tight) {
+            ForEach(CategorySection.make(state.items, categories: state.categories)) { section in
+                // 카테고리가 하나도 없으면 이름순 목록 하나다. 있을 때만 묶음 제목을 둔다 (ADR-0064).
+                if state.categories.isEmpty {
+                    lines(section.items)
+                } else {
+                    parentSection(section)
                 }
             }
         }
     }
 
-    /// 지운 태그로 보고 있었으면 전체 목록으로 돌아간다.
-    private var filtered: VaultTag? { state.tags.first { $0.id == filter } }
+    /// 상위 제목 → 상위에만 넣은 항목 → 하위 묶음 순서다. 한 단계 안으로 들어갈 때마다 들여 써, 항목이 어느 제목의 것인지 보인다 (#1576).
+    @ViewBuilder
+    private func parentSection(_ section: CategorySection) -> some View {
+        header(section, .parent).padding(.top, Space.row)
+        if !folded.contains(section) {
+            VStack(alignment: .leading, spacing: Space.tight) {
+                lines(section.items)
+                ForEach(section.children) { child in
+                    header(child, .child).padding(.top, Space.hairline)
+                    if !folded.contains(child) { lines(child.items).padding(.leading, Space.card) }
+                }
+            }
+            .padding(.leading, Space.card)
+        }
+    }
 
-    private var groups: [TagGroup] {
-        guard let tag = filtered else { return TagGroup.make(state.items, tags: state.tags) }
-        return TagGroup.make(state.items.filter { $0.tagIDs.contains(tag.id) }, tags: [tag])
+    private func header(_ section: CategorySection, _ level: FoldHeader.Level) -> some View {
+        FoldHeader(section.title, level: level, count: section.count, folded: folded.contains(section)) { folded.toggle(section) }
+    }
+
+    private func lines(_ items: [VaultItem]) -> some View {
+        ForEach(ItemListRow.rows(items, showsInput: true, urls: state.urls)) { row in
+            ItemListLine(row: row, open: actions.openItem, type: actions.type, delete: actions.delete,
+                         draftName: renaming.id == row.id ? $renaming.text : nil, renaming: renaming)
+        }
     }
 
     private var light: StatusLight {
@@ -279,20 +279,21 @@ final class PurposeReviewModel: ObservableObject {
 
 struct PurposeReviewView: View {
     @ObservedObject var model: PurposeReviewModel
+    let sizing: () -> WindowSizing?
     let cancel: () -> Void
     let apply: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            SectionTitle("용도 다시 맞추기")
-            Text("용도가 암호 · 일반인 필드를 필드 이름으로 다시 본 후보입니다. 고른 줄만 Touch ID 를 받은 뒤 한 번에 바꿉니다")
-                .textStyle(.fine)
-                .fixedSize(horizontal: false, vertical: true)
-            if model.lines.isEmpty {
-                Text("바꿀 후보가 없습니다")
-                    .textStyle(.note)
-            } else {
-                ScrollArea {
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                SectionTitle("용도 다시 맞추기")
+                Text("용도가 암호 · 일반인 필드를 필드 이름으로 다시 본 후보입니다. 고른 줄만 Touch ID 를 받은 뒤 한 번에 바꿉니다")
+                    .textStyle(.fine)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.lines.isEmpty {
+                    Text("바꿀 후보가 없습니다")
+                        .textStyle(.note)
+                } else {
                     VStack(alignment: .leading, spacing: Space.tight) {
                         ForEach(model.lines) { line in
                             Toggle(line.text, isOn: Binding(get: { model.checked.contains(line.id) },
@@ -303,8 +304,8 @@ struct PurposeReviewView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 320)
             }
+        } footer: {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
@@ -314,9 +315,6 @@ struct PurposeReviewView: View {
                     .disabled(model.chosenChanges.isEmpty)
             }
         }
-        .padding(Space.screen)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -509,30 +507,35 @@ final class ProgramRegistrationModel: ObservableObject {
 
 struct ProgramRegistrationView: View {
     @ObservedObject var model: ProgramRegistrationModel
+    let sizing: () -> WindowSizing?
     let cancel: () -> Void
     let register: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            SectionTitle("프로그램 등록")
-            Text(model.path)
-                .textStyle(.codeSmall)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            LabeledRow("이름") { TextField("배포 도구", text: $model.displayName) }
-            LabeledRow("식별자") { TextField("deploy-tool", text: $model.kind).textStyle(.codeSmall) }
-            HStack {
-                SectionTitle("동작")
-                Spacer()
-                Button("동작 추가") { model.actions.append(.init()) }
-                    .buttonKind(.secondary)
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                SectionTitle("프로그램 등록")
+                Text(model.path)
+                    .textStyle(.codeSmall)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                LabeledRow("이름") { TextField("배포 도구", text: $model.displayName) }
+                LabeledRow("식별자") { TextField("deploy-tool", text: $model.kind).textStyle(.codeSmall) }
+                HStack {
+                    SectionTitle("동작")
+                    Spacer()
+                    Button("동작 추가") { model.actions.append(.init()) }
+                        .buttonKind(.secondary)
+                }
+                ForEach(model.actions.indices, id: \.self) { index in
+                    actionRow(index)
+                }
+                Text("에이전트가 nook secrets connect 로 부를 동작입니다. 목록 밖 동작은 쓰기로 봅니다. 등록하면 Touch ID 를 받고 지금 파일의 해시로 고정합니다")
+                    .textStyle(.fine)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(model.actions.indices, id: \.self) { index in
-                actionRow(index)
-            }
-            Text("에이전트가 nook secrets connect 로 부를 동작입니다. 목록 밖 동작은 쓰기로 봅니다. 등록하면 Touch ID 를 받고 지금 파일의 해시로 고정합니다")
-                .textStyle(.fine)
-                .fixedSize(horizontal: false, vertical: true)
+            .textFieldStyle(.roundedBorder)
+        } footer: {
             HStack {
                 Spacer()
                 Button("취소", action: cancel)
@@ -541,10 +544,6 @@ struct ProgramRegistrationView: View {
                     .buttonKind(.primary)
             }
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(Space.screen)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func actionRow(_ index: Int) -> some View {
@@ -580,16 +579,6 @@ final class SettingsModel: ObservableObject {
     @Published var showsSettings = false
     /// 팝오버의 안내 줄로 열었으면 그 섹션으로 옮긴다.
     @Published var focus: SettingsSection?
-}
-
-/// 금고 윈도우. ⌘Z 는 이 윈도우의 목록에서 지운 항목만 되살린다(윈도우마다 NSUndoManager).
-final class SettingsWindow: GlassWindow {
-    private let deletionUndo = UndoManager()
-    override var undoManager: UndoManager? { deletionUndo }
-
-    @objc func undo(_ sender: Any?) {
-        deletionUndo.undo()
-    }
 }
 
 struct SettingsView: View {
@@ -667,8 +656,8 @@ struct SettingsView: View {
                     VaultUpkeepView(access: model.vault.access, policy: model.vault.policy, actions: upkeepActions)
                         .id(SettingsSection.vault)
                     if model.vault.access == .unlocked {
-                        TagSectionView(tags: model.vault.tags, items: model.vault.items.filter { $0.deletionRequestedAt == nil }, actions: vaultActions.tags)
-                            .id(SettingsSection.tags)
+                        CategorySettingsView(categories: model.vault.categories, items: model.vault.items, actions: vaultActions.categories)
+                            .id(SettingsSection.categories)
                     }
                     BackupSectionView(state: model.backup, actions: backupActions)
                         .id(SettingsSection.backup)
@@ -714,7 +703,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init(agent: AgentStatusModel, vault: VaultSectionActions, upkeep: VaultUpkeepActions, backup: BackupSectionActions, agentActions: AgentSectionActions,
          adapters: AdapterSectionActions) {
-        let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "금고"
         super.init(window: window)

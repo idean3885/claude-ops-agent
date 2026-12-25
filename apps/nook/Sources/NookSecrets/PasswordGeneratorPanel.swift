@@ -20,6 +20,7 @@ final class PasswordGeneratorPanel: NSObject {
     private let model = PasswordGeneratorModel()
     private let window: GlassPanel
     private var dismissal: DispatchWorkItem?
+    private var sizing: WindowSizing?
     private var enter: ((GeneratorSession.Made) -> Void)?
 
     override init() {
@@ -31,7 +32,8 @@ final class PasswordGeneratorPanel: NSObject {
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.onClose = { [weak self] in self?.closeOrAsk() }
-        window.setGlassContent(PasswordGeneratorView(model: model, copy: { [weak self] in self?.copy() }, confirm: { [weak self] in self?.ask() }))
+        window.setGlassContent(PasswordGeneratorView(model: model, sizing: { [weak self] in self?.sizing }, copy: { [weak self] in self?.copy() }, confirm: { [weak self] in self?.ask() }))
+        sizing = WindowSizing(window, key: "generatorWindowSize", width: 340, minimum: CGSize(width: 320, height: 240))
     }
 
     /// 복사했지만 아직 입력하지 않은 암호가 있다. 수정 화면은 이것을 먼저 정한 뒤 저장하거나 닫는다.
@@ -46,8 +48,7 @@ final class PasswordGeneratorPanel: NSObject {
         model.notice = presets.notice
         model.revealed = false
         model.justCopied = false
-        window.contentView?.layoutSubtreeIfNeeded()
-        if let size = window.contentView?.fittingSize { window.setContentSize(size) }
+        sizing?.prepare()
         if let parent, let visible = (parent.screen ?? NSScreen.main)?.visibleFrame {
             let right = parent.frame.maxX + Space.section
             let x = right + window.frame.width <= visible.maxX ? right : max(visible.minX, parent.frame.minX - window.frame.width - Space.section)
@@ -122,65 +123,66 @@ private final class GlassPanel: NSPanel {
 
 struct PasswordGeneratorView: View {
     @ObservedObject var model: PasswordGeneratorModel
+    let sizing: () -> WindowSizing?
     let copy: () -> Void
     let confirm: () -> Void
-    private static let width: CGFloat = 340
     /// 가장 긴 암호(두 줄)의 높이. 길이를 바꿔도 아래 카드가 움직이지 않는다.
     private static let passwordHeight: CGFloat = 34
 
     private var rule: PasswordRule { model.session.rule }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            GlassCard {
-                HStack(spacing: Space.row) {
-                    Button(action: copy) { password }
-                        .buttonStyle(.plain)
-                        .hoverHighlight()
-                        .help("클릭하면 복사합니다. 클립보드에서는 60초 뒤 지웁니다")
-                        .accessibilityLabel("만든 암호 복사")
-                    ToggleIcon(isOn: model.revealed, on: .hide, off: .reveal, help: model.revealed ? "가리기" : "보기") { model.revealed.toggle() }
-                    IconButton(.refresh, help: "같은 조건으로 다시 생성") { model.session.regenerate() }
-                }
-            }
-            GlassCard {
-                if model.presets.count > 1 { presetPicker }
-                if let notice = model.notice { Text(notice).textStyle(.warning) }
-                HStack(spacing: Space.group) {
-                    Text("길이").textStyle(.note)
-                    Slider(value: Binding(get: { Double(rule.length) }, set: { use(rule.with(length: Int($0.rounded()))) }),
-                           in: Double(PasswordRule.lengthRange.lowerBound)...Double(PasswordRule.lengthRange.upperBound))
-                        .tint(ToggleLook.on)
-                        .accessibilityLabel("길이")
-                    Stepper("\(rule.length)", value: Binding(get: { rule.length }, set: { use(rule.with(length: $0)) }), in: PasswordRule.lengthRange)
-                        .monospacedDigit()
-                        .fixedSize()
-                }
-                Grid(alignment: .leading, horizontalSpacing: Space.card, verticalSpacing: Space.row) {
-                    GridRow {
-                        minimum("대문자", rule.minimumUppercase) { rule.with(uppercase: $0) }
-                        minimum("소문자", rule.minimumLowercase) { rule.with(lowercase: $0) }
-                    }
-                    GridRow {
-                        minimum("숫자", rule.minimumDigits) { rule.with(digits: $0) }
-                        minimum("특수문자", rule.minimumSymbols) { rule.with(minimumSymbols: $0) }
-                            .disabled(rule.symbols.isEmpty)
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                GlassCard {
+                    HStack(spacing: Space.row) {
+                        Button(action: copy) { password }
+                            .buttonStyle(.plain)
+                            .hoverHighlight()
+                            .help("클릭하면 복사합니다. 클립보드에서는 60초 뒤 지웁니다")
+                            .accessibilityLabel("만든 암호 복사")
+                        ToggleIcon(isOn: model.revealed, on: .hide, off: .reveal, help: model.revealed ? "가리기" : "보기") { model.revealed.toggle() }
+                        IconButton(.refresh, help: "같은 조건으로 다시 생성") { model.session.regenerate() }
                     }
                 }
-                SeparatorLine()
-                Text("쓸 특수문자. 사이트가 거부하는 것을 눌러 제외하세요").textStyle(.fine)
-                WrapLayout {
-                    ForEach(PasswordRule.selectableSymbols, id: \.self) { symbol in symbolButton(symbol) }
+                GlassCard {
+                    if model.presets.count > 1 { presetPicker }
+                    if let notice = model.notice { Text(notice).textStyle(.warning) }
+                    HStack(spacing: Space.group) {
+                        Text("길이").textStyle(.note)
+                        Slider(value: Binding(get: { Double(rule.length) }, set: { use(rule.with(length: Int($0.rounded()))) }),
+                               in: Double(PasswordRule.lengthRange.lowerBound)...Double(PasswordRule.lengthRange.upperBound))
+                            .tint(ToggleLook.on)
+                            .accessibilityLabel("길이")
+                        Stepper("\(rule.length)", value: Binding(get: { rule.length }, set: { use(rule.with(length: $0)) }), in: PasswordRule.lengthRange)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    Grid(alignment: .leading, horizontalSpacing: Space.card, verticalSpacing: Space.row) {
+                        GridRow {
+                            minimum("대문자", rule.minimumUppercase) { rule.with(uppercase: $0) }
+                            minimum("소문자", rule.minimumLowercase) { rule.with(lowercase: $0) }
+                        }
+                        GridRow {
+                            minimum("숫자", rule.minimumDigits) { rule.with(digits: $0) }
+                            minimum("특수문자", rule.minimumSymbols) { rule.with(minimumSymbols: $0) }
+                                .disabled(rule.symbols.isEmpty)
+                        }
+                    }
+                    SeparatorLine()
+                    Text("쓸 특수문자. 사이트가 거부하는 것을 눌러 제외하세요").textStyle(.fine)
+                    WrapLayout {
+                        ForEach(PasswordRule.selectableSymbols, id: \.self) { symbol in symbolButton(symbol) }
+                    }
                 }
             }
+        } footer: {
             HStack {
                 Text("사이트에서 바꾼 뒤 누르세요").textStyle(.fine)
                 Spacer()
                 Button("확인", action: confirm).buttonKind(.primary)
             }
         }
-        .padding(Space.screen)
-        .frame(width: Self.width)
     }
 
     /// 클릭하면 복사되는 암호. 처음에는 가려 둔다.
@@ -215,7 +217,7 @@ struct PasswordGeneratorView: View {
                 .textStyle(.code)
                 .foregroundStyle(isOn ? ToggleLook.on : ToggleLook.off)
                 .frame(width: Column.symbol, height: Column.symbol)
-                .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous).fill(isOn ? Palette.tagFill : Color.clear))
+                .background(RoundedRectangle(cornerRadius: Radius.iconButton, style: .continuous).fill(isOn ? Palette.chipFill : Color.clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

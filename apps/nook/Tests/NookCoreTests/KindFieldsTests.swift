@@ -217,7 +217,7 @@ final class KindFieldsTests: XCTestCase {
                       try saved(.api, [.address: "https://api", .secret: "s"])]
         var vault = VaultContents()
         for draft in drafts { try vault.save(draft) }
-        let rows = ItemListRow.rows(drafts.map(\.item), at: Date(), urls: vault.loginURLs)
+        let rows = ItemListRow.rows(drafts.map(\.item), urls: vault.loginURLs)
         XCTAssertEqual(rows.map(\.url), ["https://a.example.com", nil, nil])
     }
 }

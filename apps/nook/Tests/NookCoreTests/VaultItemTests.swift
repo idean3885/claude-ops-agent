@@ -10,8 +10,8 @@ final class VaultItemTests: XCTestCase {
         var bare = ItemDraft(item: VaultItem(environment: "", name: "토큰", destination: .none, fields: [], inputOrder: []))
         bare.addText("키", fixtureValue(3))
         var contents = try vaultContents(web, tool, bare)
-        let tag = try contents.createTag("업무")
-        contents.items[0].tagIDs = [tag.id]
+        let parent = try contents.createCategory("업무")
+        contents.items[0].categoryID = try contents.createCategory("상용", under: parent.id).id
         contents.items[0].fields[1].passwordRule = .standard
         let decoded = try JSONDecoder().decode(VaultContents.self, from: try JSONEncoder().encode(contents))
         XCTAssertEqual(decoded, contents)

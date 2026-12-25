@@ -5,7 +5,7 @@ public enum ActionIcon: String, CaseIterable {
     /// 항목의 상세(필드별 복사 · 「수정」)를 연다 (#1552). 정보 아이콘(ⓘ)은 설명만 보이는 것으로 읽혀, 고칠 수 있음을 보이는 네모+연필이다.
     case detail = "square.and.pencil"
     case delete = "trash"
-    /// 삭제 예정을 푼다. 「삭제」와 같은 자리에 선다.
+    /// 처음 값으로 돌린다(기본 단축키).
     case restore = "arrow.uturn.backward"
     case settings = "gearshape"
     /// 새 버전이 나왔는지 지금 확인한다 (#1562).

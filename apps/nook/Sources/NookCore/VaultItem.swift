@@ -9,8 +9,8 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var name: String
     public var destination: Destination
     public var fields: [Field]
-    /// 붙인 태그의 id (ADR-0062). 보이는 순서는 태그 목록이 정하고, 붙인 차례는 뜻이 없다.
-    public var tagIDs: [UUID]
+    /// 들어 있는 카테고리의 id (ADR-0064). 하위에 넣으면 하위의 id 만 가진다. nil 이면 카테고리가 없다.
+    public var categoryID: UUID?
     public var inputOrder: [InputStep]
     /// 호스트 같은 부가 정보를 적는 자유 텍스트 (#1472). 금고 안에 항목과 함께 암호화된다.
     /// 값이 아니라 가리지 않지만 로그 · 문자열 출력에는 싣지 않는다.
@@ -26,15 +26,13 @@ public struct VaultItem: Equatable, Codable, Identifiable {
     public var tunnel: Tunnel?
     /// 시스템 암호 앱에도 넣어 두었다는 사람의 기록 (#1509). 앱이 확인한 것이 아니다. 계정 · 암호가 바뀌면 암호 앱도 고치라고 알린다.
     public var inPasswordsApp: Bool
-    /// 삭제 예정이 된 시각 (docs/design/secrets.md 「흐름」 삭제 · 복구, #1485). nil 이면 삭제 예정이 아니다.
-    public internal(set) var deletionRequestedAt: Date?
 
     public init(id: UUID = UUID(), environment: String, name: String, destination: Destination,
                 fields: [Field], inputOrder: [InputStep], memo: String? = nil,
                 delegations: [AdapterKind: Delegation] = [:], authScheme: AuthScheme? = nil,
-                adapter: AdapterKind? = nil, tunnel: Tunnel? = nil, inPasswordsApp: Bool = false, tagIDs: [UUID] = []) {
+                adapter: AdapterKind? = nil, tunnel: Tunnel? = nil, inPasswordsApp: Bool = false, categoryID: UUID? = nil) {
         self.id = id
-        self.tagIDs = tagIDs
+        self.categoryID = categoryID
         self.environment = environment
         self.name = name
         self.destination = destination
@@ -46,13 +44,12 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         self.adapter = adapter
         self.tunnel = tunnel
         self.inPasswordsApp = inPasswordsApp
-        deletionRequestedAt = nil
     }
 
     /// 이전 금고 본문의 allowedCommands(마지막 수단 실행의 허용 목록, ADR-0059 에서 제거)는 키를 두지 않아 읽을 때 무시한다.
     /// 금고 형식 버전은 그대로다. 이전 앱은 이 키가 없으면 빈 목록으로 읽는다.
     enum CodingKeys: String, CodingKey {
-        case id, environment, name, tagIDs, destination, fields, inputOrder, memo, delegations, authScheme, adapter, tunnel, inPasswordsApp, deletionRequestedAt
+        case id, environment, name, categoryID, destination, fields, inputOrder, memo, delegations, authScheme, adapter, tunnel, inPasswordsApp
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,7 +57,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         id = try container.decode(UUID.self, forKey: .id)
         environment = try container.decode(String.self, forKey: .environment)
         name = try container.decode(String.self, forKey: .name)
-        tagIDs = try container.decodeIfPresent([UUID].self, forKey: .tagIDs) ?? []
+        categoryID = try container.decodeIfPresent(UUID.self, forKey: .categoryID)
         destination = try container.decode(Destination.self, forKey: .destination)
         fields = try container.decode([Field].self, forKey: .fields)
         inputOrder = try container.decode([InputStep].self, forKey: .inputOrder)
@@ -70,7 +67,6 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         adapter = try container.decodeIfPresent(AdapterKind.self, forKey: .adapter)
         tunnel = try container.decodeIfPresent(Tunnel.self, forKey: .tunnel)
         inPasswordsApp = try container.decodeIfPresent(Bool.self, forKey: .inPasswordsApp) ?? false
-        deletionRequestedAt = try container.decodeIfPresent(Date.self, forKey: .deletionRequestedAt)
     }
 
     /// 목록 · 알림에 보이는 이름. 환경이 있으면 「환경/이름」이다. 에이전트도 이 이름으로 항목을 가리킨다.
@@ -262,7 +258,7 @@ private let masked = "<masked>"
 extension VaultItem: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
         let fieldList = fields.map(\.description).joined(separator: ", ")
-        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)], deletionPending: \(deletionRequestedAt != nil))"
+        return "VaultItem(id: \(id), environment: \(environment), name: \(name), destination: \(destination.label), fields: [\(fieldList)])"
     }
 
     public var debugDescription: String { description }

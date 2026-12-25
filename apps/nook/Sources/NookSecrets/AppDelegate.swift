@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var itemViewWindow: ItemViewWindowController?
     private var settingsWindow: SettingsWindowController?
     private var programSheet: NSWindow?
+    /// 떠 있는 시트의 크기 조절. 시트는 한 번에 하나다.
+    private var sheetSizing: WindowSizing?
     private var vaultClosing: NSObjectProtocol?
     private var importWindow: ImportWindowController?
     /// 단축키 입력 (#1507). 단축키 때 앞 앱을 기억하고 금고 윈도우의 「입력」으로 타이핑한다.
@@ -40,11 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         typing.onTyped = { [weak self] in self?.closeAfterPurpose() }
         return typing
     }()
-    /// ⌘Z 범위: 금고 윈도우 목록에서 지운 삭제 예정 항목 (#1485). 삭제는 금고 윈도우에만 있다 (#1552).
-    private var deletions = DeletionScope()
-    /// 10분 지난 삭제 예정 항목 정리: 금고를 열 때마다, 그리고 열린 동안의 주기 점검 (#1485). 잠겨 있으면 Touch ID 를 묻지 않고 건너뛴다.
-    private lazy var purger = DeletionPurger(isUnlocked: { [weak self] in self?.isUnlocked ?? false },
-                                             purge: { [weak self] in self?.purgeExpired() })
     private let verifier = SystemExecutableVerifier()
     /// 에이전트 실행 · 거부 알림.
     private let notifier = SystemNotifier()
@@ -70,7 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         watchLock()
         startAgentListener()
-        // 시작할 때는 금고가 잠겨 있어 10분 지난 삭제 예정 항목을 정리하지 않는다(Touch ID 를 묻지 않는다). 잠금을 풀 때 한다.
         if vault.exists { enableDefaultBackup() }
         // 꺼져 있을 때 셸이 이 인자로 띄운다. open 신호를 받은 것과 같다.
         if CommandLine.arguments.contains("--open") { openFromHotKey() }
@@ -169,7 +165,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 메모리의 마스터 키를 지우는 자리: 15분 만료(주기 점검) · 화면 잠금 · 종료. 보안 칩 키가 무효면 복구 코드 화면을 연다.
-    /// 같은 주기 점검이 열린 동안 10분 지난 삭제 예정 항목을 정리한다(잠겨 있으면 건너뛴다).
     private func watchLock() {
         lock.onNeedsRecovery = { [weak self] in
             DispatchQueue.main.async { self?.openVaultKey() }
@@ -179,13 +174,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         lock.onUnlock = { [weak self] in
             DispatchQueue.main.async {
-                self?.purger.tick()
+                self?.migrateVault()
                 self?.migrateLegacyVault()
             }
         }
         expiryTimer = Timer.scheduledTimer(withTimeInterval: Self.expiryCheckInterval, repeats: true) { [weak self] _ in
             self?.lock.expireIfDue()
-            self?.purger.tick()
             // 만료 · 에이전트 승인으로 열림 · 시스템 설정에서 바꾼 권한은 따로 알려 주는 자리가 없어 여기서 본다.
             self?.reportStatus()
         }
@@ -199,26 +193,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static let expiryCheckInterval: TimeInterval = 15
 
-    /// 10분 지난 삭제 예정 항목을 금고에서 지운다. 지울 것이 없으면 금고 파일을 다시 쓰지 않는다.
-    /// 지운 항목의 「원본 남음」 기억도 지운다(그 항목으로는 더 실행하지 않는다).
-    private func purgeExpired() {
-        guard vault.exists, isUnlocked else { return }
-        let now = Date()
-        VaultMigrationCopy.removeExpired(beside: vault.url, at: now)
+    /// 금고를 열 때마다: 이전 스키마의 금고는 바로 옮겨 저장하고(#1576), 옮기기 전 사본은 30일이 지났으면 지운다.
+    /// 옮기지 못하면 파일은 그대로이고 다음에 열 때 다시 옮긴다.
+    private func migrateVault() {
         do {
-            guard try vault.load().hasExpiredDeletions(at: now) else { return }
-            let purged = try vault.update { $0.purge(at: now) }
-            AppLog.result("purge", host: nil, code: "ok")
-            forgetOriginals(purged)
-            refreshModels()
+            if try vault.persistMigration() {
+                AppLog.result("vault-migrate", host: nil, code: "ok")
+                // 옮기면서 없어진 항목(지난 삭제 예정)의 기억을 지운다.
+                let kept = Set(try vault.load().items.map(\.id))
+                Set(remainingOriginals.all().map(\.itemID)).subtracting(kept).forEach(forgetOriginals(of:))
+                refreshModels()
+            }
         } catch {
-            AppLog.result("purge", host: nil, code: LogCode(error: error))
+            AppLog.result("vault-migrate", host: nil, code: LogCode(error: error))
         }
+        VaultMigrationCopy.removeExpired(beside: vault.url, at: Date())
     }
 
-    private func forgetOriginals(_ itemIDs: [UUID]) {
+    /// 지운 항목의 「원본 남음」 기억도 지운다. 그 항목으로는 더 실행하지 않는다.
+    private func forgetOriginals(of id: UUID) {
         do {
-            for id in itemIDs { try remainingOriginals.forget(itemID: id) }
+            try remainingOriginals.forget(itemID: id)
         } catch {
             AppLog.result("file-key-original-forget", host: nil, code: LogCode(error: error))
         }
@@ -239,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    /// 금고를 연다(Touch ID 또는 Mac 암호). 열면 바로 10분 지난 삭제 예정 항목을 정리한다.
+    /// 금고를 연다(Touch ID 또는 Mac 암호).
     private func unlockVault() {
         do {
             _ = try vault.load()
@@ -304,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let contents = try vault.load()
                 vaultState.items = contents.sortedItems
                 vaultState.urls = contents.loginURLs
-                vaultState.tags = contents.tags
+                vaultState.categories = contents.categories
                 adapters.locked = false
                 adapters.rows = AdapterRow.rows(contents.adapterRegistry) { $0.isCurrent(with: verifier) }
                 agentStatus.reconfirm = adapters.rows.filter(\.needsReconfirmation).map(\.name)
@@ -385,10 +380,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     openItem: { [weak self] id in self?.openItem(id) },
                     type: { [weak self] id in self?.typing.type(id) },
                     delete: { [weak self] id in self?.delete(id) },
-                    restore: { [weak self] id in self?.restore(id) },
                     openAccessibilitySettings: { [weak self] in self?.openAccessibilitySettings() },
                     rename: { [weak self] id, name in self?.rename(id, to: name) },
-                    tags: tagActions),
+                    categories: categoryActions),
                 upkeep: VaultUpkeepActions(setTouchIDOnly: { [weak self] on in self?.setTouchIDOnly(on) },
                                            openImport: { [weak self] in self?.openImport() },
                                            checkRecoveryCode: { [weak self] in self?.vaultKeyScreen().presentCheck() },
@@ -448,11 +442,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sheet = GlassWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.onEscape = { [weak self] in self?.endProgramSheet(); return true }
         sheet.setGlassContent(ProgramRegistrationView(
-            model: model,
+            model: model, sizing: { [weak self] in self?.sheetSizing },
             cancel: { [weak self] in self?.endProgramSheet() },
             register: { [weak self] in self?.registerProgram(model) }))
-        sheet.contentView?.layoutSubtreeIfNeeded()
-        if let size = sheet.contentView?.fittingSize { sheet.setContentSize(size) }
+        sheetSizing = WindowSizing(sheet, key: "programSheetSize", width: 440, minimum: CGSize(width: 380, height: 240))
+        sheetSizing?.prepare()
         programSheet = sheet
         window.beginSheet(sheet)
     }
@@ -540,25 +534,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 태그 만들기 · 이름 · 순서 · 삭제 (#1571). 금고에 바로 저장하고 목록을 새로 읽는다. 로그에 태그 이름은 남기지 않는다.
-    private lazy var tagActions = TagActions(
-        create: { [weak self] name, position in self?.changeTags { try $0.createTag(name, at: position) } ?? .failure(TagFailure(text: "앱이 종료되는 중입니다")) },
-        rename: { [weak self] id, name in self?.changeTags { try $0.renameTag(id: id, to: name) }.failure },
-        move: { [weak self] id, position in self?.changeTags { try $0.moveTag(id: id, to: position) }.failure },
-        delete: { [weak self] id in self?.changeTags { $0.deleteTag(id: id) }.failure })
+    /// 카테고리 만들기 · 이름 · 순서 · 삭제 (#1576). 금고에 바로 저장하고 목록을 새로 읽는다. 로그에 카테고리 이름은 남기지 않는다.
+    private lazy var categoryActions = CategoryActions(
+        create: { [weak self] name, parentID, position in self?.changeCategories { try $0.createCategory(name, under: parentID, at: position) } ?? .failure(CategoryFailure(text: "앱이 종료되는 중입니다")) },
+        rename: { [weak self] id, name in self?.changeCategories { try $0.renameCategory(id: id, to: name) }.failure },
+        move: { [weak self] id, position in self?.changeCategories { try $0.moveCategory(id: id, to: position) }.failure },
+        delete: { [weak self] id in self?.changeCategories { $0.deleteCategory(id: id) }.failure })
 
-    private func changeTags<Value>(_ change: (inout VaultContents) throws -> Value) -> Result<Value, TagFailure> {
+    private func changeCategories<Value>(_ change: (inout VaultContents) throws -> Value) -> Result<Value, CategoryFailure> {
         do {
             let value = try vault.update(change)
-            AppLog.result("tags", host: nil, code: "ok")
+            AppLog.result("categories", host: nil, code: "ok")
             refreshModels()
+            if let categories = try? vault.load().categories { registerWindow?.categoriesChanged(categories) }
             return .success(value)
-        } catch let rejection as VaultTag.Rejection {
-            AppLog.result("tags", host: nil, code: "rejected")
-            return .failure(TagFailure(text: rejection.text))
+        } catch let rejection as VaultCategory.Rejection {
+            AppLog.result("categories", host: nil, code: "rejected")
+            return .failure(CategoryFailure(text: rejection.text))
         } catch {
-            AppLog.result("tags", host: nil, code: LogCode(error: error))
-            return .failure(TagFailure(text: "저장하지 못했습니다: \(LogCode(error: error).text)"))
+            AppLog.result("categories", host: nil, code: LogCode(error: error))
+            return .failure(CategoryFailure(text: "저장하지 못했습니다: \(LogCode(error: error).text)"))
         }
     }
 
@@ -574,7 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openEditor(_ form: RegisterForm, context: EditContext) {
         if registerWindow == nil {
-            let window = RegisterWindowController(vault: vault, tagActions: tagActions, originals: remainingOriginals,
+            let window = RegisterWindowController(vault: vault, categoryActions: categoryActions, originals: remainingOriginals,
                                                   confirmTouchID: { [vault, lock] reason in
                                                       try lock.confirm(try vault.readHeader(), reason: reason)
                                                   })
@@ -619,12 +614,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 조회 화면의 「복사」 (#1507). 텍스트 필드 하나를 금고에서 다시 읽어 클립보드 입구로만 넘긴다(숨김 표시 · 60초 뒤 지움).
     /// 상세에서 복사하는 항목은 필드가 여럿일 때가 많아 윈도우를 닫지 않고 토스트로만 알린다 (#1564).
-    /// 파일 키와 삭제 예정 항목은 복사하지 않는다. 타이핑이 아니라서 앞 앱을 보지 않는다.
+    /// 파일 키는 복사하지 않는다. 타이핑이 아니라서 앞 앱을 보지 않는다.
     private func copyField(_ id: UUID, fieldName: String) {
         do {
             let contents = try vault.load()
             let host = contents.item(id: id)?.destination.webHost
-            guard let item = contents.item(id: id), let field = item.field(named: fieldName), FieldCopy.allows(field, of: item) else {
+            guard let item = contents.item(id: id), let field = item.field(named: fieldName), FieldCopy.allows(field) else {
                 AppLog.result("copy-field", host: host, code: "not-found")
                 return
             }
@@ -666,7 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard openVaultForEditing(reason: "항목 편집 열기") else { return }
         do {
             let contents = try vault.load()
-            guard let item = contents.item(id: id), item.deletionRequestedAt == nil else {
+            guard let item = contents.item(id: id) else {
                 AppLog.result("edit-open", host: nil, code: "not-found")
                 return
             }
@@ -695,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.result("reference-open", host: nil, code: LogCode(error: error))
             return
         }
-        guard contents.item(id: itemID)?.deletionRequestedAt == nil else {
+        guard contents.item(id: itemID) != nil else {
             AppLog.result("reference-open", host: nil, code: "not-found")
             return
         }
@@ -730,11 +725,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sheet = GlassWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.onEscape = { [weak self] in self?.endPurposeSheet(); return true }
         sheet.setGlassContent(PurposeReviewView(
-            model: model,
+            model: model, sizing: { [weak self] in self?.sheetSizing },
             cancel: { [weak self] in self?.endPurposeSheet() },
             apply: { [weak self] in self?.applyPurposeChanges(model) }))
-        sheet.contentView?.layoutSubtreeIfNeeded()
-        if let size = sheet.contentView?.fittingSize { sheet.setContentSize(size) }
+        sheetSizing = WindowSizing(sheet, key: "purposeSheetSize", width: 520, minimum: CGSize(width: 400, height: 220))
+        sheetSizing?.prepare()
         purposeSheet = sheet
         settingsWindow?.present(focus: .vault)
         window.beginSheet(sheet)
@@ -806,52 +801,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         importWindow?.present()
     }
 
-    /// 항목을 지우면 삭제 예정이 되고(#1485) 그 목록의 ⌘Z 범위에 들어간다. 같은 쓰기에서 10분이 지난 삭제 예정 항목을 금고에서 지운다.
-    /// 그 항목만 쓰는 값이 있으면 「항목 › 필드」와 함께 확인받고, 취소하면 지우지 않는다(#1507). 값은 삭제 확정 때 함께 지워진다.
+    /// 항목을 금고에서 바로 지운다 (#1576). 복구할 수 없어 체크 박스가 있는 확인을 먼저 받고, 취소하면 아무것도 바꾸지 않는다.
+    /// 그 항목의 편집 · 참조 추가 화면이 열려 있으면 먼저 닫게 한다. 지운 뒤 거기서 저장하면 항목이 다시 생긴다.
     private func delete(_ id: UUID) {
+        if SameItemWindows.conflicts(open: registerWindow?.openItemID, requested: id) || SameItemWindows.conflicts(open: referenceWindow?.openItemID, requested: id) {
+            warnInSettings(SameItemWindows.message, detail: SameItemWindows.detail, on: nil)
+            return
+        }
         do {
-            let now = Date()
-            let purged = try vault.update { contents -> [UUID] in
-                let deleted = contents.delete(id: id, at: now) { names in
-                    ValueRemovalConfirm.ask(ValueRemovalNotice.itemDeletion(names))
-                }
-                guard deleted else { throw NotConfirmed() }
-                return contents.purge(at: now)
-            }
+            // 금고를 쓰는 동안 묻지 않는다. 물어보는 사이 에이전트 요청이 저장한 것을 읽어 둔 이전 본문으로 덮는다.
+            let contents = try vault.load()
+            guard let item = contents.item(id: id) else { throw VaultContents.ValueRejection.unknownItem }
+            guard DeletionPrompt.ask(DeletionConfirmation(item: ItemLabel.text(item), removing: contents.pathsRemoved(withItem: id))) else { throw NotConfirmed() }
+            try vault.update { $0.delete(id: id) }
             AppLog.result("delete", host: nil, code: "ok")
-            forgetOriginals(purged)
-            deletions.noteDeleted(id)
-            let manager = settingsWindow?.window?.undoManager
-            manager?.registerUndo(withTarget: self) { target in target.undoDeletion() }
-            manager?.setActionName("삭제")
+            forgetOriginals(of: id)
+            itemViewWindow?.dismiss(ifShowing: id)
         } catch is NotConfirmed {
             AppLog.result("delete", host: nil, code: "not-confirmed")
         } catch {
             AppLog.result("delete", host: nil, code: LogCode(error: error))
-        }
-        refreshModels()
-    }
-
-    /// 삭제 자리의 「복구」.
-    private func restore(_ id: UUID) {
-        do {
-            try vault.update { try $0.restore(id: id, at: Date()) }
-            AppLog.result("restore", host: nil, code: "ok")
-        } catch {
-            AppLog.result("restore", host: nil, code: LogCode(error: error))
-        }
-        refreshModels()
-    }
-
-    /// ⌘Z: 그 목록에서 지운 삭제 예정 항목을 최근 것부터 하나 되살린다. 값 변경 · 회전 · 위임 · 인증 방식 저장은 대상이 아니다.
-    private func undoDeletion() {
-        var scope = deletions
-        do {
-            let restored = try vault.update { contents in scope.undo(in: &contents, at: Date()) }
-            deletions = scope
-            AppLog.result("undo-delete", host: nil, code: restored == nil ? "none" : "ok")
-        } catch {
-            AppLog.result("undo-delete", host: nil, code: LogCode(error: error))
         }
         refreshModels()
     }

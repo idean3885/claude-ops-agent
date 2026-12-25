@@ -63,7 +63,7 @@ final class ValueReferenceTests: XCTestCase {
 
     // 상황: 두 항목이 쓰는 값을 사람이 지우려 한다.
     // 기대: 쓰는 곳(두 항목)을 보이고 지우지 않는다. 지우면 두 항목이 가리킬 값을 잃어 로그인 · 실행이 모두 깨진다.
-    // 쓰는 곳이 모두 없어진 값은 저장 · 삭제 확정 때 금고에서 빠진다.
+    // 쓰는 곳이 모두 없어진 값은 저장 · 항목 삭제 때 금고에서 빠진다.
     func test_쓰는_곳이_남은_값은_지우지_않고_쓰는_곳을_보인다() throws {
         let (first, second) = try sharedPasswordItems()
         var contents = try vaultContents(first, second)
@@ -84,11 +84,8 @@ final class ValueReferenceTests: XCTestCase {
         XCTAssertEqual(contents.usages(ofValue: shared).map(\.id), [first.item.id])
         XCTAssertThrowsError(try contents.deleteValue(id: shared))
 
-        // A 가 삭제 확정되면 쓰는 곳이 없어진 값은 금고에서 빠진다.
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        contents.delete(id: first.item.id, at: now)
-        XCTAssertNotNil(contents.value(id: shared), "삭제 예정인 동안에는 복구할 수 있어 값을 남긴다")
-        contents.purge(at: now.addingTimeInterval(VaultContents.deletionGrace))
+        // A 를 지우면 쓰는 곳이 없어진 값은 금고에서 빠진다.
+        contents.delete(id: first.item.id)
         XCTAssertNil(contents.value(id: shared))
         XCTAssertThrowsError(try contents.deleteValue(id: shared)) {
             XCTAssertEqual($0 as? VaultContents.ValueRejection, .unknownValue)

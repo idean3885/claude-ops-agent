@@ -44,8 +44,6 @@ public enum ButtonSize {
 public enum Column {
     /// 왼쪽 라벨 열. 칸 이름 열 글자 안팎이 들어간다. 칸 이름을 고치는 칸도 같은 폭으로 둬 줄의 시작을 맞춘다.
     public static let label: CGFloat = 90
-    /// 목록 줄의 삭제 · 복구 버튼 자리. 「삭제」와 「복구」가 같은 자리 · 같은 폭이라 두 번째 클릭이 「복구」에 닿는다 (#1485).
-    public static let slotButton: CGFloat = 24
     /// 특수문자 한 글자 · 순서 번호의 칸.
     public static let symbol: CGFloat = 22
     /// 목록에서 이름을 고치는 입력란의 최소 폭 (#1571).
@@ -57,10 +55,10 @@ public enum Column {
     public static let panel: CGFloat = 360
     /// 설정 슬라이더 폭 (#1552). 옆에 「기본값으로」가 같은 줄에 들어갈 만큼만 둔다.
     public static let slider: CGFloat = 220
-    /// 참조 추가 열 보기의 열 하나 폭 (#1507). 항목 이름 · 필드 줄(이름 · 용도)이 한 줄에 들어간다.
+    /// 참조 추가 열 보기의 열 하나 폭 (#1507). 윈도우를 조절하기 전의 폭이다. 항목 이름 · 필드 줄(이름 · 용도)이 한 줄에 들어간다.
     public static let reference: CGFloat = 280
-    /// 참조 추가 열 보기의 열 높이. 필드 열을 펼쳐도 윈도우 높이는 그대로이고 열 안이 스크롤된다.
-    public static let referenceHeight: CGFloat = 440
+    /// 참조 추가 열 보기의 내용 높이. 필드 열을 펼쳐도 윈도우 높이는 그대로이고 열 안이 스크롤된다.
+    public static let referenceHeight: CGFloat = 510
 }
 
 /// 앱 아이콘 크기 (#1552). 앱 이름 옆에는 기호가 아니라 그 앱의 아이콘을 둔다.
@@ -140,16 +138,13 @@ public enum CallToAction {
     public static let color = Color.accentColor
 }
 
-/// 흐리게 보이는 정도.
-public enum Emphasis {
-    /// 삭제 예정 항목 줄 (#1485).
-    public static let pending: Double = 0.5
-}
 
 /// 색. 시스템 색을 쓰임 이름으로 부른다.
 public enum Palette {
     public static let muted = Color.secondary
     public static let warning = Color.orange
+    /// 복구할 수 없는 동작(항목 삭제)의 아이콘 (#1576).
+    public static let danger = Color.red
     public static let ok = Color.green
     /// 유리 바탕의 톤 (#1571). 값은 ToneStyle 하나다.
     public static func tone(_ scheme: ColorScheme) -> [Color] {
@@ -172,8 +167,11 @@ public enum Palette {
     public static let separatorTaper: CGFloat = 24
     /// 마우스를 올린 테두리 없는 버튼의 배경. 어느 줄의 어느 버튼을 누를지 보이게 한다. 값은 Nook Capture 와 같이 쓴다.
     public static let hoverFill = Color.primary.opacity(HoverStyle.opacity)
-    /// 태그 이름표와 켜진 글자 칸의 배경 (#1571).
-    public static let tagFill = Color.primary.opacity(0.07)
+    /// 켜진 글자 버튼(쓸 특수문자)의 배경 (#1571).
+    public static let chipFill = Color.primary.opacity(0.07)
+    /// 상위 · 하위 카테고리 제목의 배경 (#1576). 단계가 깊을수록 옅고, 항목 줄에는 배경이 없어 세 단계가 구분된다.
+    public static let categoryFill = Color.primary.opacity(0.11)
+    public static let subcategoryFill = Color.primary.opacity(0.05)
     /// 열 보기에서 고른 줄 · 놓을 필드의 배경 (#1507). 어느 항목 · 필드에 값을 놓는지 보이게 한다.
     public static let selectedFill = Color.accentColor.opacity(0.18)
     /// 미리보기 바탕 (#1552). 캡처 도구 막대 예시를 흰 화면 위에 놓아, 바꾼 밝기 · 불투명도가 실제 화면에서처럼 보이게 한다.
@@ -194,6 +192,10 @@ public enum TextStyle {
     case sectionTitle
     /// 카드 안 묶음 제목.
     case subsectionTitle
+    /// 상위 카테고리 제목 (#1576). 항목 이름(emphasis)보다 크고 진하다.
+    case categoryTitle
+    /// 하위 카테고리 제목. 항목 이름과 크기가 같고 더 진하다.
+    case subcategoryTitle
     /// 앱 이름.
     case appTitle
     /// 앱 아이콘의 기호.
@@ -226,6 +228,8 @@ public enum TextStyle {
         switch self {
         case .sectionTitle: return .subheadline.weight(.semibold)
         case .subsectionTitle: return .caption.weight(.semibold)
+        case .categoryTitle: return .title3.weight(.semibold)
+        case .subcategoryTitle: return .callout.weight(.semibold)
         case .appTitle: return .headline
         case .body: return .body
         case .emphasis: return .callout

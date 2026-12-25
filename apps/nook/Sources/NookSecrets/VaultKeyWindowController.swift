@@ -39,6 +39,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
     private let vault: VaultFile
     private let lock: VaultLock
     private let model = VaultKeyModel()
+    private var sizing: WindowSizing?
     private var newVault: VaultLock.NewVault?
     private var backupData: Data?
     /// 금고를 쓰거나 다시 감싼 뒤 부른다. 앱은 팝오버 상태를 새로 읽는다.
@@ -52,7 +53,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         window.title = "Nook 금고"
         super.init(window: window)
         window.delegate = self
-        let view = VaultKeyView(model: model, actions: .init(
+        let view = VaultKeyView(model: model, sizing: { [weak self] in self?.sizing }, actions: .init(
             startNew: { [weak self] in self?.startNew() },
             startRestore: { [weak self] in self?.show(.restore) },
             copyCode: { [weak self] in self?.copyCode() },
@@ -61,6 +62,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
             submitCode: { [weak self] in self?.submitCode() }
         ))
         window.setGlassContent(view)
+        sizing = WindowSizing(window, key: "vaultKeyWindowSize", width: 440, minimum: CGSize(width: 400, height: 180))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -92,6 +94,8 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { sizing?.allowed(frameSize) ?? frameSize }
+
     func windowWillClose(_ notification: Notification) {
         forget()
     }
@@ -103,16 +107,9 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
         model.typedCode = ""
         model.hasStoredCode = false
         model.copiedCode = false
-        fitWindow()
+        sizing?.prepare()
         window?.center()
         window?.moveToFocusedScreen()
-    }
-
-    private func fitWindow() {
-        if let hosting = window?.contentView {
-            hosting.layoutSubtreeIfNeeded()
-            window?.setContentSize(hosting.fittingSize)
-        }
     }
 
     /// 처음 설정 1단계: 키 · 코드를 만들어 코드만 보인다. 아직 아무것도 쓰지 않는다.
@@ -215,7 +212,7 @@ final class VaultKeyWindowController: NSWindowController, NSWindowDelegate {
             AppLog.result("recovery-code-check", host: nil, code: LogCode(error: error))
             reject(error)
         }
-        fitWindow()
+        sizing?.prepare()
     }
 
     private func finish() {
@@ -272,31 +269,32 @@ private struct VaultKeyActions {
 /// 금고 열쇠 화면. 팝오버 · 등록 화면과 같은 토큰 · 카드(GlassCard)를 쓴다.
 private struct VaultKeyView: View {
     @ObservedObject var model: VaultKeyModel
+    let sizing: () -> WindowSizing?
     let actions: VaultKeyActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            switch model.screen {
-            case .start: start
-            case .newCode(let code): newCode(code)
-            case .recover: codeEntry(restoring: false)
-            case .withoutTouchID(let cause, let keepsTouchIDOnly): withoutTouchID(cause, keepsTouchIDOnly)
-            case .restore: codeEntry(restoring: true)
-            case .check: codeCheck
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                switch model.screen {
+                case .start: start
+                case .newCode(let code): newCode(code)
+                case .recover: codeEntry(restoring: false)
+                case .withoutTouchID(let cause, let keepsTouchIDOnly): withoutTouchID(cause, keepsTouchIDOnly)
+                case .restore: codeEntry(restoring: true)
+                case .check: codeCheck
+                }
+                if model.confirmed {
+                    Label("이 금고의 복구 코드가 맞습니다.", systemImage: "checkmark.circle")
+                        .textStyle(.success)
+                }
+                if let message = model.message {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .textStyle(.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if model.confirmed {
-                Label("이 금고의 복구 코드가 맞습니다.", systemImage: "checkmark.circle")
-                    .textStyle(.success)
-            }
-            if let message = model.message {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .textFieldStyle(.roundedBorder)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(Space.screen)
-        .frame(width: 440)
     }
 
     private var start: some View {

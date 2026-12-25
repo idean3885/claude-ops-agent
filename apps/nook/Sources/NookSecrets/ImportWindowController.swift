@@ -30,6 +30,7 @@ final class ImportWindowController: NSWindowController {
     private let vault: VaultFile
     private let reader = KeychainImportReader()
     private let model = ImportModel()
+    private var sizing: WindowSizing?
     /// 옮긴 뒤 부른다. 앱은 팝오버 목록을 새로 읽는다.
     var onFinish: (() -> Void)?
 
@@ -39,8 +40,9 @@ final class ImportWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.title = "키체인에서 가져오기"
         super.init(window: window)
-        let view = ImportView(model: model, readList: { [weak self] in self?.readList() }, move: { [weak self] in self?.move() })
+        let view = ImportView(model: model, sizing: { [weak self] in self?.sizing }, readList: { [weak self] in self?.readList() }, move: { [weak self] in self?.move() })
         window.setGlassContent(view)
+        sizing = WindowSizing(window, key: "importWindowSize", width: 480, minimum: CGSize(width: 420, height: 220))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -49,7 +51,7 @@ final class ImportWindowController: NSWindowController {
         model.plan = nil
         model.result = nil
         model.message = nil
-        fitWindow()
+        sizing?.prepare()
         window?.center()
         window?.moveToFocusedScreen()
         NSApp.activate(ignoringOtherApps: true)
@@ -76,7 +78,6 @@ final class ImportWindowController: NSWindowController {
             model.message = Self.reason(error)
             AppLog.result("import-list", host: nil, code: LogCode(error: error))
         }
-        fitWindow()
     }
 
     /// 금고를 열고(잠겨 있으면 Touch ID) 값을 읽어 한 번에 저장한다. 키마다 키체인 확인 대화상자가 뜰 수 있다.
@@ -92,14 +93,7 @@ final class ImportWindowController: NSWindowController {
             model.message = Self.reason(error)
             AppLog.result("import-run", host: nil, code: LogCode(error: error))
         }
-        fitWindow()
         onFinish?()
-    }
-
-    private func fitWindow() {
-        guard let hosting = window?.contentView else { return }
-        hosting.layoutSubtreeIfNeeded()
-        window?.setContentSize(hosting.fittingSize)
     }
 
     private static func reason(_ error: Error) -> String {
@@ -123,23 +117,24 @@ final class ImportWindowController: NSWindowController {
 /// 이관 화면. 등록 화면과 같은 토큰 · 카드(GlassCard)를 쓴다.
 private struct ImportView: View {
     @ObservedObject var model: ImportModel
+    let sizing: () -> WindowSizing?
     let readList: () -> Void
     let move: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
-            sourceCard
-            if let plan = model.plan { previewCard(plan) }
-            if let result = model.result { resultCard(result) }
-            if let message = model.message {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .textStyle(.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+        ResizableContent(sizing) {
+            VStack(alignment: .leading, spacing: Space.section) {
+                sourceCard
+                if let plan = model.plan { previewCard(plan) }
+                if let result = model.result { resultCard(result) }
+                if let message = model.message {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .textStyle(.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .textFieldStyle(.roundedBorder)
         }
-        .textFieldStyle(.roundedBorder)
-        .padding(Space.screen)
-        .frame(width: 480)
     }
 
     private var sourceCard: some View {
@@ -172,15 +167,11 @@ private struct ImportView: View {
             if plan.items.isEmpty && plan.unusableKeys.isEmpty {
                 note("옮길 키가 없습니다.")
             }
-            ScrollArea {
-                VStack(alignment: .leading, spacing: Space.row) {
-                    ForEach(plan.items.indices, id: \.self) { index in
-                        plannedRow(index)
-                    }
+            VStack(alignment: .leading, spacing: Space.row) {
+                ForEach(plan.items.indices, id: \.self) { index in
+                    plannedRow(index)
                 }
             }
-            .frame(maxHeight: 240)
-            .fixedSize(horizontal: false, vertical: plan.items.count <= 5)
             if !plan.unusableKeys.isEmpty {
                 warning("옮길 수 없는 키 \(plan.unusableKeys.count)개: " + plan.unusableKeys.map { Self.keyText($0.account) }.joined(separator: ", "))
             }

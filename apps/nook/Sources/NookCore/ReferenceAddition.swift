@@ -34,9 +34,9 @@ public struct ReferenceFieldChoice: Identifiable, Equatable {
 
 extension VaultContents {
     public enum ReferenceRejection: Error, Equatable {
-        /// 필드를 더할 항목이 없거나 삭제 예정이다.
+        /// 필드를 더할 항목이 없다.
         case unknownItem
-        /// 값을 가져올 항목이 없거나 삭제 예정이거나 이 항목 자신이다.
+        /// 값을 가져올 항목이 없거나 이 항목 자신이다.
         case unknownSource
         /// 값을 가져올 항목에 그 필드가 없다.
         case unknownField
@@ -44,9 +44,9 @@ extension VaultContents {
         case alreadyReferenced
     }
 
-    /// 참조 추가의 항목 목록 열: 보이는 항목(삭제 예정 제외)에서 이 항목을 뺀 것.
+    /// 참조 추가의 항목 목록 열: 모든 항목에서 이 항목을 뺀 것.
     public func referenceSources(for itemID: UUID) -> [VaultItem] {
-        visibleItems.filter { $0.id != itemID }
+        sortedItems.filter { $0.id != itemID }
     }
 
     /// 참조 추가의 필드 열: 그 항목의 필드 이름 · 용도. 이 항목이 이미 가리키는 값이면 그 필드 이름을 함께 준다.
@@ -61,8 +61,8 @@ extension VaultContents {
 
     /// 참조를 더한 뒤의 금고 본문. 이 본문은 그대로다. 필드를 더할 뿐이라 지워지는 값은 없다. 저장 검사(save)를 모두 거친다.
     public func addingReference(_ addition: ReferenceAddition) throws -> VaultContents {
-        guard var target = item(id: addition.itemID), target.deletionRequestedAt == nil else { throw ReferenceRejection.unknownItem }
-        guard addition.sourceItemID != addition.itemID, let source = item(id: addition.sourceItemID), source.deletionRequestedAt == nil else {
+        guard var target = item(id: addition.itemID) else { throw ReferenceRejection.unknownItem }
+        guard addition.sourceItemID != addition.itemID, let source = item(id: addition.sourceItemID) else {
             throw ReferenceRejection.unknownSource
         }
         guard let sourceField = source.field(named: addition.sourceFieldName), let stored = value(id: sourceField.valueID) else {
@@ -86,26 +86,19 @@ extension VaultContents {
         self = try additions.reduce(self) { try $0.addingReference($1) }
     }
 
-    /// 그 항목만 쓰는 값. 항목이 삭제 확정되면 함께 지워진다(purge). 다른 항목도 쓰는 값은 남는다.
-    /// 삭제 예정 항목과만 함께 쓰는 값도 그 항목만 쓰는 값이다. 그 항목이 곧 사라져 값도 사라진다 (#1514).
+    /// 그 항목만 쓰는 값. 항목을 지우면 함께 지워진다. 다른 항목도 쓰는 값은 남는다.
     public func valuesOnlyUsed(byItem itemID: UUID) -> [VaultValue] {
         guard let item = item(id: itemID) else { return [] }
         var seen: Set<UUID> = []
         return item.fields.map(\.valueID).filter { seen.insert($0).inserted }.compactMap { valueID in
-            lastingUsages(ofValue: valueID).allSatisfy { $0.id == itemID } ? value(id: valueID) : nil
+            usages(ofValue: valueID).allSatisfy { $0.id == itemID } ? value(id: valueID) : nil
         }
     }
 
-    /// 항목을 지운다(삭제 예정). 그 항목만 쓰는 값이 있으면 confirm(그 값을 가리키는 「항목 › 필드」, 값마다 하나)으로 먼저 묻고,
-    /// 거절이면 지우지 않고 false 다. 값은 삭제 예정 동안 남아 복구하면 그대로 쓰이고, 10분 뒤 삭제 확정(purge) 때 함께 지워진다.
-    @discardableResult
-    public mutating func delete(id: UUID, at now: Date, confirmValueRemoval: ([String]) -> Bool) -> Bool {
-        let paths = item(id: id).map { item in
-            valuesOnlyUsed(byItem: id).compactMap { ValuePath.first(ofValue: $0.id, in: item) }
-        } ?? []
-        guard paths.isEmpty || confirmValueRemoval(paths) else { return false }
-        delete(id: id, at: now)
-        return true
+    /// 항목을 지우면 함께 지워질 값의 「항목 › 필드」, 값마다 하나.
+    public func pathsRemoved(withItem id: UUID) -> [String] {
+        guard let item = item(id: id) else { return [] }
+        return valuesOnlyUsed(byItem: id).compactMap { ValuePath.first(ofValue: $0.id, in: item) }
     }
 }
 

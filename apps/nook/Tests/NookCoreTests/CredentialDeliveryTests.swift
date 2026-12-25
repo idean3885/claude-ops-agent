@@ -323,19 +323,19 @@ final class CredentialDeliveryTests: XCTestCase {
 
         fixture.runner.httpStatus = 401
         _ = connect(fixture, "dev/api", "GET", ["/items"], proposal: scheme)
-        XCTAssertNil(fixture.vault.contents.visibleItems[0].authScheme)
+        XCTAssertNil(fixture.vault.contents.sortedItems[0].authScheme)
         XCTAssertEqual(fixture.vault.confirmReasons, [])
 
         fixture.runner.httpStatus = 200
         fixture.vault.confirmFailure = EnclaveFailure.cancelled
         let refused = Collected()
         guard case .success(0)? = connect(fixture, "dev/api", "GET", ["/items"], proposal: scheme, output: refused) else { return XCTFail() }
-        XCTAssertNil(fixture.vault.contents.visibleItems[0].authScheme)
+        XCTAssertNil(fixture.vault.contents.sortedItems[0].authScheme)
         XCTAssertTrue(refused.text(.standardError).contains("저장하지 않았다"))
 
         fixture.vault.confirmFailure = nil
         guard case .success(0)? = connect(fixture, "dev/api", "GET", ["/items"], proposal: scheme) else { return XCTFail() }
-        XCTAssertEqual(fixture.vault.contents.visibleItems[0].authScheme, scheme)
+        XCTAssertEqual(fixture.vault.contents.sortedItems[0].authScheme, scheme)
         XCTAssertEqual(fixture.vault.confirmReasons.count, 2)
         XCTAssertTrue(fixture.vault.confirmReasons[1].hasPrefix("이 인증 방식을 저장할까요: dev/api"), fixture.vault.confirmReasons[1])
     }
@@ -349,7 +349,7 @@ final class CredentialDeliveryTests: XCTestCase {
         XCTAssertTrue(fixture.runner.launches.isEmpty)
     }
 
-    // MARK: 사전 조건 · 삭제 예정
+    // MARK: 사전 조건 · 지운 항목
 
     // 상황: 등록한 프로그램이 사람만 할 수 있는 사전 조건(네트워크 연결 등)이 안 돼 종료 코드 75 로 끝난다.
     // 기대: 앱은 첫 줄을 사유로 알리고 멈춘다(종료 코드는 그대로). 알리지 않으면 에이전트가 같은 실패를 되풀이한다.
@@ -362,11 +362,10 @@ final class CredentialDeliveryTests: XCTestCase {
         XCTAssertEqual(fixture.events.preconditions.map(\.entry.item), ["prod/deploy"])
     }
 
-    // 상황: 사람이 항목을 지워 삭제 예정(10분)이 된 사이 에이전트가 connect · show 를 부른다.
-    // 기대: 없는 항목으로 거부한다. 쓰이면 사람이 지운 자격 증명이 10분 동안 계속 쓰인다.
-    func test_삭제_예정_항목은_connect_에서_없는_항목이다() throws {
+    // 상황: 사람이 항목을 지운 뒤 에이전트가 connect · show 를 부른다. 기대: 없는 항목으로 거부한다.
+    func test_지운_항목은_connect_에서_없는_항목이다() throws {
         let fixture = try makeService([apiItem()])
-        fixture.vault.contents.delete(id: fixture.vault.contents.visibleItems[0].id, at: clock.now)
+        fixture.vault.contents.delete(id: fixture.vault.contents.sortedItems[0].id)
         XCTAssertEqual(denialCode(connect(fixture, "dev/api", "GET", ["/items"])), .unknownItem)
         XCTAssertThrowsError(try fixture.service.show("dev/api"))
         XCTAssertTrue(fixture.runner.launches.isEmpty)

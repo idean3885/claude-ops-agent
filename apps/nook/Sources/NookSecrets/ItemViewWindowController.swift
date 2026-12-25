@@ -16,12 +16,13 @@ final class ItemViewModel: ObservableObject {
 final class ItemViewWindowController: NSWindowController {
     private let model = ItemViewModel()
     private let toast = ToastState()
+    private var sizing: WindowSizing?
 
     init(edit: @escaping (UUID) -> Void, addReference: @escaping (UUID) -> Void, copy: @escaping (UUID, String) -> Void) {
         let window = GlassWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         super.init(window: window)
-        let view = ItemView(model: model, edit: { [weak self] in
+        let view = ItemView(model: model, sizing: { [weak self] in self?.sizing }, edit: { [weak self] in
             guard let id = self?.model.itemID else { return }
             edit(id)
         }, addReference: { [weak self] in
@@ -32,6 +33,7 @@ final class ItemViewWindowController: NSWindowController {
             copy(id, fieldName)
         }, close: { [weak self] in self?.dismiss() })
         window.setGlassContent(view.toast(toast))
+        sizing = WindowSizing(window, key: "itemViewWindowSize", width: 440, minimum: CGSize(width: 360, height: 240))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -41,10 +43,7 @@ final class ItemViewWindowController: NSWindowController {
         model.itemID = item.id
         model.overview = ItemOverview.make(item, in: contents, at: Date())
         window?.title = model.overview?.title ?? "항목"
-        if let hosting = window?.contentView {
-            hosting.layoutSubtreeIfNeeded()
-            window?.setContentSize(hosting.fittingSize)
-        }
+        sizing?.prepare()
         NSApp.activate(ignoringOtherApps: true)
         if window?.isVisible != true { window?.center() }
         window?.moveToFocusedScreen()
@@ -56,6 +55,11 @@ final class ItemViewWindowController: NSWindowController {
     /// 열린 조회 화면에 토스트를 띄운다.
     func notify(_ notice: String?) { toast.show(notice) }
 
+    /// 지운 항목의 조회 화면이면 닫는다 (#1576).
+    func dismiss(ifShowing id: UUID) {
+        if model.itemID == id { dismiss() }
+    }
+
     /// 편집 화면을 열면 조회 화면은 닫는다. 저장 뒤에는 다시 연다.
     func dismiss() {
         window?.close()
@@ -64,95 +68,91 @@ final class ItemViewWindowController: NSWindowController {
 
 private struct ItemView: View {
     @ObservedObject var model: ItemViewModel
+    let sizing: () -> WindowSizing?
     let edit: () -> Void
     let addReference: () -> Void
     let copy: (String) -> Void
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.section) {
+        ResizableContent(sizing) {
             if let overview = model.overview {
-                GlassCard {
-                    SectionTitle(overview.title)
-                    LabeledRow("태그", alignment: overview.tags.isEmpty ? .center : .top) {
-                        if overview.tags.isEmpty {
-                            Text("없음").textStyle(.note)
-                        } else {
-                            WrapLayout { ForEach(overview.tags) { TagChip($0.name) } }
-                        }
-                    }
-                    LabeledRow("종류") { Text(overview.kind).textStyle(.note) }
-                    LabeledRow("어댑터") { Text(overview.adapter).textStyle(.note) }
-                    if let passwordsApp = overview.passwordsApp {
-                        LabeledRow("암호 앱") { Text(passwordsApp).textStyle(.note) }
-                    }
-                    if let deletion = overview.deletion {
-                        Text(deletion)
-                            .textStyle(.warning)
-                    }
-                }
-                GlassCard {
-                    SectionTitle("필드")
-                    ForEach(Array(overview.fields.enumerated()), id: \.offset) { _, field in
-                        HStack(spacing: Space.row) {
-                            Text(field.name)
-                                .textStyle(.emphasis)
-                                .frame(width: Column.label, alignment: .leading)
-                                .lineLimit(1)
-                            Text(field.purpose)
-                                .textStyle(.note)
-                                .frame(width: Column.purpose, alignment: .leading)
-                            Text(field.value ?? ItemOverview.hiddenValue)
-                                .textStyle(.note)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .textSelection(.enabled)
-                            Spacer()
-                            if let reference = field.reference {
-                                Text(reference)
-                                    .textStyle(.badge)
-                            }
-                            if field.canCopy {
-                                Button("복사") { copy(field.name) }
-                                    .buttonKind(.secondary)
-                                    .help("클립보드에 복사합니다. 클립보드 기록 앱이 저장하지 않게 숨김 표시를 달고 60초 뒤 지웁니다")
-                            }
-                        }
-                    }
-                }
-                GlassCard {
-                    SectionTitle("AI 위임")
-                    if overview.delegations.isEmpty {
-                        Text("위임할 어댑터가 없습니다 (SSH · API 자격 증명 · 등록한 프로그램 항목만)")
-                            .textStyle(.note)
-                    }
-                    ForEach(overview.delegations, id: \.self) { line in
-                        Text(line)
-                            .textStyle(.note)
-                    }
-                    Text(overview.authScheme)
+                VStack(alignment: .leading, spacing: Space.section) { cards(overview) }
+            }
+        } footer: {
+            if model.overview != nil { buttons }
+        }
+    }
+
+    @ViewBuilder
+    private func cards(_ overview: ItemOverview) -> some View {
+        GlassCard {
+            SectionTitle(overview.title)
+            LabeledRow("카테고리") { Text(overview.category ?? "없음").textStyle(.note) }
+            LabeledRow("종류") { Text(overview.kind).textStyle(.note) }
+            LabeledRow("어댑터") { Text(overview.adapter).textStyle(.note) }
+            if let passwordsApp = overview.passwordsApp {
+                LabeledRow("암호 앱") { Text(passwordsApp).textStyle(.note) }
+            }
+        }
+        GlassCard {
+            SectionTitle("필드")
+            ForEach(Array(overview.fields.enumerated()), id: \.offset) { _, field in
+                HStack(spacing: Space.row) {
+                    Text(field.name)
+                        .textStyle(.emphasis)
+                        .frame(width: Column.label, alignment: .leading)
+                        .lineLimit(1)
+                    Text(field.purpose)
                         .textStyle(.note)
-                    if let tunnel = overview.tunnel {
-                        LabeledRow("터널") { Text(tunnel).textStyle(.note) }
-                    }
-                }
-                HStack {
+                        .frame(width: Column.purpose, alignment: .leading)
+                    Text(field.value ?? ItemOverview.hiddenValue)
+                        .textStyle(.note)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
                     Spacer()
-                    MoreMenu(help: "참조 추가: 다른 항목의 필드를 골라, 같은 값을 가리키는 필드를 이 항목에 더합니다") {
-                        MenuItem("참조 추가", action: addReference)
+                    if let reference = field.reference {
+                        Text(reference)
+                            .textStyle(.badge)
                     }
-                    .disabled(overview.deletion != nil)
-                    Button("수정", action: edit)
-                        .buttonKind(.primary)
-                        .disabled(overview.deletion != nil)
-                        .help("편집 화면을 엽니다. 금고가 잠겨 있으면 Touch ID 를 받습니다")
-                    Button("닫기", action: close)
-                        .buttonKind(.secondary)
+                    if field.canCopy {
+                        Button("복사") { copy(field.name) }
+                            .buttonKind(.secondary)
+                            .help("클립보드에 복사합니다. 클립보드 기록 앱이 저장하지 않게 숨김 표시를 달고 60초 뒤 지웁니다")
+                    }
                 }
             }
         }
-        .padding(Space.screen)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
+        GlassCard {
+            SectionTitle("AI 위임")
+            if overview.delegations.isEmpty {
+                Text("위임할 어댑터가 없습니다 (SSH · API 자격 증명 · 등록한 프로그램 항목만)")
+                    .textStyle(.note)
+            }
+            ForEach(overview.delegations, id: \.self) { line in
+                Text(line)
+                    .textStyle(.note)
+            }
+            Text(overview.authScheme)
+                .textStyle(.note)
+            if let tunnel = overview.tunnel {
+                LabeledRow("터널") { Text(tunnel).textStyle(.note) }
+            }
+        }
+    }
+
+    private var buttons: some View {
+        HStack {
+            Spacer()
+            MoreMenu(help: "참조 추가: 다른 항목의 필드를 골라, 같은 값을 가리키는 필드를 이 항목에 더합니다") {
+                MenuItem("참조 추가", action: addReference)
+            }
+            Button("수정", action: edit)
+                .buttonKind(.primary)
+                .help("편집 화면을 엽니다. 금고가 잠겨 있으면 Touch ID 를 받습니다")
+            Button("닫기", action: close)
+                .buttonKind(.secondary)
+        }
     }
 }

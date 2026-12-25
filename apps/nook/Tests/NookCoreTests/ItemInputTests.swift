@@ -19,16 +19,6 @@ final class ItemInputTests: XCTestCase {
         XCTAssertEqual(InputButton.of(try webItem().item), .enabled)
     }
 
-    // 상황: 항목을 지워 「삭제 예정」으로 둔 채 목록에 남아 있다.
-    // 기대: 그 줄에는 「입력」이 없다. 지우려던 자격 증명이 다시 앞 앱에 들어가면 안 된다.
-    func test_삭제_예정_항목에는_입력이_없다() throws {
-        let draft = try webItem()
-        var contents = try vaultContents(draft)
-        contents.delete(id: draft.item.id, at: clock.now)
-        let deleted = try XCTUnwrap(contents.item(id: draft.item.id))
-        XCTAssertEqual(InputButton.of(deleted), .hidden)
-    }
-
     // 상황: PEM 같은 파일 키만 담은 항목이 목록에 있다(입력 순서는 비어 있다). 키 입력 프롬프트에 키를 넣으려 한다.
     // 기대: 「입력」이 있고 그 키를 붙여 넣는다(#1544). 없으면 키 파일이 없는 사람은 키를 프롬프트에 넣을 길이 없다.
     func test_파일_키만_있는_항목은_입력으로_키를_붙여_넣는다() throws {
@@ -66,8 +56,8 @@ final class ItemInputTests: XCTestCase {
     // 기대: 「입력」은 금고 윈도우 목록에만 있다. 팝오버 목록은 항목을 여는 자리다.
     func test_입력은_관리_윈도우_목록에만_둔다() throws {
         let item = try webItem().item
-        XCTAssertEqual(ItemListRow.rows([item], at: clock.now).map(\.input), [.hidden])
-        XCTAssertEqual(ItemListRow.rows([item], at: clock.now, showsInput: true).map(\.input), [.enabled])
+        XCTAssertEqual(ItemListRow.rows([item]).map(\.input), [.hidden])
+        XCTAssertEqual(ItemListRow.rows([item], showsInput: true).map(\.input), [.enabled])
     }
 
     // MARK: 바로 전에 쓰던 앱 기억
@@ -133,16 +123,6 @@ final class ItemInputTests: XCTestCase {
         let overview = ItemOverview.make(item, in: contents, at: clock.now)
         XCTAssertEqual(overview.fields.map(\.name), ["user", "키2"])
         XCTAssertEqual(overview.fields.map(\.canCopy), [true, false])
-    }
-
-    // 상황: 삭제 예정 항목의 조회 화면이 열려 있다.
-    // 기대: 어느 필드에도 「복사」가 없다. 지우려던 자격 증명을 꺼낼 길을 남기지 않는다.
-    func test_삭제_예정_항목은_복사하지_않는다() throws {
-        let draft = try webItem()
-        var contents = try vaultContents(draft)
-        contents.delete(id: draft.item.id, at: clock.now)
-        let item = try XCTUnwrap(contents.item(id: draft.item.id))
-        XCTAssertEqual(ItemOverview.make(item, in: contents, at: clock.now).fields.map(\.canCopy), [false, false])
     }
 
     // MARK: 목록 이름

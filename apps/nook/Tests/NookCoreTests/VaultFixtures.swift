@@ -146,7 +146,7 @@ final class TestClock {
     func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
 }
 
-/// 지금 본문을 스키마 버전 2 · 3 의 모양으로 바꾼 것. 이름이 바뀐 키를 이전 이름으로 두고, 그때 없던 키는 뺀다. 버전 2 의 값에는 이름이 없다.
+/// 지금 본문을 스키마 버전 2 ~ 4 의 모양으로 바꾼 것. 이름이 바뀐 키를 이전 이름으로 두고, 그때 없던 키는 뺀다. 버전 2 의 값에는 이름이 없다.
 /// 실제 이전 코드가 쓴 본문은 VaultMigrationTests 가 본다.
 func olderBody(_ contents: VaultContents, version: Int) throws -> [String: Any] {
     func renamed(_ object: [String: Any], _ keys: [String: String?]) -> [String: Any] {
@@ -159,9 +159,13 @@ func olderBody(_ contents: VaultContents, version: Int) throws -> [String: Any] 
     }
     var body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as! [String: Any]
     body["formatVersion"] = version
-    body["tags"] = nil
+    body["categories"] = nil
+    if version == 4 {
+        body["tags"] = [Any]()
+        return body
+    }
     body["pending"] = [Any]()
-    body["items"] = (body["items"] as! [[String: Any]]).map { renamed($0, ["tagIDs": nil, "deletionRequestedAt": "deletedAt"]) }
+    body["items"] = (body["items"] as! [[String: Any]]).map { renamed($0, ["categoryID": nil]) }
     body["values"] = (body["values"] as! [[String: Any]]).map { renamed($0, version == 2 ? ["content": "value", "name": nil] : ["content": "value"]) }
     body["registeredPrograms"] = (body["registeredPrograms"] as! [[String: Any]]).map { renamed($0, ["id": "kind"]) }
     return body

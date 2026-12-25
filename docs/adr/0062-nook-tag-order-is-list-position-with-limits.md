@@ -1,6 +1,6 @@
 # ADR-0062: Nook 태그의 순서는 태그 목록의 위치로 저장하고, 태그 수는 항목당 10개 · 전체 50개로 제한한다
 
-- 상태: accepted
+- 상태: accepted (결정 1 ~ 5 의 태그 부분은 [ADR-0064](0064-nook-items-live-in-one-two-level-category.md) 가 대체한다. 태그 대신 상위 · 하위 카테고리, #1576)
 - 일시: 2026-12-23
 - 관련: #1571, [ADR-0053](0053-vault-file-unlocked-by-fingerprint-only.md)(금고 파일과 도메인), [데이터 구조](../../apps/nook/docs/design/secrets.md#데이터-구조)
 

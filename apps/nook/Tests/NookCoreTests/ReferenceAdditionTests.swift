@@ -1,7 +1,7 @@
 import XCTest
 @testable import NookCore
 
-/// 항목에서 값 추가 · 참조 (ADR-0053 「도메인」 값 · docs/design/secrets.md 「흐름」 값 참조 · 삭제 · 복구, ADR-0053 「결정과 근거」 값은 항목 안에서만 생긴다, #1507).
+/// 항목에서 값 추가 · 참조 (ADR-0053 「도메인」 값 · docs/design/secrets.md 「흐름」 값 참조 · 삭제, ADR-0053 「결정과 근거」 값은 항목 안에서만 생긴다, #1507).
 /// 진입은 항상 항목이다. 값은 「필드 추가」로만 생기고, 다른 항목의 값은 「참조 추가」(항목 목록 열 → 필드 열)로 가리킨다.
 /// 값은 「항목 › 필드」로만 가리킨다. 실패 메시지에 값을 싣지 않는다: 문구는 같은지 · 포함하는지만 보고 출력하지 않는다.
 final class ReferenceAdditionTests: XCTestCase {
@@ -63,15 +63,15 @@ final class ReferenceAdditionTests: XCTestCase {
         XCTAssertTrue(contents.text(contents.item(id: tool.item.id), "암호") == fixtureValue(2), "참조한 항목에 새 값이 없다")
     }
 
-    // 상황: A 에서 「참조 추가」를 연다. 금고에는 A · B 와 삭제 예정 C 가 있다.
+    // 상황: A 에서 「참조 추가」를 연다. 금고에는 A · B 가 있고 C 는 지웠다.
     // 기대: 항목 목록 열에는 B 만 있다. A 자신을 고르면 아무 열도 펼쳐지지 않고, A 자신 · C 를 가리키는 참조 추가는 저장되지 않는다.
-    // 자기 값을 다시 가리키면 같은 값 필드가 둘이 되고, 삭제 예정 항목은 10분 뒤 사라질 항목이다.
-    func test_이_항목과_삭제_예정_항목은_참조할_항목_목록에_없다() throws {
+    // 자기 값을 다시 가리키면 같은 값 필드가 둘이 된다.
+    func test_이_항목과_지운_항목은_참조할_항목_목록에_없다() throws {
         let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
         let second = try webItem("b.example.com", name: "B", password: fixtureValue(2))
         let gone = toolItem(bundleID: "com.example.tool", name: "C")
         var contents = try vaultContents(first, second, gone)
-        contents.delete(id: gone.item.id, at: now)
+        contents.delete(id: gone.item.id)
 
         XCTAssertEqual(contents.referenceSources(for: first.item.id).map(\.id), [second.item.id])
 
@@ -259,32 +259,22 @@ final class ReferenceAdditionTests: XCTestCase {
     // MARK: 항목 삭제
 
     // 상황: 항목 A 를 지운다. A 의 「아이디」 값은 A 만 쓰고, 「암호」 값은 B 도 쓴다.
-    // 기대: 「이 항목만 쓰는 값 1개도 함께 지워집니다: dev/A › 아이디」로 묻는다(값 내용 없음). 취소하면 지우지 않는다.
-    // 확인하면 삭제 예정이 되고, 복구하면 값도 그대로 쓰이며, 삭제 확정 때 A 만 쓰던 값만 빠진다.
-    func test_항목을_지울_때_그_항목만_쓰는_값을_항목_필드로_확인받는다() throws {
+    // 기대: 「이 항목만 쓰는 값 1개도 함께 지워집니다: dev/A › 아이디」로 알린다(값 내용 없음). 지우면 A 만 쓰던 값만 빠진다.
+    func test_항목을_지울_때_그_항목만_쓰는_값을_항목_필드로_알린다() throws {
         let first = try webItem("a.example.com", name: "A", password: fixtureValue(1))
         var second = ItemDraft(item: emptyItem("B"))
         second.addReference("암호", purpose: .password, valueID: first.item.fields[1].valueID)
         var contents = try vaultContents(first, second)
-        let before = contents
-
-        var asked: [String] = []
-        XCTAssertFalse(contents.delete(id: first.item.id, at: now) { asked = $0; return false })
-        XCTAssertEqual(asked, ["dev/A › 아이디"])
-        XCTAssertEqual(contents, before, "취소했는데 삭제 예정이 됐다")
-        XCTAssertTrue(ValueRemovalNotice.itemDeletion(asked) == "이 항목만 쓰는 값 1개도 함께 지워집니다: dev/A › 아이디",
+        let paths = contents.pathsRemoved(withItem: first.item.id)
+        XCTAssertEqual(paths, ["dev/A › 아이디"])
+        XCTAssertTrue(ValueRemovalNotice.itemDeletion(paths) == "이 항목만 쓰는 값 1개도 함께 지워집니다: dev/A › 아이디",
                       "항목 삭제 확인이 「항목 › 필드」가 아니다")
+        XCTAssertEqual(contents.pathsRemoved(withItem: UUID()), [])
 
-        XCTAssertTrue(contents.delete(id: first.item.id, at: now) { _ in true })
-        XCTAssertNotNil(contents.item(id: first.item.id)?.deletionRequestedAt)
-        try contents.restore(id: first.item.id, at: now.addingTimeInterval(60))
-        XCTAssertTrue(try contents.typingSteps(for: contents.item(id: first.item.id)!) == [.text("dummy-user"), .tab, .text(fixtureValue(1))],
-                      "복구하면 값도 그대로 쓰인다")
-
-        contents.delete(id: first.item.id, at: now)
-        contents.purge(at: now.addingTimeInterval(VaultContents.deletionGrace))
+        contents.delete(id: first.item.id)
         XCTAssertNil(contents.value(id: first.item.fields[0].valueID))
         XCTAssertNotNil(contents.value(id: first.item.fields[1].valueID), "B 가 쓰는 값까지 지웠다")
+        XCTAssertEqual(contents.pathsRemoved(withItem: second.item.id).count, 1, "이제 B 만 쓰는 값이다")
     }
 
     // MARK: 값은 「항목 › 필드」로만 가리킨다
@@ -395,7 +385,7 @@ final class ReferenceAdditionTests: XCTestCase {
         }
     }
 
-    // 상황: 옮긴 API 항목(appkey · secret 필드가 암호 용도)과 삭제 예정 항목이 있고, 사람이 「용도 다시 맞추기」에서 후보를 본다.
+    // 상황: 옮긴 API 항목(appkey · secret 필드가 암호 용도)이 있고, 사람이 「용도 다시 맞추기」에서 후보를 본다.
     // 기대: 보이는 항목의 암호 · 일반 필드(user 는 일반 용도) 중 이름이 가리키는 용도가 다른 것만 후보다. 승인(Touch ID)이 거절이면 아무것도 바꾸지 않고,
     // 승인하면 고른 줄만 바뀌어 항목이 API 자격 증명이 된다. 승인 없이 바뀌면 이름 짐작이 사람 모르게 인증 방식을 바꾼다.
     func test_용도_일괄_변경은_승인할_때만_고른_줄에_적용된다() throws {
@@ -406,7 +396,7 @@ final class ReferenceAdditionTests: XCTestCase {
         api.addText("user", "dummy-user", isSecret: false, purpose: .general)
         let gone = toolItem(bundleID: "com.example.tool", name: "지운 항목")
         var contents = try vaultContents(api, gone)
-        contents.delete(id: gone.item.id, at: now)
+        contents.delete(id: gone.item.id)
         let before = contents
 
         let changes = contents.purposeChanges

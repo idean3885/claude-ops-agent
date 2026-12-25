@@ -75,11 +75,10 @@ final class AgentServiceTests: XCTestCase {
         }
     }
 
-    // 상황: 사람이 항목을 지워 삭제 예정(10분)이 된 사이 AI 가 그 항목의 보기 · 목록을 요청한다.
-    // 기대: 없는 항목으로 거부하고 목록에도 없다. 삭제 예정 항목이 쓰이면 사람이 지운 자격 증명이 10분 동안 계속 쓰인다.
-    func test_삭제_예정_항목은_보기와_목록에서_없는_항목이다() throws {
+    // 상황: 사람이 항목을 지운 뒤 AI 가 그 항목의 보기 · 목록을 요청한다. 기대: 없는 항목으로 거부하고 목록에도 없다.
+    func test_지운_항목은_보기와_목록에서_없는_항목이다() throws {
         let fixture = makeService([item(), item(name: "db")])
-        fixture.vault.contents.delete(id: fixture.vault.contents.visibleItems.first { $0.name == "api" }!.id, at: clock.now)
+        fixture.vault.contents.delete(id: fixture.vault.contents.sortedItems.first { $0.name == "api" }!.id)
         XCTAssertThrowsError(try fixture.service.show("dev/api")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
         XCTAssertEqual(try fixture.service.list().map(\.reference), ["dev/db"])
     }

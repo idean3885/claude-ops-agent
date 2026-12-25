@@ -439,12 +439,34 @@ else
   fail "Monitor 측정 → metrics 신호 → 메뉴 막대 연결이 빠졌거나 측정 코드가 밖에 있거나 화면 코드를 싣는다"; echo "$MEASURE_OUTSIDE$MONITOR_UI"
 fi
 
-# 13d. 금고가 열리면 10분 지난 삭제 예정 항목을 정리한다 (#1488). 앱이 잠금의 알림에 정리를 잇지 않으면 다시 열었을 때 지난 항목이 보인다.
-if awk '/lock\.onUnlock = / { on = NR } on && NR <= on + 2 && /purger\.tick\(\)/ { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/AppDelegate.swift"; then
-  ok "금고가 열리면 지난 삭제 예정 항목을 정리한다"
+# 13d. 금고가 열리면 이전 스키마의 금고를 바로 옮겨 저장한다 (#1576). 앱이 잠금의 알림에 잇지 않으면, 삭제 예정이던 항목이 처음에는 보이다가 다음에 열 때 사라진다.
+if awk '/lock\.onUnlock = / { on = NR } on && NR <= on + 2 && /migrateVault\(\)/ { found = 1 } END { exit !found }' "$SOURCES/NookSecrets/AppDelegate.swift" \
+  && grep -q 'vault\.persistMigration()' "$SOURCES/NookSecrets/AppDelegate.swift"; then
+  ok "금고가 열리면 이전 스키마를 바로 옮겨 저장한다"
 else
-  fail "금고가 열릴 때(VaultLock.onUnlock) 정리를 부르지 않는다"
+  fail "금고가 열릴 때(VaultLock.onUnlock) 이전 스키마를 옮겨 저장하지 않는다"
 fi
+
+# 13h. 항목 삭제는 체크 박스가 있는 확인을 거친다 (ADR-0064, #1576). 확인 없이 지우거나 버튼을 처음부터 켜 두면, 복구할 수 없는 삭제가 습관적인 클릭으로 끝난다.
+#     Return 으로 지워져도 같다. 그 항목의 편집 화면을 열어 둔 채 지우면 거기서 저장할 때 항목이 다시 생겨, 묻기 전에 막는다.
+if awk '/DeletionPrompt\.ask\(/ { asked = NR } /\$0\.delete\(id: / { if (!asked || NR > asked + 1) bad = 1; found = 1 } END { exit !(found && !bad) }' "$SOURCES/NookSecrets/AppDelegate.swift" \
+  && grep -q 'isEnabled = confirmation\.allowsDeletion' "$SOURCES/NookSecrets/DeletionPrompt.swift" \
+  && grep -qE '^[[:space:]]*delete\.keyEquivalent = ""$' "$SOURCES/NookSecrets/DeletionPrompt.swift" \
+  && awk '/private func delete\(_ id: UUID\)/ { on = 1 } on && /conflicts\(open: registerWindow\?/ && /conflicts\(open: referenceWindow\?/ { guarded = NR } on && /DeletionPrompt\.ask\(/ { asked = NR; on = 0 } END { exit !(guarded && asked && guarded < asked) }' "$SOURCES/NookSecrets/AppDelegate.swift" \
+  && [ -z "$(code_lines '\.delete\(id: ' "$SOURCES/NookSecrets" | grep -v '/AppDelegate.swift:' || true)" ]; then
+  ok "항목 삭제는 체크 박스를 켜야 하는 확인을 거치고, Return 으로 지우지 못하며, 그 항목을 고치는 화면이 열려 있으면 막는다"
+else
+  fail "항목 삭제가 체크 박스 확인을 거치지 않거나, Return 으로 지워지거나, 고치는 화면이 열린 채 지운다"
+fi
+
+# 13i. 제목 있는 윈도우 · 시트는 모두 크기를 조절한다 (#1576). 빠진 화면은 조절되지 않을 뿐이라 빌드 · 테스트에 신호가 없다. 금고 윈도우는 스스로 정한다.
+FIXED_WINDOWS=""
+for file in $(grep -rlE --include='*.swift' '(GlassWindow|GlassPanel|NSWindow)\(contentRect' "$SOURCES/NookSecrets" "$SOURCES/NookCaptureKit" "$SOURCES/NookShell"); do
+  made="$(grep -cE '(GlassWindow|GlassPanel|NSWindow)\(contentRect' "$file")"
+  sized="$(grep -cE 'WindowSizing\((window|sheet), key: |styleMask: \[[^]]*\.resizable' "$file" || true)"
+  [ "$made" = "$sized" ] || FIXED_WINDOWS="$FIXED_WINDOWS $(basename "$file")($sized/$made)"
+done
+if [ -z "$FIXED_WINDOWS" ]; then ok "모든 윈도우 · 시트의 크기를 조절한다"; else fail "크기를 조절하지 못하는 윈도우:$FIXED_WINDOWS"; fi
 
 # 13c. 버튼 이름에 「…」을 붙이지 않는다 (docs/design/screens.md, #1488).
 ELLIPSIS="$(code_lines '(Button\(|button: )"[^"]*…"' "$SOURCES")"

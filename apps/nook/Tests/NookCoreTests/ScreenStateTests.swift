@@ -2,136 +2,10 @@ import XCTest
 @testable import NookCore
 import NookModules
 
-/// 화면 뒤의 판정 (#1485). 삭제 버튼 자리 · 남은 시간 · ⌘Z 범위 · 정리 시점 · 편집 화면 열기 · 위임 쓰기 · 참조 문구.
+/// 화면 뒤의 판정 (#1485). 편집 화면 열기 · 위임 쓰기 · 참조 문구.
 /// 실패 메시지에 값을 싣지 않는다: 문구 검사는 contains 로만 보고 문구 전체를 비교 출력하지 않는다.
 final class ScreenStateTests: XCTestCase {
     private let clock = TestClock()
-
-    // MARK: 삭제 · 복구 (docs/design/secrets.md 「흐름」 삭제 · 복구)
-
-    // 상황: 사람이 목록 줄의 「삭제」를 누르고, 습관대로 같은 자리를 한 번 더 누른다.
-    // 기대: 첫 클릭 뒤 그 자리는 「복구」가 되고, 두 번째 클릭은 복구라 다시 「삭제」로 돌아온다.
-    // 두 번째 클릭이 삭제 확정이면 실수 삭제를 되돌릴 길이 없다.
-    func test_삭제를_누른_자리는_복구가_되고_다시_누르면_삭제로_돌아온다() throws {
-        let draft = try webItem()
-        var contents = try vaultContents(draft)
-        let id = draft.item.id
-        XCTAssertEqual(slot(id, contents), .delete)
-
-        contents.delete(id: id, at: clock.now)
-        XCTAssertEqual(slot(id, contents), .restore(minutesLeft: 10))
-        XCTAssertEqual(slot(id, contents).buttonTitle, "복구")
-
-        try contents.restore(id: id, at: clock.now)
-        XCTAssertEqual(slot(id, contents), .delete)
-        XCTAssertEqual(slot(id, contents).buttonTitle, "삭제")
-    }
-
-    // 상황: 삭제 예정 항목이 목록에 흐리게 남아 남은 시간을 보인다.
-    // 기대: 분은 올림이다. 9분 1초 남으면 10분, 30초 남으면 1분, 다 지나면 「곧 지움」. 내림이면 남은 시간이 있는데 0분으로 보인다.
-    func test_남은_시간은_분_단위로_올림한다() throws {
-        let draft = try webItem()
-        var contents = try vaultContents(draft)
-        contents.delete(id: draft.item.id, at: clock.now)
-        let row = { ItemListRow.rows(contents, at: self.clock.now).first { $0.id == draft.item.id } }
-
-        XCTAssertEqual(row()?.remainingText, "삭제 예정 · 10분 남음")
-        clock.advance(59)
-        XCTAssertEqual(row()?.remainingText, "삭제 예정 · 10분 남음")
-        clock.advance(9 * 60 - 29)
-        XCTAssertEqual(row()?.remainingText, "삭제 예정 · 1분 남음")
-        clock.advance(30)
-        XCTAssertEqual(row()?.remainingText, "삭제 예정 · 곧 지움")
-        XCTAssertEqual(row()?.isPendingDeletion, true)
-    }
-
-    // 상황: 팝오버 목록에서 항목 A 를, 설정의 목록에서 그 뒤에 항목 B 를 지운다. 팝오버에서 ⌘Z 를 두 번 누른다.
-    // 기대: 팝오버의 ⌘Z 는 A 만 되살리고, 더 최근인 B(다른 목록에서 지움)는 건드리지 않는다. B 는 설정의 ⌘Z 로 돌아온다.
-    // 포커스 밖 목록의 항목이 되살아나면 사람이 보지 않은 곳에서 항목이 돌아온다.
-    func test_Command_Z_는_포커스된_목록에서_지운_항목만_되살린다() throws {
-        let first = try webItem(name: "A")
-        let second = try webItem(name: "B")
-        var contents = try vaultContents(first, second)
-        var popover = DeletionScope()
-        var settings = DeletionScope()
-
-        contents.delete(id: first.item.id, at: clock.now)
-        popover.noteDeleted(first.item.id)
-        clock.advance(60)
-        contents.delete(id: second.item.id, at: clock.now)
-        settings.noteDeleted(second.item.id)
-
-        XCTAssertEqual(popover.undo(in: &contents, at: clock.now)?.id, first.item.id)
-        XCTAssertNil(popover.undo(in: &contents, at: clock.now), "다른 목록에서 지운 항목은 되살리지 않는다")
-        XCTAssertNotNil(contents.item(id: second.item.id)?.deletionRequestedAt)
-        XCTAssertEqual(settings.undo(in: &contents, at: clock.now)?.id, second.item.id)
-    }
-
-    // 상황: 한 목록에서 둘을 차례로 지운 뒤, 다른 항목의 값을 바꿔 저장하고 ⌘Z 를 누른다.
-    // 기대: 최근에 지운 것부터 하나씩 되살리고, 값 변경은 되돌리지 않는다. 값 변경 · 회전은 ⌘Z 대상이 아니다.
-    func test_Command_Z_는_최근에_지운_것부터_하나씩_되살리고_값_변경은_되돌리지_않는다() throws {
-        let first = try webItem(name: "A")
-        let second = try webItem(name: "B")
-        let kept = try webItem(name: "C", password: fixtureValue(3))
-        var contents = try vaultContents(first, second, kept)
-        var scope = DeletionScope()
-        contents.delete(id: first.item.id, at: clock.now)
-        scope.noteDeleted(first.item.id)
-        clock.advance(10)
-        contents.delete(id: second.item.id, at: clock.now)
-        scope.noteDeleted(second.item.id)
-
-        var form = RegisterForm.replacing(kept.item, in: contents)
-        form.fields[1].value = fixtureValue(4)
-        try contents.save(try form.build())
-
-        XCTAssertEqual(scope.undo(in: &contents, at: clock.now)?.id, second.item.id)
-        XCTAssertEqual(scope.undo(in: &contents, at: clock.now)?.id, first.item.id)
-        XCTAssertNil(scope.undo(in: &contents, at: clock.now))
-        XCTAssertTrue(contents.text(contents.item(id: kept.item.id), "암호") == fixtureValue(4), "값 변경이 되돌려졌다")
-    }
-
-    // MARK: 정리 시점
-
-    // 상황: 앱이 꺼진 사이 10분이 지난 삭제 예정 항목이 있다. 앱이 켜지고(금고는 잠김), 주기 점검이 돌고, 사람이 처음 금고를 연다.
-    // 기대: 켜질 때와 잠긴 동안의 점검은 정리하지 않는다(Touch ID 를 묻지 않는다). 금고를 열 때마다 바로 정리하고
-    // 열린 동안의 점검도 정리한다. 켜질 때 정리하려고 Touch ID 를 물으면 사람이 시키지 않은 확인 창이 뜬다.
-    func test_정리는_금고를_열_때마다_하고_잠긴_동안은_하지_않는다() throws {
-        let draft = try webItem()
-        var contents = try vaultContents(draft)
-        contents.delete(id: draft.item.id, at: clock.now)
-        clock.advance(VaultContents.deletionGrace + 60)
-        var unlocked = false
-        var purges = 0
-        let purger = DeletionPurger(isUnlocked: { unlocked }, purge: {
-            purges += 1
-            contents.purge(at: self.clock.now)
-        })
-
-        purger.tick()
-        XCTAssertEqual(purges, 0, "잠긴 동안 정리하지 않는다")
-        XCTAssertTrue(contents.hasExpiredDeletions(at: clock.now))
-
-        unlocked = true
-        purger.tick()
-        XCTAssertEqual(purges, 1)
-        XCTAssertNil(contents.item(id: draft.item.id))
-        XCTAssertFalse(contents.hasExpiredDeletions(at: clock.now))
-
-        // 앱이 켜진 채로 지우고, 10분이 되기 전에 잠겼다가 다시 연다.
-        let second = try webItem()
-        try contents.save(second)
-        contents.delete(id: second.item.id, at: clock.now)
-        purger.tick()
-        XCTAssertNotNil(contents.item(id: second.item.id), "10분 전에는 남아 있다")
-        unlocked = false
-        clock.advance(VaultContents.deletionGrace + 60)
-        purger.tick()
-        XCTAssertNotNil(contents.item(id: second.item.id))
-        unlocked = true
-        purger.tick()
-        XCTAssertNil(contents.item(id: second.item.id), "다시 열었을 때 지난 항목이 남아 있다")
-    }
 
     // MARK: 편집 화면 열기
 
@@ -191,7 +65,7 @@ final class ScreenStateTests: XCTestCase {
     func test_참조를_추가한_값을_바꾸면_두_항목에_반영되고_함께_바뀌는_곳을_알린다() throws {
         let source = try webItem(name: "원래", password: fixtureValue(6))
         var contents = try vaultContents(source, toolItem(bundleID: "com.example.tool", name: "도구"))
-        let tool = try XCTUnwrap(contents.visibleItems.first { $0.name == "도구" })
+        let tool = try XCTUnwrap(contents.sortedItems.first { $0.name == "도구" })
         var board = ReferenceBoard(itemID: tool.id)
         board.selectItem(source.item.id)
         let choice = try XCTUnwrap(contents.referenceFields(of: source.item.id, for: tool.id).first { $0.name == "암호" })
@@ -307,10 +181,6 @@ final class ScreenStateTests: XCTestCase {
     }
 
     // MARK: 도우미
-
-    private func slot(_ id: UUID, _ contents: VaultContents) -> DeleteSlot {
-        DeleteSlot.of(contents.item(id: id)!, at: clock.now)
-    }
 
     private func apiDraft() throws -> ItemDraft {
         var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: []))
