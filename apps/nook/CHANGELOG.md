@@ -1,8 +1,12 @@
 # 변경 기록
 
-## Unreleased
+## 0.40.1 (2026-12-28)
 
-- [patch secrets fix 1579] 이름이 같은 항목을 카테고리 경로로 가리켜 명령에서 사용
+### Secrets
+
+#### 버그 수정
+
+- 이름이 같은 항목을 카테고리 경로로 가리켜 명령에서 사용 ([#1579](https://github.com/idean3885/claude-ops-agent/issues/1579))
 
 ## 0.40.0 (2026-12-25)
 
