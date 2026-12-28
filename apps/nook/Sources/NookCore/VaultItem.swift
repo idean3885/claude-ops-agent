@@ -69,7 +69,7 @@ public struct VaultItem: Equatable, Codable, Identifiable {
         inPasswordsApp = try container.decodeIfPresent(Bool.self, forKey: .inPasswordsApp) ?? false
     }
 
-    /// 목록 · 알림에 보이는 이름. 환경이 있으면 「환경/이름」이다. 에이전트도 이 이름으로 항목을 가리킨다.
+    /// 목록 · 알림에 보이는 이름. 환경이 있으면 「환경/이름」이다. 에이전트에는 카테고리를 앞에 붙인 VaultContents.agentReference 를 보인다.
     public var reference: String {
         environment.isEmpty ? name : "\(environment)/\(name)"
     }

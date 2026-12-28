@@ -1,7 +1,7 @@
 import Foundation
 
 /// 에이전트 실행 · 거부 한 건 (#1468). 값은 담지 않는다. 앱은 알림과 메모리의 최근 실행에만 쓰고 파일로 남기지 않는다(#1485).
-/// 항목은 「환경/이름」(찾지 못한 요청은 에이전트가 보낸 이름), 명령은 실행 파일 경로(찾지 못하면 보낸 이름)다. 인자는 담지 않는다.
+/// 항목은 에이전트에 보이는 경로(찾지 못한 요청은 에이전트가 보낸 이름), 명령은 실행 파일 경로(찾지 못하면 보낸 이름)다. 인자는 담지 않는다.
 public struct UsageEntry: Equatable, Codable {
     public enum Decision: String, Codable {
         case allowed

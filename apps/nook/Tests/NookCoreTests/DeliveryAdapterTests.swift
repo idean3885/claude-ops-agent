@@ -285,12 +285,12 @@ final class DeliveryAdapterTests: XCTestCase {
         var draft = ItemDraft(item: VaultItem(environment: "dev", name: "api", destination: .none, fields: [], inputOrder: []))
         draft.addText("앱키", fixtureValue(31), purpose: .appKey)
         let contents = try vaultContents(draft)
-        let text = AgentShowing.render(AgentShownItem(contents.sortedItems[0], tunnelVia: nil, now: Date()))
+        let text = AgentShowing.render(AgentShownItem(contents.sortedItems[0], reference: contents.sortedItems[0].reference, tunnelVia: nil, now: Date()))
         XCTAssertTrue(text.contains("앱키\tappKey(앱키)"), text)
         XCTAssertTrue(text.contains("위임 api: 읽기 켬 · 쓰기 끔"), text)
         XCTAssertTrue(text.contains("인증 방식: 없음"), text)
         XCTAssertFalse(text.contains(fixtureValue(31)))
-        XCTAssertFalse(String(decoding: try JSONEncoder().encode(AgentShownItem(contents.sortedItems[0], tunnelVia: nil, now: Date())),
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(AgentShownItem(contents.sortedItems[0], reference: contents.sortedItems[0].reference, tunnelVia: nil, now: Date())),
                               as: UTF8.self).contains(fixtureValue(31)))
     }
 }

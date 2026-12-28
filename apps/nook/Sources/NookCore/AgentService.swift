@@ -134,7 +134,8 @@ public final class AgentService {
         }
         let item = try Self.find(reference, in: contents)
         let via = item.tunnel.flatMap { tunnel in contents.sortedItems.first { $0.id == tunnel.viaItemID } }
-        return AgentShownItem(item, tunnelVia: item.tunnel == nil ? nil : (via?.reference ?? "(없는 항목)"), now: now())
+        let viaName = via.map(contents.agentReference) ?? "(없는 항목)"
+        return AgentShownItem(item, reference: contents.agentReference(of: item), tunnelVia: item.tunnel == nil ? nil : viaName, now: now())
     }
 
     /// 항목으로 동작 요청 (#1485). 거부면 completion 에 Denial 을 주고 nil 을 돌려준다.
@@ -163,19 +164,19 @@ public final class AgentService {
                 throw Denial(code: .approvalFailed, message: "금고를 열지 못했다")
             }
             item = try Self.find(request.item, in: contents)
-            itemName = item.reference
-            guard let adapter = item.deliveryAdapter else { throw Self.noAdapter(item) }
+            itemName = contents.agentReference(of: item)
+            guard let adapter = item.deliveryAdapter else { throw Self.noAdapter(item, named: itemName) }
             command = "\(adapter.rawValue) \(request.action)"
-            let proposal = try Self.proposal(request.authScheme, for: item)
+            let proposal = try Self.proposal(request.authScheme, for: item, named: itemName)
             plan = try Self.planned { try port.plan(DeliveryRequest(item: item, adapter: adapter, action: request.action,
                                                                      arguments: request.arguments, proposedAuthScheme: proposal),
                                                      registry: contents.adapterRegistry) }
             action = plan.access == .write ? .write : nil
-            try checkDelegated(item, adapter: adapter, access: plan.access)
+            try checkDelegated(item, named: itemName, adapter: adapter, access: plan.access)
             tunnel = try route(for: item, in: contents)
             fields = try contents.resolvedFields(of: item)
             if plan.access == .write {
-                try confirm(reason: Self.writeReason(item.reference, Self.commandText(command, request.arguments)))
+                try confirm(reason: Self.writeReason(itemName, Self.commandText(command, request.arguments)))
             }
         } catch let denial as Denial {
             return deny(denial)
@@ -210,8 +211,8 @@ public final class AgentService {
                 }
                 onMain { [self] in
                     do {
-                        try vault.saveAuthScheme(proposal, itemID: item.id, reason: Self.authSchemeReason(item.reference, proposal))
-                        output(.standardError, Data("nook: 인증 방식을 「\(item.reference)」에 저장했다\n".utf8))
+                        try vault.saveAuthScheme(proposal, itemID: item.id, reason: Self.authSchemeReason(started.item, proposal))
+                        output(.standardError, Data("nook: 인증 방식을 「\(started.item)」에 저장했다\n".utf8))
                     } catch {
                         output(.standardError, Data("nook: 인증 방식을 저장하지 않았다(사람이 확인하지 않음). 다음 요청에도 --auth-scheme 을 넘긴다\n".utf8))
                     }
@@ -226,8 +227,8 @@ public final class AgentService {
 
     /// 어댑터가 없는 항목의 거부. 로그인 종류(계정 · 암호)면 API 로 쓰는 길을 싣는다(ADR-0059 결정 2).
     /// 항목 종류는 필드 용도로 정해지므로 토큰 필드의 용도를 시크릿 · 앱키로 바꾸면 API 자격 증명 항목이 된다.
-    static func noAdapter(_ item: VaultItem) -> Denial {
-        let base = "「\(item.reference)」에는 connect 를 받을 어댑터가 없다(SSH · API 자격 증명 항목이 아니다)"
+    static func noAdapter(_ item: VaultItem, named name: String) -> Denial {
+        let base = "「\(name)」에는 connect 를 받을 어댑터가 없다(SSH · API 자격 증명 항목이 아니다)"
         guard item.credentialKind == .login else { return Denial(code: .noAdapter, message: base) }
         return Denial(code: .noAdapter, message: base + ". " + loginToAPIHint)
     }
@@ -235,10 +236,10 @@ public final class AgentService {
     static let loginToAPIHint = "로그인 항목(계정 · 암호)이다. API 로 쓰려면 사람이 편집 화면에서 토큰 필드의 용도를 시크릿(또는 앱키)으로 바꾼다. Basic 인증은 계정 + 시크릿으로 두고 인증 방식 자리에 basicPassword 를 쓴다: \(AgentCommandLine.basicExample)"
 
     /// 제안한 인증 방식: 항목에 이미 있으면 받지 않는다(저장된 것과 다른 자리로 값을 보내지 않게). 항목의 필드 용도로 검사한다.
-    private static func proposal(_ scheme: AuthScheme?, for item: VaultItem) throws -> AuthScheme? {
+    private static func proposal(_ scheme: AuthScheme?, for item: VaultItem, named name: String) throws -> AuthScheme? {
         guard let scheme else { return nil }
         guard item.authScheme == nil else {
-            throw Denial(code: .badRequest, message: "「\(item.reference)」에는 인증 방식이 이미 있다. --auth-scheme 없이 부른다")
+            throw Denial(code: .badRequest, message: "「\(name)」에는 인증 방식이 이미 있다. --auth-scheme 없이 부른다")
         }
         do {
             try scheme.validate(purposes: item.fields.map(\.purpose))
@@ -258,16 +259,16 @@ public final class AgentService {
     }
 
     /// 어댑터 판정을 항목의 그 어댑터 위임과 대조한다. 읽기가 꺼져 있으면 거부, 쓰기는 켜진 30분 동안만.
-    private func checkDelegated(_ item: VaultItem, adapter: AdapterKind, access: Access) throws {
+    private func checkDelegated(_ item: VaultItem, named name: String, adapter: AdapterKind, access: Access) throws {
         let delegation = item.delegation(for: adapter)
         switch access {
         case .read:
             guard delegation.read else {
-                throw Denial(code: .readNotDelegated, message: "「\(item.reference)」의 \(adapter.rawValue) 읽기 위임이 꺼져 있다. 사람이 편집 화면에서 켠다")
+                throw Denial(code: .readNotDelegated, message: "「\(name)」의 \(adapter.rawValue) 읽기 위임이 꺼져 있다. 사람이 편집 화면에서 켠다")
             }
         case .write:
             guard delegation.writeAllowed(at: now()) else {
-                throw Denial(code: .writeNotDelegated, message: "「\(item.reference)」의 \(adapter.rawValue) 쓰기 위임이 꺼져 있다. 사람이 편집 화면 「AI 위임」에서 쓰기를 체크(Touch ID)해야 한다")
+                throw Denial(code: .writeNotDelegated, message: "「\(name)」의 \(adapter.rawValue) 쓰기 위임이 꺼져 있다. 사람이 편집 화면 「AI 위임」에서 쓰기를 체크(Touch ID)해야 한다")
             }
         }
     }
@@ -276,11 +277,11 @@ public final class AgentService {
     private func route(for item: VaultItem, in contents: VaultContents) throws -> TunnelRoute? {
         guard let tunnel = item.tunnel else { return nil }
         guard let via = contents.sortedItems.first(where: { $0.id == tunnel.viaItemID }), let adapter = via.deliveryAdapter else {
-            throw Denial(code: .unknownItem, message: "「\(item.reference)」의 터널 항목이 없다")
+            throw Denial(code: .unknownItem, message: "「\(contents.agentReference(of: item))」의 터널 항목이 없다")
         }
         let plan = try Self.planned { try port.plan(DeliveryRequest(item: via, adapter: adapter, action: "tunnel"),
                                                     registry: contents.adapterRegistry) }
-        try checkDelegated(via, adapter: adapter, access: plan.access)
+        try checkDelegated(via, named: contents.agentReference(of: via), adapter: adapter, access: plan.access)
         return TunnelRoute(plan: plan, fields: try contents.resolvedFields(of: via), remoteHost: tunnel.remoteHost,
                            remotePort: tunnel.remotePort)
     }
@@ -333,7 +334,7 @@ public final class AgentService {
         let time = now()
         events.listed(UsageEntry(time: time, item: Self.allItems, command: "list", decision: .allowed,
                                  callerPID: callerPID, action: .list))
-        return contents.sortedItems.map { AgentListedItem($0, now: time) }
+        return contents.sortedItems.map { AgentListedItem($0, reference: contents.agentReference(of: $0), now: time) }
     }
 
     /// 실행 기록에서 「항목 목록」의 항목 자리.
@@ -351,10 +352,11 @@ public final class AgentService {
         }
     }
 
-    /// 항목 찾기: 「환경/이름」이 맞는 항목, 없으면 이름이 같은 항목이 하나뿐일 때 그 항목.
+    /// 항목 찾기: 「상위/하위/이름」이나 「환경/이름」이 맞는 항목, 없으면 이름이 같은 항목이 하나뿐일 때 그 항목.
+    /// 카테고리 경로와 다른 항목의 「환경/이름」이 겹치면 하나를 정하지 않고 거부한다.
     static func find(_ reference: String, in contents: VaultContents) throws -> VaultItem {
         let visible = contents.sortedItems
-        let byReference = visible.filter { $0.reference == reference }
+        let byReference = visible.filter { $0.reference == reference || contents.agentReference(of: $0) == reference }
         let candidates = byReference.isEmpty ? visible.filter { $0.name == reference } : byReference
         switch candidates.count {
         case 1:
@@ -362,8 +364,8 @@ public final class AgentService {
         case 0:
             throw Denial(code: .unknownItem, message: "항목이 없다: \(reference)")
         default:
-            let names = candidates.map(\.reference).joined(separator: ", ")
-            throw Denial(code: .ambiguousItem, message: "같은 이름의 항목이 여럿이다: \(names). 「환경/이름」으로 가리킨다")
+            let names = candidates.map(contents.agentReference).joined(separator: ", ")
+            throw Denial(code: .ambiguousItem, message: "같은 이름의 항목이 여럿이다: \(names). 목록에 보이는 경로로 가리킨다. 경로까지 같으면 사람이 이름이나 카테고리를 바꾼다")
         }
     }
 

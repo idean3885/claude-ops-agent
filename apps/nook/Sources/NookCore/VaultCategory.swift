@@ -65,6 +65,13 @@ extension Array where Element == VaultCategory {
         return "\(parent.name) › \(category.name)"
     }
 
+    /// 명령에서 항목 앞에 붙는 「상위/하위」. 카테고리가 없으면 nil 이다 (#1579).
+    func commandPath(of id: UUID?) -> String? {
+        guard let category = first(where: { $0.id == id }) else { return nil }
+        guard let parent = first(where: { $0.id == category.parentID }) else { return category.name }
+        return "\(parent.name)/\(category.name)"
+    }
+
     /// 카테고리가 바뀐 뒤에 항목이 있을 자리. 지워졌으면 상위로, 상위도 없으면 카테고리가 없어진다.
     /// 열어 둔 편집 화면이 지운 하위를 가리킨 채 저장하면, 상위로 올라가야 할 항목의 카테고리가 없어진다.
     public func place(of id: UUID?, after changed: [VaultCategory]) -> UUID? {
@@ -83,6 +90,12 @@ extension Array where Element == VaultCategory {
 }
 
 extension VaultContents {
+    /// 에이전트에 보이고 에이전트가 되넘기는 이름. 카테고리가 있으면 「상위/하위/이름」, 없으면 「환경/이름」이다 (#1579).
+    /// 편집 화면에는 환경 칸이 없어 이름이 같은 항목은 카테고리로만 구분된다.
+    func agentReference(of item: VaultItem) -> String {
+        categories.commandPath(of: item.categoryID).map { "\($0)/\(item.reference)" } ?? item.reference
+    }
+
     /// 카테고리를 만든다. parentID 가 nil 이면 상위, position 이 nil 이면 같은 단계의 맨 뒤다.
     @discardableResult
     public mutating func createCategory(_ name: String, under parentID: UUID? = nil, at position: Int? = nil) throws -> VaultCategory {

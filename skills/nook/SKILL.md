@@ -54,11 +54,11 @@ requires:
 
 ```bash
 nook secrets list                                          # 항목마다 이름 · 메모 · 위임(값 없음)
-nook secrets show <환경/이름>                              # 필드 이름 · 용도 · 항목 종류 · 어댑터별 위임 · 인증 방식 · 터널 유무(값 없음)
-nook secrets connect <환경/이름> GET /path                 # API 통신. GET · HEAD 는 읽기, 그 밖의 메서드는 쓰기
-nook secrets connect --body <환경/이름> POST /path < 요청.json   # 본문은 표준 입력(UTF-8, 1 MiB 이하)
-nook secrets connect <환경/이름> exec -- <원격 명령>        # SSH 읽기. exec-write 는 쓰기
-nook secrets connect <환경/이름> tunnel 15432:db.internal:5432   # SSH 터널(읽기). 끝내면 Ctrl-C
+nook secrets show <항목 경로>                              # 필드 이름 · 용도 · 항목 종류 · 어댑터별 위임 · 인증 방식 · 터널 유무(값 없음)
+nook secrets connect <항목 경로> GET /path                 # API 통신. GET · HEAD 는 읽기, 그 밖의 메서드는 쓰기
+nook secrets connect --body <항목 경로> POST /path < 요청.json   # 본문은 표준 입력(UTF-8, 1 MiB 이하)
+nook secrets connect <항목 경로> exec -- <원격 명령>        # SSH 읽기. exec-write 는 쓰기
+nook secrets connect <항목 경로> tunnel 15432:db.internal:5432   # SSH 터널(읽기). 끝내면 Ctrl-C
 ```
 
 - 옵션(`--auth-scheme` · `--body`)은 항목 이름 앞에 둔다. 항목 뒤는 모두 동작과 인자다. 경로 뒤에 두면 위치를 알리며 거부한다.
