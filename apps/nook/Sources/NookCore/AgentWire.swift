@@ -92,11 +92,11 @@ public struct AgentShownItem: Codable, Equatable {
     public let fields: [Field]
     public let delegations: [AdapterDelegation]
     public let hasAuthScheme: Bool
-    /// 터널을 여는 항목의 「환경/이름」. 터널이 없으면 nil.
+    /// 터널을 여는 항목의 경로. 터널이 없으면 nil.
     public let tunnelVia: String?
 
-    public init(_ item: VaultItem, tunnelVia: String?, now: Date) {
-        reference = item.reference
+    public init(_ item: VaultItem, reference: String, tunnelVia: String?, now: Date) {
+        self.reference = reference
         kind = item.credentialKind.rawValue
         adapter = item.deliveryAdapter?.rawValue
         fields = item.fields.map { Field(name: $0.name, purpose: $0.purpose) }
@@ -169,8 +169,8 @@ public struct AgentListedItem: Codable, Equatable {
     }
 
     /// 금고 항목에서 값을 빼고 만든다. now 는 쓰기 위임의 남은 분을 잰다.
-    public init(_ item: VaultItem, now: Date) {
-        reference = item.reference
+    public init(_ item: VaultItem, reference: String, now: Date) {
+        self.reference = reference
         fields = item.fields.map(AgentField.init)
         let memo = item.memo?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.memo = memo.isEmpty ? nil : memo
@@ -201,7 +201,7 @@ extension AgentField {
     }
 }
 
-/// `nook secrets list` 의 출력 (#1483). 항목마다 「환경/이름」 줄 아래에 키 · 메모 · SSH 위임을 들여 쓴다.
+/// `nook secrets list` 의 출력 (#1483). 항목마다 경로 줄 아래에 키 · 메모 · SSH 위임을 들여 쓴다.
 public enum AgentListing {
     public static func render(_ items: [AgentListedItem]) -> String {
         guard !items.isEmpty else { return "항목이 없다" }
@@ -246,7 +246,7 @@ public enum AgentCommandLine: Equatable {
 
     public static let usage = """
     사용법:
-      nook secrets list                          항목마다 이름 · 필드 이름 · 메모 · AI 위임(SSH)을 보인다(값은 없다)
+      nook secrets list                          항목마다 경로 · 필드 이름 · 메모 · AI 위임(SSH)을 보인다(값은 없다)
       nook secrets show <항목>                   필드 이름 · 용도 · 항목 종류 · 어댑터별 위임 · 인증 방식 · 터널 유무를 보인다(값은 없다)
       nook secrets connect [옵션] <항목> <동작> [인자...]
                                                  앱이 항목의 어댑터로 대상에 자격 증명을 건네고 가린 출력을 보인다
@@ -256,7 +256,7 @@ public enum AgentCommandLine: Equatable {
         API 통신: nook secrets connect [옵션] <항목> GET /path       GET · HEAD 는 읽기, 그 밖의 메서드는 쓰기
         SSH:      nook secrets connect <항목> exec -- <명령>         읽기. exec-write 는 쓰기, tunnel <로컬포트>:<호스트>:<포트> 는 읽기
         쓰기는 사람이 쓰기 위임을 켠 30분 동안만, 매번 Touch ID 를 받는다
-    항목은 「환경/이름」 또는 이름(하나뿐일 때)이다.
+    항목은 「상위/하위/이름」(카테고리), 「환경/이름」 또는 이름(하나뿐일 때)이다. 목록에 보이는 경로를 그대로 쓴다.
     """
 
     /// arguments 는 실행 파일 이름을 뺀 인자다.

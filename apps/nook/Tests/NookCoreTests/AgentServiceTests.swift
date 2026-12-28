@@ -49,6 +49,47 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertThrowsError(try fixture.service.show("없음")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
     }
 
+    // 상황: 사람이 이름이 같은 항목을 카테고리로만 나눠 두었다. 편집 화면에는 환경 칸이 없어 환경은 모두 비어 있다 (#1579).
+    // 기대: 「상위/하위/이름」이 그 항목 하나를 가리키고, 목록 · 보기 · 거부 사유가 그대로 되넘길 수 있는 경로를 보인다.
+    func test_카테고리_경로로_같은_이름의_항목을_가린다() throws {
+        let fixture = makeService([item(name: "bastion", environment: ""), item(name: "bastion", environment: ""),
+                                   item(name: "bastion", environment: "")])
+        let ids = fixture.vault.contents.sortedItems.map(\.id)
+        let service = try fixture.vault.contents.createCategory("서비스")
+        let dev = try fixture.vault.contents.createCategory("dev", under: service.id)
+        try place(ids[0], in: dev.id, fixture)
+        try place(ids[1], in: service.id, fixture)
+
+        XCTAssertEqual(Set(try fixture.service.list().map(\.reference)), ["서비스/dev/bastion", "서비스/bastion", "bastion"])
+        XCTAssertEqual(try AgentService.find("서비스/dev/bastion", in: fixture.vault.contents).id, ids[0])
+        XCTAssertEqual(try AgentService.find("서비스/bastion", in: fixture.vault.contents).id, ids[1])
+        XCTAssertEqual(try fixture.service.show("서비스/dev/bastion").reference, "서비스/dev/bastion")
+        XCTAssertThrowsError(try fixture.service.show("dev/bastion")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .unknownItem) }
+    }
+
+    // 카테고리에 넣은 뒤에도 이미 쓰던 「환경/이름」과 하나뿐인 이름은 그대로 통한다.
+    func test_카테고리에_넣어도_환경과_이름으로_찾는다() throws {
+        let fixture = makeService([item(), item(name: "db")])
+        let category = try fixture.vault.contents.createCategory("서비스")
+        for id in fixture.vault.contents.sortedItems.map(\.id) { try place(id, in: category.id, fixture) }
+        XCTAssertEqual(try fixture.service.show("dev/api").reference, "서비스/dev/api")
+        XCTAssertEqual(try fixture.service.show("db").reference, "서비스/dev/db")
+    }
+
+    // 카테고리 경로와 다른 항목의 「환경/이름」이 같은 글자면 하나를 정하지 않고 거부한다. 엉뚱한 대상에 자격 증명을 건네지 않는다.
+    func test_카테고리_경로와_환경_이름이_겹치면_거부한다() throws {
+        let fixture = makeService([item(), item(name: "api", environment: "")])
+        let category = try fixture.vault.contents.createCategory("dev")
+        let bare = try XCTUnwrap(fixture.vault.contents.sortedItems.first { $0.environment.isEmpty })
+        try place(bare.id, in: category.id, fixture)
+        XCTAssertThrowsError(try fixture.service.show("dev/api")) { XCTAssertEqual(($0 as? AgentService.Denial)?.code, .ambiguousItem) }
+    }
+
+    private func place(_ id: UUID, in categoryID: UUID, _ fixture: Fixture) throws {
+        let index = try XCTUnwrap(fixture.vault.contents.items.firstIndex { $0.id == id })
+        fixture.vault.contents.items[index].categoryID = categoryID
+    }
+
     // 상황: 에이전트가 nook secrets show 로 항목을 본다 (docs/design/secrets.md 「흐름」 에이전트 요청 첫 단계, #1485).
     // 기대: 승인(지문) 없이 필드 이름 · 용도 · 종류만 준다. 값이 실리면 대화에 남고, 지문을 물으면 보기마다 사람을 부른다.
     func test_항목_보기는_승인_없이_필드_이름과_용도만_준다() throws {
