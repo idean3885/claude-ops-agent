@@ -63,8 +63,8 @@ final class VaultLockTests: XCTestCase {
         XCTAssertTrue(try lock.matches(vault, code: code))
     }
 
-    // 상황: 삭제하고 10분이 지나기 전에 잠긴 금고를, 화면마다 다른 길(조회 · 확인 · 복구 코드)로 다시 연다.
-    // 기대: 어느 길로 열어도 정리할 때를 한 번 알린다. 열려 있는 동안 읽는 것은 알리지 않는다. 길 하나가 빠지면 지난 항목이 목록에 다시 보인다 (#1488).
+    // 상황: 잠긴 금고를 화면마다 다른 길(조회 · 확인 · 복구 코드)로 다시 연다.
+    // 기대: 어느 길로 열어도 열렸다고 한 번 알린다. 열려 있는 동안 읽는 것은 알리지 않는다. 길 하나가 빠지면 그 길로 연 이전 스키마의 금고가 옮겨지지 않는다 (#1488 · #1576).
     func test_금고를_어느_길로_열어도_한_번_알린다() throws {
         let lock = makeLock(FakeEnclave())
         let (vault, code, _) = try setUp(lock, at: url)
