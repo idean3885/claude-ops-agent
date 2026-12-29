@@ -1,6 +1,6 @@
 # 한국어 문서 규칙
 
-모든 한국어 문서(블로그 · 위키 · 이슈 · PoC · 데일리로그 · 동료리뷰 · 성과평가)의 단일 출처다. 세션 시작 시 `~/.claude/ops-agent/style-rules/` 로 미러되고 그 디렉토리의 `VERSION` 이 규칙 버전이다. 규칙을 고칠 때는 미러가 아니라 이 디렉토리를 고친다.
+모든 한국어 문서(블로그 · 위키 · 이슈 · 실험 · 데일리로그 · 동료리뷰 · 성과평가)의 단일 출처다. 세션 시작 시 `~/.claude/ops-agent/style-rules/` 로 미러되고 그 디렉토리의 `VERSION` 이 규칙 버전이다. 규칙을 고칠 때는 미러가 아니라 이 디렉토리를 고친다.
 
 | 파일 | 역할 |
 |------|------|
@@ -13,7 +13,7 @@
 | `base/terms.md` | 표준 용어 목록. 용어 교정으로 바로잡은 말과 문장 시험 예문(글 · 말) |
 | `base/authoring.md` | `SKILL.md`·`CLAUDE.md`·가이드·provider 정의를 쓰거나 고칠 때 적용 (AU1~AU8, mattpocock/skills MIT 차용) |
 | `extensions/profiles.md` | 유형별 적용 대상·적용 강도·합격선 정본 |
-| `extensions/{blog,wiki,poc,info,knowledge,issue,deck,architecture,dailylog,peer-review,work-review}.md` | 문서 유형별 고유 규칙 |
+| `extensions/{blog,wiki,experiment,info,knowledge,issue,deck,architecture,dailylog,peer-review,work-review}.md` | 문서 유형별 고유 규칙 |
 | `metrics/` | 정량 지표 정의와 카운터 스크립트 |
 | `references/` | 차용한 원문 |
 

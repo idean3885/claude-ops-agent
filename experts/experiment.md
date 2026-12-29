@@ -55,14 +55,14 @@ EX6 \~ EX9 는 실험 타당도 위협 네 갈래에 하나씩 대응한다: 구
 | 기준 | 원천 자리 |
 |------|-----------|
 | EX1 | `skills/infra-experiment` 실험 기록의 가설 · 결론 칸(사람이 쓴다), 작업 원칙 「지금 무엇이 필요한지 짚고 그 밖은 제거한다」, 학습 과정 「겪지 못한 것」 |
-| EX2 | poc PC5(목적은 질문 한 문장과 사전 성공 기준) |
-| EX3 | poc PC7 · PC5, ADR-0020 |
-| EX4 | poc PC8, `docs/learning-flow.md` 「대조군」, 작업 원칙 「트레이드오프는 대조군과 함께 낸다」 |
+| EX2 | experiment PC5(목적은 질문 한 문장과 사전 성공 기준) |
+| EX3 | experiment PC7 · PC5, ADR-0020 |
+| EX4 | experiment PC8, `docs/learning-flow.md` 「대조군」, 작업 원칙 「트레이드오프는 대조군과 함께 낸다」 |
 | EX5 | ADR-0023, 작업 원칙 「판정은 바깥 기준과 대조한다」 · 「조사 공수는 방안을 선택하는 데까지 잡는다」 |
 | EX6 | issue ISS6(합격 기준), 인프라 IN1(규모 값이 실측인가 추정인가) |
-| EX7 | poc PC2, ADR-0023(대상 환경에서 관찰) |
-| EX8 | 작업 원칙 「판정은 바깥 기준과 대조한다」 · 「확인하지 않은 값을 채우지 않는다」, poc PC7 |
-| EX9 | poc PC6 · PC4, issue ISS6 · ISS7, 작업 원칙 「노이즈는 지우되 재현 산출물은 남긴다」, 학습 과정 「겪지 못한 것」 |
+| EX7 | experiment PC2, ADR-0023(대상 환경에서 관찰) |
+| EX8 | 작업 원칙 「판정은 바깥 기준과 대조한다」 · 「확인하지 않은 값을 채우지 않는다」, experiment PC7 |
+| EX9 | experiment PC6 · PC4, issue ISS6 · ISS7, 작업 원칙 「노이즈는 지우되 재현 산출물은 남긴다」, 학습 과정 「겪지 못한 것」 |
 
 ## 자리 나눔
 
@@ -72,7 +72,7 @@ EX6 \~ EX9 는 실험 타당도 위협 네 갈래에 하나씩 대응한다: 구
 | 결정자 | 막으려는 손실과 결론. 위임하지 않는다. |
 | `skills/infra-experiment` | 클라우드 구성 회전의 절차(구성 → 배포 → 부하 → 관측 → 기록 → 철거) |
 | `agents/infra-experiment-operator.md` | 실행 |
-| `config/style-rules/extensions/poc.md` · `issue.md` | 실험 문서와 측정 보고의 형식 |
+| `config/style-rules/extensions/experiment.md` · `issue.md` | 실험 문서와 측정 보고의 형식 |
 | 인프라 전문가 | 구성의 용량 · 첫 병목 · 비용 · 철거 |
 | 문서 전문가 | 결과를 받는 사람에게 전하는 글과 말 |
 
