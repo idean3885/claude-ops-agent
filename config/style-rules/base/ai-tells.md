@@ -43,7 +43,7 @@ AI 가 쓴 글의 흔적("AI 티")을 식별·차단·교정하기 위한 분류
 ## 적용 범위
 
 이 SSOT 는 **모든 한국어 문서**에 적용되는 기초 룰이다.
-문서 유형별 추가 규약은 `../extensions/{blog,wiki,poc,info,knowledge,issue,deck,architecture,dailylog,peer-review,work-review}.md` 에서 base 를 import 한 뒤 얹는다.
+문서 유형별 추가 규약은 `../extensions/{blog,wiki,experiment,info,knowledge,issue,deck,architecture,dailylog,peer-review,work-review}.md` 에서 base 를 import 한 뒤 얹는다.
 
 소비자:
 - `ops-agent/hooks/forbidden-words-{prompt,stop}.sh`: `forbidden-words.json` 의 S1 패턴으로 직전 응답 위반을 검출해 다음 턴에 교정을 요청 (룰 목록은 주입하지 않고 출력 차단도 하지 않음)

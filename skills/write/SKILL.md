@@ -145,7 +145,7 @@ PU1 의 한 문장이 둘로 나뉘면 아래 단편/시리즈 결정에서 분�
 
 #### 유형별 작성 가이드
 
-**PoC**: 구조 · 요약 위치는 [poc.md](../../config/style-rules/extensions/poc.md) 가 정본. 코드와 실행 결과를 분리 배치 (코드 → 결과 → 해석).
+**실험**: 구조 · 요약 위치는 [experiment.md](../../config/style-rules/extensions/experiment.md) 가 정본. 코드와 실행 결과를 분리 배치 (코드 → 결과 → 해석).
 
 **정보성**: 따라하기 용이성이 핵심. 각 섹션이 독립적으로 참조 가능해야 함.
 

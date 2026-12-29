@@ -1,6 +1,6 @@
 # 마크다운 가독성 규칙 (base)
 
-기술 블로그·위키·이슈·PoC 등 모든 한국어 마크다운 문서의 구조 가독성 SSOT.
+기술 블로그·위키·이슈·실험 등 모든 한국어 마크다운 문서의 구조 가독성 SSOT.
 
 > **출처**: Google Developer Documentation Style Guide, Microsoft Writing Style Guide,
 > Nielsen Norman Group 웹 가독성 연구, WCAG CJK 타이포그래피 권장사항 종합.

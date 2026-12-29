@@ -37,7 +37,7 @@
 
 | 틀리면 | 처리 |
 |--------|------|
-| 설계를 다시 해야 한다 (그 동작이 구조의 전제). | PoC 로 확인한다. 구조는 [poc.md](../../../config/style-rules/extensions/poc.md). 결과 링크 없이는 그 전제를 설계에 넣지 않는다. |
+| 설계를 다시 해야 한다 (그 동작이 구조의 전제). | PoC 로 확인한다. 구조는 [experiment.md](../../../config/style-rules/extensions/experiment.md). 결과 링크 없이는 그 전제를 설계에 넣지 않는다. |
 | 구현 안에서 바꿀 수 있다 (설정 · 옵션 · 세부 동작). | 구현 단계 실측으로 내린다. 설계에는 「구현에서 실측」이라고만 적는다. |
 
 모든 새 도입에 PoC 를 걸지 않는다 ([ADR-0023](../../../docs/adr/0023-first-use-needs-observed-effect.md) 「기각한 대안」).
