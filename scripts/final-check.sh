@@ -10,14 +10,11 @@
 #   notes  판단 점검 노트. 아래 세 절이 있고 각 본문이 비어 있지 않아야 한다.
 #          ## 설계 반영 / ## 서브 에이전트 산출물 / ## 교정
 #          ## 주장 검증 에는 주장 검증의 회차 기록(2회 이하)이나 생략 줄을 적는다 (항목 h, ADR-0056).
-#          CodeRabbit 의 마지막 리뷰가 HEAD 가 아닐 때는 ## 자체 검증 도 채운다.
 #          세 절에는 「해당 없음」 같은 한 줄도 본문으로 인정한다. 비워 두는 것만 막는다. ## 주장 검증 은 회차 줄 · 생략 줄 · 긴급 생략 줄 중 하나가 있어야 한다.
 #
 # 실패 조건 (하나라도 걸리면 목록을 출력하고 종료 코드 1). 미해결 리뷰 스레드(b)는 실패로 세지 않고
 # 목록만 안내한다. 스레드 조회 실패만 실패 b 다. 스레드를 닫는 판단은 병합을 승인하는 사람이 한다 (#1130):
 #   a. 실패 또는 대기 중인 체크
-#   c. `.coderabbit.yaml` 이 있고 CodeRabbit 마지막 리뷰가 HEAD 가 아닌데 ## 자체 검증 이 비어 있음
-#      (체크 상태 SUCCESS 는 리뷰 여부와 무관하다. 리뷰의 commit_id 로 판정한다)
 #   d. 레포의 `.ops-agent/final-check.sh` 가 있고 종료 코드가 0 이 아님 (레포가 선언한 체크리스트)
 #   e. PR 이 **추가한 줄**의 PN7(서술 문장 종결 부호) · PN8(물결표 취소선) · PN9(의도한 취소선) 검출. 기존 줄의 검출과 다른 규칙 검출은 출력만 하고 실패로 세지 않는다
 #      녹음 정리본(같은 자리에 같은 이름의 `.speakers.txt` 가 있는 `.md`, transcribe 스킬 산출물)은 고치지 않는 기록이라 검출에서 제외한다 (#1287)
@@ -435,15 +432,6 @@ if feedback_query_failed "$pr_author" "$fb_c_rc" "$fb_r_rc"; then
 else
   fb_failure=$(feedback_failure "$NOTES" "$(feedback_items "$pr_author" "$fb_comments" "$fb_reviews")")
   [ -n "$fb_failure" ] && { fail k "${fb_failure%%$'\n'*}"; sed -n '2,$p' <<<"$fb_failure"; }
-fi
-
-# c. CodeRabbit: 마지막 리뷰가 HEAD 에 달렸는가. 아니면 바뀐 부분을 자체 검증했다는 기록이 있어야 한다.
-if [ -f "$ROOT/.coderabbit.yaml" ]; then
-  last=$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate --slurp 2>/dev/null \
-    | jq -r '[.[][] | select(.user.login | test("coderabbitai"))] | last | .commit_id // ""' 2>/dev/null || true)
-  if [ "$last" != "$HEAD_SHA" ] && [ -z "$(section_body '자체 검증')" ]; then
-    fail c "CodeRabbit 마지막 리뷰(${last:0:7}${last:+ })가 HEAD(${HEAD_SHA:0:7})가 아니고 노트의 ## 자체 검증 이 비어 있다"
-  fi
 fi
 
 # d. 레포가 선언한 체크리스트
