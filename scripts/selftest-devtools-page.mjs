@@ -10,7 +10,7 @@
  * 종료 코드: 실패 1, 전부 통과 0
  */
 import { spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -49,6 +49,15 @@ writeFileSync(confPath, JSON.stringify(conf));
 // 바깥 세션의 시작 디렉토리가 섞이지 않게 지운다. 사례마다 필요하면 넘긴다
 const baseEnv = { ...process.env };
 delete baseEnv.CLAUDE_PROJECT_DIR;
+
+// 실행 중인 MCP 는 ps 로 찾는다. 이 컴퓨터의 진짜 프로세스가 섞이지 않게 가짜 ps 를 PATH 앞에 둔다.
+// $PPID 는 ps 를 부른 훅이고, 900 이 세션(claude), 그 자식이 MCP 다
+const bin = join(base, 'bin');
+mkdirSync(bin);
+writeFileSync(join(bin, 'ps'), '#!/bin/sh\n[ -n "$FAKE_PS_FAIL" ] && exit 1\necho "$PPID 900 node hook"\necho "900 1 claude"\nprintf "%s\\n" "$FAKE_PS"\n');
+chmodSync(join(bin, 'ps'), 0o755);
+baseEnv.PATH = `${bin}:${process.env.PATH}`;
+const mcp = (pid, ppid, ...patterns) => `${pid} ${ppid} npm exec chrome-devtools-mcp@1.9.0 --isolated ${patterns.map((p) => `--allowedUrlPattern ${p}`).join(' ')}`;
 
 function run(name, toolName, toolInput, cwd, want, mark, env = {}) {
   const res = spawnSync('node', [hook], {
@@ -98,6 +107,19 @@ run('어느 범위에도 등록이 없는 서버는 판정하지 않는다', 'mc
 const moved = run('작업 디렉토리를 옮겨도 세션 시작 디렉토리의 등록을 쓴다', NP, { url: 'https://user.example.net/a' }, other, 'deny', OUT, { CLAUDE_PROJECT_DIR: proj });
 report(moved.includes(`--project ${proj}`), '옮긴 뒤 안내 명령의 --project 는 시작 디렉토리 등록', true, moved.includes(`--project ${proj}`));
 run('시작 디렉토리 등록 안의 주소는 옮긴 디렉토리와 무관하게 통과', NP, { url: 'https://a.example.com/x' }, other, 'pass', OUT, { CLAUDE_PROJECT_DIR: proj });
+// 다시 연결하기 전 (#1597): 등록에는 있지만 실행 중인 MCP 는 시작할 때 읽은 목록만 안다
+const OLD = '다시 연결 전';
+const page = { url: 'https://a.example.com/x' };
+const stale = run('등록에만 있고 실행 중인 MCP 가 아직 읽지 않은 주소는 차단', NP, page, proj, 'deny', OLD, { FAKE_PS: mcp(901, 900, 'https://before.test/*') });
+report(stale.includes('/mcp → chrome-devtools → Reconnect') && !stale.includes('devtools-allow.py'), '다시 연결만 안내하고 허용 명령은 다시 싣지 않는다', true, stale.includes('/mcp → chrome-devtools → Reconnect') && !stale.includes('devtools-allow.py'));
+run('navigate_page 도 같다', NAV, page, proj, 'deny', OLD, { FAKE_PS: mcp(901, 900, 'https://before.test/*') });
+run('다시 연결해 새 목록을 읽었으면 통과', NP, page, proj, 'pass', OLD, { FAKE_PS: mcp(902, 900, 'https://before.test/*', 'https://*.example.com/*') });
+run('다른 세션의 MCP 는 보지 않는다', NP, page, proj, 'pass', OLD, { FAKE_PS: `800 1 claude\n${mcp(801, 800, 'https://before.test/*')}` });
+run('언어별 서버 가운데 하나라도 읽었으면 통과', NP, page, proj, 'pass', OLD, { FAKE_PS: `${mcp(901, 900, 'https://before.test/*')}\n${mcp(903, 900, 'https://*.example.com/*')}` });
+run('허용 패턴 없이 실행 중이면 판정하지 않는다', NP, page, proj, 'pass', OLD, { FAKE_PS: '901 900 npm exec chrome-devtools-mcp@1.9.0 --isolated' });
+run('실행 중인 MCP 가 없으면 판정하지 않는다', NP, page, proj, 'pass', OLD);
+run('ps 가 실패하면 판정하지 않는다', NP, page, proj, 'pass', OLD, { FAKE_PS_FAIL: '1' });
+run('등록에도 없는 주소는 허용 명령부터 안내한다', NP, { url: 'https://docs.other.com/' }, proj, 'deny', OUT, { FAKE_PS: mcp(901, 900, 'https://before.test/*') });
 run('DevTools 가 아닌 도구는 통과', 'mcp__other__new_page', { url: 'https://docs.other.com/', isolatedContext: 'x' }, proj, 'pass', ISO);
 run('비활성 플래그면 통과', NP, { url: 'https://a.example.com/', isolatedContext: 's1' }, proj, 'pass', ISO, { OPS_AGENT_DEVTOOLS_PAGE_DISABLE: '1' });
 run('설정 파일이 없으면 허용 URL 은 판정하지 않는다', NP, { url: 'https://docs.other.com/' }, proj, 'pass', OUT, { CLAUDE_CONFIG_JSON: join(base, 'missing.json') });
