@@ -9,7 +9,11 @@
  * 허용 URL 은 MCP 와 같은 자리에서 읽는다: 세션 시작 디렉토리(호출자가 CLAUDE_PROJECT_DIR 을 넘김, 없으면 cwd)에서 위로 올라가며 그 서버를 로컬 범위로 등록한 가장 가까운
  * 프로젝트, 없으면 사용자 범위 등록(devtools-allow.py 의 find_entry 와 같은 순서). 대조는 MCP 와 같은 해석기(URLPattern)로 한다.
  * 등록을 찾지 못했거나 허용 패턴이 없으면 판정하지 않는다(MCP 도 막지 않는다).
+ *
+ * 등록이 허용해도 실행 중인 MCP 는 시작할 때 읽은 목록만 안다. 허용 명령 뒤 다시 연결하지 않고 열면 매번 막히므로,
+ * 이 세션이 띄운 MCP 의 실행 인자까지 대조한다 (#1597).
  */
+import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join, resolve } from 'path';
@@ -56,6 +60,26 @@ function allowed(url, patterns) {
 }
 
 /**
+ * 이 세션이 띄운 DevTools MCP 마다 시작할 때 읽은 허용 패턴. 찾지 못하면 빈 배열.
+ * 훅과 MCP 는 같은 세션 프로세스 아래에 있어, 훅의 조상을 부모로 둔 것만 본다. 다른 세션의 MCP 는 섞이지 않는다.
+ */
+function runningPatterns() {
+  let text;
+  try { text = execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 3000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return []; }
+  const procs = new Map();
+  for (const line of text.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) procs.set(m[1], { ppid: m[2], command: m[3] });
+  }
+  const ancestors = new Set();
+  for (let pid = String(process.pid); procs.has(pid) && !ancestors.has(pid) && pid !== '1'; pid = procs.get(pid).ppid) ancestors.add(pid);
+  return [...procs.values()]
+    .filter((p) => ancestors.has(p.ppid) && p.command.includes('chrome-devtools-mcp'))
+    .map((p) => patternsOf(p.command.split(/\s+/)))
+    .filter((patterns) => patterns.length > 0);
+}
+
+/**
  * 막을 사유 또는 null.
  * @param {string} toolName
  * @param {object} toolInput
@@ -85,7 +109,13 @@ export function devtoolsPageViolation(toolName, toolInput, cwd, conf) {
   const reg = findRegistration(conf, cwd, server);
   if (!reg) return null;
   const patterns = patternsOf(reg.args);
-  if (patterns.length === 0 || allowed(url, patterns)) return null;
+  if (patterns.length === 0) return null;
+  if (allowed(url, patterns)) {
+    const running = runningPatterns();
+    if (running.length === 0 || running.some((ps) => allowed(url, ps))) return null;
+    return `[ops-agent DevTools · 다시 연결 전] ${url} 은 허용 목록에 들어갔지만 실행 중인 ${server} 가 아직 읽지 않았다. 열면 막힌다. `
+      + `사용자에게 다시 연결(/mcp → ${server} → Reconnect)만 요청하고, 연결했다는 답을 받은 뒤에 연다. 허용 명령은 이미 실행됐으니 다시 요청하지 않는다 (docs/browser.md)`;
+  }
 
   let suggest;
   try { const u = new URL(url); suggest = `${u.protocol}//${u.host}/*`; } catch { return null; }
